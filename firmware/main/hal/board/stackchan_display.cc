@@ -510,6 +510,12 @@ void StackChanAvatarDisplay::ClearChatMessages()
 void StackChanAvatarDisplay::SetPreviewImage(std::unique_ptr<LvglImage> image)
 {
     DisplayLockGuard lock(this);
+    ApplyFaceOverlayLocked(false);
+    SetPreviewImageLocked(std::move(image), true);
+}
+
+void StackChanAvatarDisplay::SetPreviewImageLocked(std::unique_ptr<LvglImage> image, bool restart_timer)
+{
     if (preview_image_ == nullptr) {
         return;
     }
@@ -535,14 +541,40 @@ void StackChanAvatarDisplay::SetPreviewImage(std::unique_ptr<LvglImage> image)
     lv_image_set_antialias(preview_image_, false);
 
     lv_obj_remove_flag(preview_image_, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_move_foreground(preview_image_);
-    esp_timer_stop(preview_timer_);
-    ESP_ERROR_CHECK(esp_timer_start_once(preview_timer_, 6000 * 1000));
+    if (!face_overlay_active_) {
+        lv_obj_move_foreground(preview_image_);
+    }
+    if (restart_timer) {
+        esp_timer_stop(preview_timer_);
+        ESP_ERROR_CHECK(esp_timer_start_once(preview_timer_, 6000 * 1000));
+    }
+}
+
+void StackChanAvatarDisplay::SetDetectionPreviewImage(std::unique_ptr<LvglImage> image, bool face_overlay)
+{
+    DisplayLockGuard lock(this);
+    if (image == nullptr) {
+        ApplyFaceOverlayLocked(false);
+        SetPreviewImageLocked(nullptr, true);
+        return;
+    }
+
+    SetPreviewImageLocked(std::move(image), true);
+    ApplyFaceOverlayLocked(face_overlay);
 }
 
 void StackChanAvatarDisplay::SetFaceOverlay(bool on)
 {
     DisplayLockGuard lock(this);
+    ApplyFaceOverlayLocked(on);
+}
+
+void StackChanAvatarDisplay::ApplyFaceOverlayLocked(bool on)
+{
+    if (face_overlay_active_ == on) {
+        return;
+    }
+
     auto& stackchan = GetStackChan();
     if (!stackchan.hasAvatar() || preview_image_ == nullptr) {
         return;
@@ -565,10 +597,15 @@ void StackChanAvatarDisplay::SetFaceOverlay(bool on)
         lv_obj_set_size(panel_obj, kFaceBoxW, kFaceBoxH);
         lv_obj_align(panel_obj, LV_ALIGN_CENTER, 0, 0);
         lv_obj_move_foreground(panel_obj);
+        face_overlay_active_ = true;
     } else {
         // Restore the full-screen avatar; the foregrounded preview covers it while searching.
         lv_obj_set_size(panel_obj, 320, 240);
         lv_obj_align(panel_obj, LV_ALIGN_CENTER, 0, 0);
+        if (preview_image_ != nullptr && !lv_obj_has_flag(preview_image_, LV_OBJ_FLAG_HIDDEN)) {
+            lv_obj_move_foreground(preview_image_);
+        }
+        face_overlay_active_ = false;
     }
 }
 

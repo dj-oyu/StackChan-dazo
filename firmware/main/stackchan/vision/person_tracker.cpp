@@ -72,6 +72,7 @@ constexpr int kDarkLuma = 8;
 // structure, so its std-dev is far higher. Below this std-dev we treat the frame as
 // featureless and skip detection. (Measured dark std-dev is only a few counts.)
 constexpr int kFlatStd = 10;
+constexpr uint32_t kDarkLogIntervalMs = 3000;
 
 // Mean + std-dev of luma over a coarse subsample of an RGB565-LE frame (cheap; the
 // darkness/flatness signal when the preview is off so build_gray_preview doesn't run).
@@ -256,6 +257,8 @@ void PersonTracker::taskLoop()
     ESP_LOGI(TAG, "UHD detector ready");
 
     bool preview_shown = false;  // tracks whether a detection preview is currently on screen
+    bool dark_mode     = false;  // when true, probe with cheap luma stats before building preview
+    uint32_t last_dark_log_ms = 0;
 
     // Data-association state: the box we're locked onto and following.
     bool locked     = false;
@@ -326,16 +329,20 @@ void PersonTracker::taskLoop()
                 }
                 const size_t npx = static_cast<size_t>(w) * static_cast<size_t>(h);
 
-                // 1) Downsample -> grayscale preview AND measure the frame's mean + std-dev of
-                //    luma in the same pass (the downsampled set is the sample). When the preview
-                //    is off, fall back to a cheap luma-only subsample.
+                // 1) Measure luma/std. In normal preview mode, the grayscale preview conversion
+                //    gives us stats for free. While already in a flat/dark scene, probe with the
+                //    cheap stats pass first; if it is still dark, avoid allocating/rendering a
+                //    useless L8 preview buffer.
                 int mean_luma = 128;
                 int luma_std  = 99;
-                if (want_preview) {
+                if (dark_mode || !want_preview) {
+                    frame_luma_stats(data, w, h, &mean_luma, &luma_std);
+                } else {
                     preview_gray = build_gray_preview(data, w, h, kPreviewDownsample, &preview_w, &preview_h,
                                                       &mean_luma, &luma_std);
-                } else {
-                    frame_luma_stats(data, w, h, &mean_luma, &luma_std);
+                    if (preview_gray == nullptr) {
+                        frame_luma_stats(data, w, h, &mean_luma, &luma_std);
+                    }
                 }
 
                 // 2) Flatness / darkness gate: a dark or covered frame is nearly uniform (low
@@ -343,7 +350,11 @@ void PersonTracker::taskLoop()
                 //    black level is ~25, so mean luma alone can't tell). A real scene has
                 //    structure (high std-dev). Skip detection on a featureless frame.
                 if (luma_std < kFlatStd || mean_luma < kDarkLuma) {
-                    ESP_LOGI(TAG, "scene flat/dark (luma=%d std=%d) -> skip detection", mean_luma, luma_std);
+                    uint32_t now = GetHAL().millis();
+                    if (!dark_mode || now - last_dark_log_ms >= kDarkLogIntervalMs) {
+                        ESP_LOGI(TAG, "scene flat/dark (luma=%d std=%d) -> skip detection", mean_luma, luma_std);
+                        last_dark_log_ms = now;
+                    }
                     // The camera mosaic is a pointless (and wasteful to render) flat dark frame —
                     // drop the preview and let the normal avatar come back. Free the buffer we
                     // built only to measure luma; it is never shown.
@@ -352,7 +363,19 @@ void PersonTracker::taskLoop()
                         preview_gray = nullptr;
                     }
                     scene_dark = true;
+                    dark_mode = true;
                     return;  // candidate stays false -> reported as "no person"
+                }
+                if (dark_mode) {
+                    ESP_LOGI(TAG, "scene recovered (luma=%d std=%d) -> resume detection", mean_luma, luma_std);
+                    dark_mode = false;
+                    if (want_preview) {
+                        preview_gray = build_gray_preview(data, w, h, kPreviewDownsample, &preview_w, &preview_h,
+                                                          &mean_luma, &luma_std);
+                        if (preview_gray == nullptr) {
+                            frame_luma_stats(data, w, h, &mean_luma, &luma_std);
+                        }
+                    }
                 }
 
                 // 3) Auto-brightness: if the frame is dark (backlit / looking up at the user),

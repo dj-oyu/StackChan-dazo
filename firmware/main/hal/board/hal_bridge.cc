@@ -169,11 +169,10 @@ void board_show_detection_preview(void* l8_data, int width, int height, bool fac
     // LvglAllocatedImage, which frees l8_data when the next frame replaces it.
     size_t size = static_cast<size_t>(width) * static_cast<size_t>(height);
     auto image  = std::make_unique<LvglAllocatedImage>(l8_data, size, width, height, width, LV_COLOR_FORMAT_L8);
-    // SetPreviewImage takes the display lock itself (DisplayLockGuard); do NOT wrap it in
-    // disply_lvgl_lock() too, or we risk a double-lock hang.
-    disp->SetPreviewImage(std::move(image));
-    // Then (re)apply the face overlay so the camera ends up behind/over the avatar correctly.
-    disp->SetFaceOverlay(face_overlay);
+    // SetDetectionPreviewImage takes the display lock itself (DisplayLockGuard); do NOT wrap it
+    // in disply_lvgl_lock() too, or we risk a double-lock hang. It also applies the overlay mode
+    // in the same critical section so z-order/size only change on mode transitions.
+    disp->SetDetectionPreviewImage(std::move(image), face_overlay);
 }
 
 void board_hide_detection_preview()
@@ -182,8 +181,7 @@ void board_hide_detection_preview()
     if (disp == nullptr) {
         return;
     }
-    disp->SetFaceOverlay(false);  // restore the normal (opaque) avatar before hiding the camera
-    disp->SetPreviewImage(nullptr);
+    disp->SetDetectionPreviewImage(nullptr, false);
 }
 
 bool servo_is_moving()

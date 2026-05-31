@@ -25,6 +25,7 @@ private:
     lv_obj_t* preview_image_                         = nullptr;
     esp_timer_handle_t preview_timer_                = nullptr;
     std::unique_ptr<LvglImage> preview_image_cached_ = nullptr;
+    bool face_overlay_active_                        = false;
     lv_obj_t* camera_button_                         = nullptr;
     lv_obj_t* image_confirm_panel_                   = nullptr;
     bool camera_button_visible_                      = false;
@@ -34,6 +35,8 @@ private:
     void CreateCameraButton();
     void RefreshCameraButton();
     void CloseImageConfirmation(bool accepted);
+    void ApplyFaceOverlayLocked(bool on);
+    void SetPreviewImageLocked(std::unique_ptr<LvglImage> image, bool restart_timer);
 
 protected:
     virtual bool Lock(int timeout_ms = 0) override;
@@ -52,9 +55,9 @@ public:
     virtual void OnChatMessageComplete() override;
     virtual void ClearChatMessages() override;
     virtual void SetPreviewImage(std::unique_ptr<LvglImage> image) override;
-    // Person-tracking lock indicator: when `on`, mask the avatar's (black) background
-    // transparent and lift the avatar above the camera preview so the live face composites
-    // over the camera. `off` restores the normal opaque avatar.
+    void SetDetectionPreviewImage(std::unique_ptr<LvglImage> image, bool face_overlay);
+    // Person-tracking lock indicator: when `on`, crop the avatar panel to the face box and lift
+    // it above the camera preview. `off` restores the normal full-screen avatar panel.
     void SetFaceOverlay(bool on);
     virtual void SetCameraButtonVisible(bool visible) override;
     virtual void ShowImageConfirmation(std::function<void(bool accepted)> callback) override;
