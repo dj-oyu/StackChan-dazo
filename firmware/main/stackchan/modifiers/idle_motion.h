@@ -6,6 +6,7 @@
 #pragma once
 #include "../modifiable.h"
 #include "../utils/random.h"
+#include "../vision/person_tracker.h"
 #include <smooth_ui_toolkit.hpp>
 // #include <mooncake_log.h>
 #include <hal/hal.h>
@@ -39,7 +40,9 @@ public:
 
     void _update(Modifiable& stackchan) override
     {
-        if (_paused || !stackchan.hasAvatar()) return;
+        // Stand down while PersonTrackModifier is actively aiming at someone, so
+        // random idle glances don't fight the head-tracking.
+        if (_paused || vision::PersonTracker::instance().engaged() || !stackchan.hasAvatar()) return;
 
         uint32_t now = GetHAL().millis();
 

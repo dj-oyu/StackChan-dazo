@@ -666,6 +666,31 @@ bool StackChanCamera::EncodeToJpegDataUri(std::string& data_uri, int quality)
 
 bool StackChanCamera::Capture()
 {
+    // Original photo/vision behavior, untouched in spirit: shutter sound + grab + on-screen
+    // color preview.
+    hal_bridge::app_play_sound(OGG_CAMERA_SHUTTER);
+    if (!captureFrame(/*warmup_frames=*/2)) {
+        return false;
+    }
+    return renderPreview();
+}
+
+bool StackChanCamera::Capture(const FrameHandler& forward)
+{
+    // Grab a frame and hand it to the caller (no shutter, no built-in preview). frame_ is
+    // valid for the duration of the callback. warmup_frames=0: continuous capture wants the
+    // freshest frame with minimal latency (the green-frame validator still guards quality).
+    if (!captureFrame(/*warmup_frames=*/0)) {
+        return false;
+    }
+    if (forward) {
+        forward(frame_.data, frame_.width, frame_.height, static_cast<int>(frame_.format));
+    }
+    return true;
+}
+
+bool StackChanCamera::captureFrame(int warmup_frames)
+{
     if (encoder_thread_.joinable()) {
         encoder_thread_.join();
     }
@@ -674,16 +699,17 @@ bool StackChanCamera::Capture()
         return false;
     }
 
-    // Play shutter sfx
-    hal_bridge::app_play_sound(OGG_CAMERA_SHUTTER);
-
     bool captured_frame = false;
-    constexpr int kWarmupFrames = 2;
+    // Photos pass warmup_frames=2 to discard stale/under-exposed buffered frames after a
+    // head move. Continuous tracking passes 0: the sensor is already streaming so the next
+    // frame is fresh, and the green-frame validator below still rejects bad frames. Skipping
+    // the 2 warmup grabs (~60-90 ms at 30 fps) is the single biggest preview-FPS win.
+    const int kWarmupFrames = warmup_frames;
     // This GC0308 module intermittently emits corrupt/green frames; the validator discards them
     // and retries. Each retry costs ~80-130ms (one frame + a 30ms settle), so 12 validated
     // attempts (~1-1.5s worst case) stays well under the photo/vision timeouts while making a
     // run of consecutive bad frames very unlikely to fail the capture.
-    constexpr int kMaxCaptureAttempts = kWarmupFrames + 12;
+    const int kMaxCaptureAttempts = kWarmupFrames + 12;
     for (int i = 0; i < kMaxCaptureAttempts; i++) {
         struct v4l2_buffer buf = {};
         buf.type               = V4L2_BUF_TYPE_VIDEO_CAPTURE;
@@ -1047,6 +1073,11 @@ bool StackChanCamera::Capture()
         return false;
     }
 
+    return true;
+}
+
+bool StackChanCamera::renderPreview()
+{
     // 显示预览图片
     auto display = dynamic_cast<LvglDisplay*>(Board::GetInstance().GetDisplay());
     if (display != nullptr) {

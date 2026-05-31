@@ -186,8 +186,12 @@ void Hal::xiaozhi_mcp_init()
                 wait_for_head_to_settle(settle_ms);
 
                 TaskPriorityReset priority_reset(1);
-                if (!camera->Capture()) {
-                    throw std::runtime_error("Failed to capture photo");
+                {
+                    // Serialize against the continuous person-tracking capture.
+                    std::lock_guard<std::mutex> cam_lock(hal_bridge::camera_capture_mutex());
+                    if (!camera->Capture()) {
+                        throw std::runtime_error("Failed to capture photo");
+                    }
                 }
 
                 // The frame is now grabbed, so turn the head back to where it was

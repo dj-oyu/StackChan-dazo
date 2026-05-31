@@ -14,7 +14,11 @@
 #include <application.h>
 #include <board.h>
 #include <display.h>
+#include <lvgl_display.h>
+#include <lvgl_image.h>
 #include <stackchan/stackchan.h>
+#include <esp_heap_caps.h>
+#include <memory>
 #include <mutex>
 #include <assets.h>
 #include <settings.h>
@@ -144,6 +148,42 @@ void app_play_sound(const std::string_view& sound)
 {
     auto& app = Application::GetInstance();
     app.PlaySound(sound);
+}
+
+std::mutex& camera_capture_mutex()
+{
+    static std::mutex _camera_capture_mutex;
+    return _camera_capture_mutex;
+}
+
+void board_show_detection_preview(void* l8_data, int width, int height, bool face_overlay)
+{
+    auto* disp = dynamic_cast<StackChanAvatarDisplay*>(Board::GetInstance().GetDisplay());
+    if (disp == nullptr || l8_data == nullptr) {
+        if (l8_data) {
+            heap_caps_free(l8_data);
+        }
+        return;
+    }
+    // L8 = 1 byte/pixel; stride == width. SetPreviewImage takes ownership of the
+    // LvglAllocatedImage, which frees l8_data when the next frame replaces it.
+    size_t size = static_cast<size_t>(width) * static_cast<size_t>(height);
+    auto image  = std::make_unique<LvglAllocatedImage>(l8_data, size, width, height, width, LV_COLOR_FORMAT_L8);
+    // SetPreviewImage takes the display lock itself (DisplayLockGuard); do NOT wrap it in
+    // disply_lvgl_lock() too, or we risk a double-lock hang.
+    disp->SetPreviewImage(std::move(image));
+    // Then (re)apply the face overlay so the camera ends up behind/over the avatar correctly.
+    disp->SetFaceOverlay(face_overlay);
+}
+
+void board_hide_detection_preview()
+{
+    auto* disp = dynamic_cast<StackChanAvatarDisplay*>(Board::GetInstance().GetDisplay());
+    if (disp == nullptr) {
+        return;
+    }
+    disp->SetFaceOverlay(false);  // restore the normal (opaque) avatar before hiding the camera
+    disp->SetPreviewImage(nullptr);
 }
 
 bool servo_is_moving()

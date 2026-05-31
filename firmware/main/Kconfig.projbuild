@@ -861,6 +861,18 @@ config RECEIVE_CUSTOM_MESSAGE
     help
         Enable custom message reception, allow the device to receive custom messages from the server (preferably through the MQTT protocol)
 
+config TIE728_BOOST
+    bool "Enable ESP32-S3 (TIE728) assembly acceleration for esp-dl"
+    default y if IDF_TARGET_ESP32S3
+    default n
+    help
+        esp-dl gates its ESP32-S3 TIE728 SIMD/assembly kernels (conv2d,
+        depthwise_conv2d, pooling, elementwise, ...) behind CONFIG_TIE728_BOOST.
+        esp-dl 3.3.0 references this symbol but does not declare it itself (the
+        esp-who framework used to), so when uhd_detect pulls esp-dl standalone the
+        UHD person-detection model falls back to the generic C path (~300 ms per
+        inference). Enabling this restores the fast S3 kernels (tens of ms).
+
 menu "Camera Configuration"
     depends on !IDF_TARGET_ESP32
 

@@ -8,6 +8,7 @@
 #include <lvgl.h>
 #include <driver/i2c_master.h>
 #include <string_view>
+#include <mutex>
 
 class StackChanCamera;
 
@@ -55,6 +56,22 @@ void set_xiaozhi_config(const XiaozhiConfig_t& config);
 
 i2c_master_bus_handle_t board_get_i2c_bus();
 StackChanCamera* board_get_camera();
+
+// Serializes camera frame grabs. The V4L2 device backing StackChanCamera can only
+// be dequeued from one place at a time, and Capture() frees/reallocs the frame
+// buffer, so the continuous person-tracking task and the on-demand photo/vision
+// path (look_and_take_photo) must take this around Capture() (and any use of the
+// captured frame that must survive the next grab).
+std::mutex& camera_capture_mutex();
+
+// Detection preview (debug). Shows a grayscale (LV_COLOR_FORMAT_L8) camera frame with
+// the person bounding box on the avatar screen. board_show_detection_preview takes
+// ownership of l8_data (heap_caps-allocated, width*height bytes) and frees it.
+// face_overlay=true composites the real avatar face over the camera (the avatar's black
+// background is masked transparent and it is lifted above the camera) as the lock indicator;
+// false shows the plain camera mosaic.
+void board_show_detection_preview(void* l8_data, int width, int height, bool face_overlay);
+void board_hide_detection_preview();
 int board_get_battery_level();
 bool board_is_battery_charging();
 void board_set_backlight_brightness(uint8_t brightness, bool permanent = false);

@@ -52,6 +52,10 @@ public:
     virtual void OnChatMessageComplete() override;
     virtual void ClearChatMessages() override;
     virtual void SetPreviewImage(std::unique_ptr<LvglImage> image) override;
+    // Person-tracking lock indicator: when `on`, mask the avatar's (black) background
+    // transparent and lift the avatar above the camera preview so the live face composites
+    // over the camera. `off` restores the normal opaque avatar.
+    void SetFaceOverlay(bool on);
     virtual void SetCameraButtonVisible(bool visible) override;
     virtual void ShowImageConfirmation(std::function<void(bool accepted)> callback) override;
     virtual void UpdateStatusBar(bool update_all = false) override;

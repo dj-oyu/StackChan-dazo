@@ -271,6 +271,11 @@ void StackChanAvatarDisplay::SetupUI()
     blink_modifier_id_ = stackchan.addModifier(std::make_unique<BlinkModifier>());
     stackchan.addModifier(std::make_unique<HeadPetModifier>());
     stackchan.addModifier(std::make_unique<ImuEventModifier>());
+    // Aims the head at a detected person (camera + UHD esp-dl). Arbitrates with
+    // idle motion via PersonTracker::engaged(), so order vs the idle modifier
+    // (which is added/removed dynamically) does not matter. The detection task
+    // itself is launched separately in Hal::startXiaozhi().
+    stackchan.addModifier(std::make_unique<PersonTrackModifier>());
 
     preview_image_ = lv_image_create(lv_screen_active());
     lv_obj_set_size(preview_image_, 320, 240);
@@ -524,11 +529,47 @@ void StackChanAvatarDisplay::SetPreviewImage(std::unique_ptr<LvglImage> image)
         // Scale to fit width
         lv_image_set_scale(preview_image_, 256 * width_ / img_dsc->header.w);
     }
+    // No antialiasing: the detection preview is a heavily downsampled grayscale frame
+    // scaled up, so nearest-neighbor gives a crisp mosaic instead of a blur. Harmless
+    // for the photo preview, which is shown at native size (no scaling).
+    lv_image_set_antialias(preview_image_, false);
 
     lv_obj_remove_flag(preview_image_, LV_OBJ_FLAG_HIDDEN);
     lv_obj_move_foreground(preview_image_);
     esp_timer_stop(preview_timer_);
     ESP_ERROR_CHECK(esp_timer_start_once(preview_timer_, 6000 * 1000));
+}
+
+void StackChanAvatarDisplay::SetFaceOverlay(bool on)
+{
+    DisplayLockGuard lock(this);
+    auto& stackchan = GetStackChan();
+    if (!stackchan.hasAvatar() || preview_image_ == nullptr) {
+        return;
+    }
+    auto* panel = static_cast<DefaultAvatar&>(stackchan.avatar()).getPanel();
+    if (panel == nullptr) {
+        return;
+    }
+    lv_obj_t* panel_obj = panel->get();
+    if (on) {
+        // Lock indicator: CROP the avatar's black panel down to a tight box around the face
+        // (the face keeps its native size and every eyelid expression is the stock animation —
+        // nothing is scaled), then lift it above the full-screen camera preview so the camera
+        // shows in the frame around the face. The face elements (eyes x=±70, mouth (0,26) up to
+        // 90×50, all with their look/blink offsets) fit inside this box, so no clipping is
+        // needed. Cropping instead of scaling keeps the redraw / SPI-flush area down to just
+        // this small box — the lightest possible composite.
+        static constexpr int kFaceBoxW = 220;
+        static constexpr int kFaceBoxH = 150;
+        lv_obj_set_size(panel_obj, kFaceBoxW, kFaceBoxH);
+        lv_obj_align(panel_obj, LV_ALIGN_CENTER, 0, 0);
+        lv_obj_move_foreground(panel_obj);
+    } else {
+        // Restore the full-screen avatar; the foregrounded preview covers it while searching.
+        lv_obj_set_size(panel_obj, 320, 240);
+        lv_obj_align(panel_obj, LV_ALIGN_CENTER, 0, 0);
+    }
 }
 
 void StackChanAvatarDisplay::SetCameraButtonVisible(bool visible)

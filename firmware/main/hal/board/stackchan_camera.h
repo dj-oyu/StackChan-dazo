@@ -6,6 +6,7 @@
 #include <thread>
 #include <memory>
 #include <vector>
+#include <functional>
 
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
@@ -44,12 +45,30 @@ private:
     std::string explain_token_;
     std::thread encoder_thread_;
 
+    // Grab one validated frame into frame_ (no shutter, no preview). Shared by both
+    // Capture() overloads. warmup_frames extra frames are dequeued+discarded first (photos
+    // use 2 to settle exposure; continuous tracking uses 0). Returns false on failure.
+    bool captureFrame(int warmup_frames);
+    // Render the current frame_ to the on-screen color preview (default photo path).
+    // Returns false if the preview could not be built (mirrors the old Capture() result).
+    bool renderPreview();
+
 public:
     StackChanCamera(const esp_video_init_config_t& config);
     ~StackChanCamera();
 
     virtual void SetExplainUrl(const std::string& url, const std::string& token);
+    // Called with the freshly captured frame (RGB565) while it is still valid. Lets a
+    // caller process a frame without Capture's built-in side effects.
+    using FrameHandler = std::function<void(const uint8_t* rgb565, int width, int height, int v4l2_format)>;
+
+    // Photo/vision capture: plays the shutter sound and renders the on-screen color preview.
     virtual bool Capture() override;
+    // Tracking capture: grabs a frame and hands it to `forward` while frame_ is still valid,
+    // with NO shutter sound and NO built-in preview render. The caller decides what to do
+    // (run detection, draw its own grayscale preview, ...), so the two never fight over the
+    // preview lv_image.
+    bool Capture(const FrameHandler& forward);
     virtual bool EncodeToJpegDataUri(std::string& data_uri, int quality = 80) override;
     bool DumpRawCaptureToLog();
     bool StreamCaptures();

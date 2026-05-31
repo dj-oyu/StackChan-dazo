@@ -329,6 +329,7 @@ idf_component_register(SRCS ${SOURCES}
                         mooncake
                         mooncake_log
                         smooth_ui_toolkit
+                        uhd_detect
                     )
 
 # Use target_compile_definitions to define BOARD_TYPE, BOARD_NAME

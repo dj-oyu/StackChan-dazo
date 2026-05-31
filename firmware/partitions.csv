@@ -1,9 +1,13 @@
 # ESP-IDF Partition Table
 # Name,   Type, SubType, Offset,  Size, Flags
+# OTA app slots grown 0x4f0000 -> 0x700000 each: adding esp-dl (UHD person tracker)
+# pushed the app image to ~6.2 MB, over the old 5.17 MB slot. The headroom comes from
+# the assets partition, which was 4 MB but only holds ~1.0 MB of generated assets
+# (now 0x1d0000 / ~1.8 MB, still ~0.8 MB free). The table fills the 16 MB flash exactly.
 nvs,      data, nvs,     0x9000,    0x4000,
 otadata,  data, ota,     0xd000,    0x2000,
 phy_init, data, phy,     0xf000,    0x1000,
-ota_0,    app,  ota_0,   0x20000,   0x4f0000,
-ota_1,    app,  ota_1,   ,          0x4f0000,
-assets,   data, spiffs,  0xA00000,  4M,
+ota_0,    app,  ota_0,   0x20000,   0x700000,
+ota_1,    app,  ota_1,   ,          0x700000,
+assets,   data, spiffs,  ,          0x1d0000,
 coredump, data, coredump,,          0x10000,

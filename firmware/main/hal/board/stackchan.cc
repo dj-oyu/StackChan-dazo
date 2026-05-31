@@ -114,15 +114,43 @@ public:
         return true;
     }
 
+    // Read the AXP2101 power-status register (0x01) tolerantly. Returns false on I2C error
+    // so power decisions can fail to the battery-protective side instead of trusting a bogus
+    // value. (I2cDevice::ReadReg returns 0 on error, which here would look like "external
+    // power present, not discharging" — the worst assumption for a battery device.)
+    bool TryReadPowerStatus(uint8_t& status)
+    {
+        status = 0;
+        return TryReadRegs(0x01, &status, 1) == ESP_OK;
+    }
+
     bool IsExternalPowerConnected()
     {
-        const uint8_t power_status      = ReadReg(0x01);
+        uint8_t power_status = 0;
+        if (!TryReadPowerStatus(power_status)) {
+            // Pessimistic on I2C failure: assume NOT externally powered (running on battery)
+            // so the power-save / shutdown timers still engage and the battery is protected
+            // against deep discharge. Wrongly assuming external power could drain it flat.
+            return false;
+        }
         const uint8_t current_direction = (power_status & 0b01100000) >> 5;
         const bool is_charging_done     = (power_status & 0b00000111) == 0b00000100;
 
         // Treat any non-discharging state as externally powered so a plugged-in cable
         // still counts even after the battery is full.
         return current_direction != 2 || is_charging_done;
+    }
+
+    // Hides Axp2101::IsDischarging so the power-save poll fails pessimistically (assume
+    // discharging) on a transient I2C error, rather than a convenient "not discharging"
+    // that would keep the device awake on battery.
+    bool IsDischarging()
+    {
+        uint8_t power_status = 0;
+        if (!TryReadPowerStatus(power_status)) {
+            return true;  // pessimistic: assume on-battery discharge
+        }
+        return ((power_status & 0b01100000) >> 5) == 2;
     }
 };
 

@@ -34,6 +34,9 @@
 # MacOS desktop metadata files
 .DS_Store
 
+# Build / serial-capture logs
+*.log
+
 # Build files
 build/
 cmake-build-*/
@@ -42,6 +45,10 @@ components/*
 !components/esp-now/**
 !components/jp_font/
 !components/jp_font/**
+# UHD person-detection component (ported esp-dl model + glue) — must be committed or the
+# person-tracking build breaks on a fresh clone.
+!components/uhd_detect/
+!components/uhd_detect/**
 managed_components/*
 
 # PlatformIO

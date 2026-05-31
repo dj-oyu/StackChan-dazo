@@ -85,3 +85,7 @@ CONFIG_LV_USE_SNAPSHOT=y
 CONFIG_LV_USE_IMGFONT=y
 CONFIG_LV_BUILD_EXAMPLES=n
 CONFIG_LV_BUILD_DEMOS=n
+
+# esp-dl ESP32-S3 assembly acceleration (UHD person tracker). esp-dl 3.3.0 references
+# CONFIG_TIE728_BOOST but does not declare it; defined in main/Kconfig.projbuild.
+CONFIG_TIE728_BOOST=y

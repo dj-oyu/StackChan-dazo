@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: MIT
  */
 #include "hal.h"
+#include "stackchan/vision/person_tracker.h"
 #include <memory>
 #include <mooncake_log.h>
 #include <nvs_flash.h>
@@ -336,6 +337,11 @@ void Hal::startXiaozhi()
 
     // Start stackchan update task
     xTaskCreatePinnedToCore(_stackchan_update_task, "stackchan", 4096, NULL, 3, NULL, 1);
+
+    // Start the person-tracking detection task (camera + UHD esp-dl). The matching
+    // PersonTrackModifier is attached when the avatar display is created and aims
+    // the head at whoever this task detects.
+    stackchan::vision::PersonTracker::instance().begin();
 
     hal_bridge::start_xiaozhi_app();
 }

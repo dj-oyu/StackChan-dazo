@@ -1,0 +1,73 @@
+/*
+ * SPDX-FileCopyrightText: 2026 dj-oyu
+ *
+ * SPDX-License-Identifier: MIT
+ */
+#pragma once
+#include <atomic>
+#include <cstdint>
+
+namespace stackchan::vision {
+
+/**
+ * @brief Continuous human-presence tracker.
+ *
+ * A dedicated FreeRTOS task captures camera frames and runs the UHD
+ * (ultra-lightweight human detection) esp-dl model, then publishes the detected
+ * person's offset from the frame center. PersonTrackModifier consumes that offset
+ * on the avatar/servo update thread to aim the head, so the heavy inference never
+ * runs on the UI thread and only small atomics cross the thread boundary.
+ *
+ * Detection is "person" (whole body), not face: it keeps working when the subject
+ * faces away or is far, which is what we want for "turn toward the person".
+ */
+class PersonTracker {
+public:
+    struct Target {
+        uint32_t seq;           // increments once per processed frame
+        bool found;             // a person was detected on the latest frame
+        float err_x;            // [-0.5, 0.5] person-center horizontal offset (+ = right of center)
+        float err_y;            // [-0.5, 0.5] person-center vertical offset (+ = below center)
+        float score;            // detection confidence of the chosen box
+        uint32_t last_seen_ms;  // millis() of the last positive detection
+    };
+
+    static PersonTracker& instance();
+
+    /// Spawn the detection task. Idempotent; safe to call from startXiaozhi().
+    void begin();
+
+    void setEnabled(bool e) { enabled_.store(e); }
+    bool enabled() const { return enabled_.load(); }
+
+    // Debug: draw the camera frame (grayscale L8, half the RGB565 bandwidth) with the
+    // detected bounding box onto the screen. Useful for verifying detection and tuning.
+    void setPreviewEnabled(bool e) { preview_enabled_.store(e); }
+    bool previewEnabled() const { return preview_enabled_.load(); }
+
+    /// Set by the modifier while the head is actively chasing a person. Idle
+    /// motion checks this and stands down so the two don't fight.
+    void setEngaged(bool e) { engaged_.store(e); }
+    bool engaged() const { return engaged_.load(); }
+
+    Target snapshot() const;
+
+private:
+    PersonTracker() = default;
+    static void taskTrampoline(void* arg);
+    void taskLoop();
+
+    std::atomic<bool> started_{false};
+    std::atomic<bool> enabled_{true};
+    std::atomic<bool> engaged_{false};
+    std::atomic<bool> preview_enabled_{true};
+
+    std::atomic<uint32_t> seq_{0};
+    std::atomic<bool> found_{false};
+    std::atomic<float> err_x_{0.f};
+    std::atomic<float> err_y_{0.f};
+    std::atomic<float> score_{0.f};
+    std::atomic<uint32_t> last_seen_ms_{0};
+};
+
+}  // namespace stackchan::vision
