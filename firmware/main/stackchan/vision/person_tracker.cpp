@@ -17,7 +17,6 @@
 #include <freertos/task.h>
 #include <esp_log.h>
 #include <esp_heap_caps.h>
-#include <esp_timer.h>
 #include <settings.h>
 
 #include <algorithm>
@@ -466,21 +465,21 @@ void PersonTracker::taskLoop()
         int cap_h               = 0;      // captured frame height (valid after buffer freed)
         int cap_mean_luma       = 128;    // measured frame mean luma (for the moved det log)
         int cap_luma_std        = 99;     // measured frame luma std  (for the moved det log)
-        int64_t t_loop0        = esp_timer_get_time();
-        int64_t t_lock_req     = 0;
-        int64_t t_lock_acq     = 0;
-        int64_t t_capture_done = 0;
-        int64_t t_cb0          = 0;
-        int64_t t_stats_done   = 0;
-        int64_t t_gate_done    = 0;
-        int64_t t_gain_done    = 0;
-        int64_t t_detect_done  = 0;
+        uint32_t t_loop0        = GetHAL().millis();
+        uint32_t t_lock_req     = 0;
+        uint32_t t_lock_acq     = 0;
+        uint32_t t_capture_done = 0;
+        uint32_t t_cb0          = 0;
+        uint32_t t_stats_done   = 0;
+        uint32_t t_gate_done    = 0;
+        uint32_t t_gain_done    = 0;
+        uint32_t t_detect_done  = 0;
 
         {
             // In active/idle tracking, the tracker is the camera owner: LLM photo tool calls run
             // during conversation mode, where active_ is false and the tracker is blocked.
             // Avoid taking the camera mutex on the hot UHD path.
-            t_lock_req = esp_timer_get_time();
+            t_lock_req = GetHAL().millis();
             t_lock_acq = t_lock_req;
             // The handler runs WHILE the single mmap buffer is HELD (req.count==1), so it stays
             // cheap (~10 ms): sample luma, run the flat/dark gate, and build the 64x64 det_buf.
@@ -490,7 +489,7 @@ void PersonTracker::taskLoop()
             // frame). det_buf (internal RAM) and preview_gray (PSRAM) are caller-owned and survive
             // the QBUF, so detecting/drawing on them after release is safe.
             bool capture_ok = cam->Capture([&](const uint8_t* data, int w, int h, int /*fmt*/, bool swap_bytes) {
-                t_cb0 = esp_timer_get_time();
+                t_cb0 = GetHAL().millis();
                 if (!data || w <= 0 || h <= 0) {
                     return;
                 }
@@ -511,7 +510,7 @@ void PersonTracker::taskLoop()
                 } else {
                     frame_luma_stats(data, w, h, &mean_luma, &luma_std, swap_bytes);
                 }
-                t_stats_done = esp_timer_get_time();
+                t_stats_done = GetHAL().millis();
 
                 // 2) Flatness / darkness gate: a dark or covered frame is nearly uniform (low
                 //    std-dev) — the detector hallucinates a fixed "default" box on it (GC0308's
@@ -529,7 +528,7 @@ void PersonTracker::taskLoop()
                     preview_gray = nullptr;
                     scene_dark = true;
                     dark_mode = true;
-                    t_gate_done = esp_timer_get_time();
+                    t_gate_done = GetHAL().millis();
                     return;  // candidate stays false -> reported as "no person"
                 }
                 if (dark_mode) {
@@ -546,7 +545,7 @@ void PersonTracker::taskLoop()
                         }
                     }
                 }
-                t_gate_done = esp_timer_get_time();
+                t_gate_done = GetHAL().millis();
 
                 // 3) Build the detector's native 64x64 input. If the frame is dark (backlit /
                 //    looking up at the user), apply gain during this resize instead of making a
@@ -559,7 +558,7 @@ void PersonTracker::taskLoop()
                 if (gain > 1.0f && preview_gray) {
                     scale_gray(preview_gray, static_cast<size_t>(preview_w) * preview_h, gain);
                 }
-                t_gain_done = esp_timer_get_time();
+                t_gain_done = GetHAL().millis();
 
                 // Export to taskLoop scope: the frame is good and non-dark, det_buf is built, and
                 // the dims are needed below (after the buffer is freed) to scale detector boxes back
@@ -571,11 +570,11 @@ void PersonTracker::taskLoop()
                 cap_luma_std  = luma_std;
                 frame_ready   = true;
             });
-            t_capture_done = esp_timer_get_time();
+            t_capture_done = GetHAL().millis();
             if (!capture_ok) {
-                ESP_LOGW(TAG, "[PERF] capture failed lock_wait=%.2f capture=%.2f",
-                         (t_lock_acq - t_lock_req) / 1000.0f,
-                         (t_capture_done - t_lock_acq) / 1000.0f);
+                ESP_LOGW(TAG, "[PERF] capture failed lock_wait=%u capture=%u",
+                         (unsigned)(t_lock_acq - t_lock_req),
+                         (unsigned)(t_capture_done - t_lock_acq));
             }
         }
         // ---- mmap buffer is now QBUF'd (released) -- the ~141 ms inference below no longer holds it ----
@@ -717,7 +716,7 @@ void PersonTracker::taskLoop()
             if (preview_gray && candidate) {
                 draw_box_on_gray(preview_gray, preview_w, preview_h, kPreviewDownsample, bx1, by1, bx2, by2);
             }
-            t_detect_done = esp_timer_get_time();
+            t_detect_done = GetHAL().millis();
         }
 
         // The tracker reports whether the associated target was detected this frame. Static-
@@ -745,20 +744,20 @@ void PersonTracker::taskLoop()
             hal_bridge::board_hide_detection_preview();
             preview_shown = false;
         }
-        int64_t t_preview_done = esp_timer_get_time();
+        uint32_t t_preview_done = GetHAL().millis();
 
         ESP_LOGI(TAG,
-                 "[PERF] tracker lock_wait=%.2f capture_total=%.2f cb_delay=%.2f stats=%.2f gate=%.2f gain=%.2f "
-                 "detect_assoc=%.2f preview_submit=%.2f loop=%.2f preview=%d dark=%d found=%d",
-                 (t_lock_acq - t_lock_req) / 1000.0f,
-                 (t_capture_done - t_lock_acq) / 1000.0f,
-                 (t_cb0 > 0 ? t_cb0 - t_lock_acq : 0) / 1000.0f,
-                 (t_stats_done > 0 && t_cb0 > 0 ? t_stats_done - t_cb0 : 0) / 1000.0f,
-                 (t_gate_done > 0 && t_stats_done > 0 ? t_gate_done - t_stats_done : 0) / 1000.0f,
-                 (t_gain_done > 0 && t_gate_done > 0 ? t_gain_done - t_gate_done : 0) / 1000.0f,
-                 (t_detect_done > 0 && t_gain_done > 0 ? t_detect_done - t_gain_done : 0) / 1000.0f,
-                 (t_preview_done - t_capture_done) / 1000.0f,
-                 (t_preview_done - t_loop0) / 1000.0f,
+                 "[PERF] tracker lock_wait=%u capture_total=%u cb_delay=%u stats=%u gate=%u gain=%u "
+                 "detect_assoc=%u preview_submit=%u loop=%u preview=%d dark=%d found=%d",
+                 (unsigned)(t_lock_acq - t_lock_req),
+                 (unsigned)(t_capture_done - t_lock_acq),
+                 (unsigned)(t_cb0 > 0 ? t_cb0 - t_lock_acq : 0),
+                 (unsigned)(t_stats_done > 0 && t_cb0 > 0 ? t_stats_done - t_cb0 : 0),
+                 (unsigned)(t_gate_done > 0 && t_stats_done > 0 ? t_gate_done - t_stats_done : 0),
+                 (unsigned)(t_gain_done > 0 && t_gate_done > 0 ? t_gain_done - t_gate_done : 0),
+                 (unsigned)(t_detect_done > 0 && t_gain_done > 0 ? t_detect_done - t_gain_done : 0),
+                 (unsigned)(t_preview_done - t_capture_done),
+                 (unsigned)(t_preview_done - t_loop0),
                  (int)want_preview,
                  (int)scene_dark,
                  (int)found);
