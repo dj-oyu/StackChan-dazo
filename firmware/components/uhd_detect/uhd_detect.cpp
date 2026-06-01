@@ -19,6 +19,23 @@
 #define UHD_MODEL_NAME "uhd_model"
 #endif
 
+// Cap (bytes) on the internal (DIRAM) SRAM the model's greedy memory manager may use before
+// spilling to PSRAM. Weights are param_copy'd out of flash and activations are allocated by the
+// MM; with the esp-dl default of 0 everything lands in slow QUAD-80MHz PSRAM, contended by
+// WiFi/audio — which is why inference measured ~141ms (memory-stall bound, floor ~81ms). The
+// model is built in the person_track task AFTER the agent runtime is up, when runtime-free
+// internal is only tens of KB, so this is intentionally conservative. The heap-delta log in the
+// ctor reports the real internal/PSRAM split so this can be raised once the big dynamic internal
+// users (AFE/wake-word, LVGL buffers) are moved to PSRAM.
+#ifndef UHD_MAX_INTERNAL_SIZE
+// Model stays in PSRAM (0). Putting 40KB of it in internal SRAM dropped infer 94->46ms but
+// starved internal (free_int 53KB->18.5KB) and BROKE wake-word detection. Reverted to 0 to keep
+// wake word working; the bandwidth wins (BT removal + WiFi->PSRAM + §4) still give infer ~94ms
+// median / 21ms floor (was 141ms) for free. Re-raise only after finding a cap that preserves
+// wake word (the heap log + a wake-word test bracket the safe value).
+#define UHD_MAX_INTERNAL_SIZE 0
+#endif
+
 #define SYMBOL_JOIN(a, b) a##b
 #define SYMBOL_MAKE(a, b) SYMBOL_JOIN(a, b)
 #define UHD_MODEL_START SYMBOL_MAKE(SYMBOL_MAKE(_binary_, UHD_MODEL_SYMBOL), _start)
@@ -260,9 +277,12 @@ UltraLightweightHumanDetect::UltraLightweightHumanDetect(float score_thr, float 
     m_model_data = blob.data;
     m_model_owned = blob.owned;
 
+    const size_t int_before   = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+    const size_t psram_before = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+
     m_model = new dl::Model(reinterpret_cast<const char *>(m_model_data),
                             fbs::MODEL_LOCATION_IN_FLASH_RODATA,
-                            0,
+                            UHD_MAX_INTERNAL_SIZE,
                             dl::MEMORY_MANAGER_GREEDY,
                             nullptr,
                             true);
@@ -272,6 +292,15 @@ UltraLightweightHumanDetect::UltraLightweightHumanDetect(float score_thr, float 
     }
 
     m_model->minimize();
+
+    // Ground truth for tuning UHD_MAX_INTERNAL_SIZE: how much INTERNAL vs PSRAM the model actually
+    // consumed (weights copy + activation arena). max_internal_size caps internal-first allocation;
+    // the remainder spills to PSRAM. Raise the cap once more internal headroom is freed.
+    const size_t int_after   = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+    const size_t psram_after = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+    ESP_LOGI(kTag, "model memory used: internal=%d psram=%d (cap=%d) | free now: internal=%u psram=%u",
+             (int)(int_before - int_after), (int)(psram_before - psram_after),
+             (int)UHD_MAX_INTERNAL_SIZE, (unsigned)int_after, (unsigned)psram_after);
 
     // esp-dl 3.3.0's ImagePreprocessor takes a bool `rgb_swap` instead of the older
     // capability bitmask (DL_IMAGE_CAP_*). RGB565 byte order is now conveyed entirely by
