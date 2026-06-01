@@ -4,15 +4,18 @@
  * SPDX-License-Identifier: MIT
  */
 #include "hal.h"
+#include <sdkconfig.h>
+#include <mooncake_log.h>
+#include <settings.h>
+
+static const std::string_view _tag = "HAL-BLE";
+
+#if defined(CONFIG_BT_ENABLED)
 #include "utils/bleprph/bleprph.h"
 #include "utils/secret_logic/secret_logic.h"
 #include <ArduinoJson.hpp>
-#include <mooncake_log.h>
 #include <mooncake.h>
-#include <settings.h>
 #include <esp_mac.h>
-
-static const std::string_view _tag = "HAL-BLE";
 
 static int _handle_ble_motion_write(const char* json_data, uint16_t len, uint16_t conn_handle)
 {
@@ -278,6 +281,36 @@ void Hal::startAppConfigServer()
     mooncake::GetMooncake().extensionManager()->createAbility(std::make_unique<AppConfigServerWorker>());
 }
 
+#else  // !CONFIG_BT_ENABLED
+
+/* -------------------------------------------------------------------------- */
+/*           Bluetooth removed: no-op stubs for the BLE-based API.            */
+/* -------------------------------------------------------------------------- */
+void Hal::ble_init(bool /*useAltUuid*/)
+{
+    mclog::tagWarn(_tag, "ble_init: Bluetooth disabled in this build");
+}
+
+void Hal::startBleServer()
+{
+    mclog::tagWarn(_tag, "startBleServer: Bluetooth disabled in this build");
+}
+
+bool Hal::isBleConnected()
+{
+    return false;
+}
+
+void Hal::startAppConfigServer()
+{
+    mclog::tagWarn(_tag, "startAppConfigServer: Bluetooth disabled in this build");
+}
+
+#endif  // CONFIG_BT_ENABLED
+
+/* -------------------------------------------------------------------------- */
+/*        App-config persistence (NVS only, independent of Bluetooth).        */
+/* -------------------------------------------------------------------------- */
 bool Hal::isAppConfiged()
 {
     Settings settings("app_config", false);

@@ -21,7 +21,12 @@ file(GLOB_RECURSE STACK_CHAN_SOURCES
     "stackchan/*.cc"
     "stackchan/*.cpp"
 )
-set(STACK_CHAN_INCLUDE_DIRS 
+# Exclude removed Mooncake apps (slim build to free internal SRAM).
+list(FILTER STACK_CHAN_SOURCES EXCLUDE REGEX "/apps/(app_avatar|app_espnow_ctrl|app_app_center|app_ezdata|app_dance)/")
+# Bluetooth removed: drop the NimBLE peripheral glue. hal_ble.cpp stays compiled
+# (it provides non-BT NVS helpers + no-op BLE stubs guarded by CONFIG_BT_ENABLED).
+list(FILTER STACK_CHAN_SOURCES EXCLUDE REGEX "/hal/utils/bleprph/")
+set(STACK_CHAN_INCLUDE_DIRS
     "."
 )
 list(APPEND STACK_CHAN_SOURCES main.cpp)
