@@ -76,6 +76,11 @@ constexpr int kFlatStd = 10;
 constexpr uint32_t kDarkLogIntervalMs = 3000;
 constexpr int kDetectInputSize = 64;
 constexpr uint32_t kPreviewPeriodMs = 500;
+// While conversation mode is active, UHD detection/preview/head tracking stay suspended,
+// but the GC0308 DVP stream still needs occasional DQBUF/QBUF cycles. With req.count==1,
+// leaving the single mmap buffer filled for the whole conversation can make the sensor resume
+// with green/corrupt frames and sometimes stick there.
+constexpr uint32_t kConversationCameraKeepaliveMs = 200;
 
 // Mean + std-dev of luma over a coarse subsample of an RGB565-LE frame (cheap; the
 // darkness/flatness signal when the preview is off so build_gray_preview doesn't run).
@@ -323,10 +328,10 @@ void PersonTracker::taskLoop()
 
     while (true) {
         // Conversation gate. When the agent is in a conversation, setActive(false) has been called;
-        // stand down (drop preview, report no target so the head holds) and BLOCK here with zero CPU
-        // — freeing the PSRAM bus + CPU for the audio pipeline — until setActive(true) wakes us at
-        // conversation end. The on/off is commanded by the state machine; the loop never polls agent
-        // state itself.
+        // stand down (drop preview, report no target so the head holds), but keep the DVP stream
+        // breathing with a cheap DQBUF/QBUF. UHD inference, preview allocation/LVGL, and head
+        // aiming remain off, so audio keeps the CPU/PSRAM budget while the single camera buffer
+        // does not sit stalled for the whole conversation.
         if (!active_.load()) {
             if (preview_shown) {
                 hal_bridge::board_hide_detection_preview();
@@ -334,7 +339,16 @@ void PersonTracker::taskLoop()
             }
             found_.store(false);
             seq_.fetch_add(1);
-            ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+            if (hal_bridge::is_xiaozhi_ready() && !GetStackChan().motion().isModifyLocked()) {
+                StackChanCamera* cam = hal_bridge::board_get_camera();
+                if (cam != nullptr) {
+                    std::unique_lock<std::mutex> lk(hal_bridge::camera_capture_mutex(), std::defer_lock);
+                    if (lk.try_lock()) {
+                        (void)cam->PumpOneFrame();
+                    }
+                }
+            }
+            ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(kConversationCameraKeepaliveMs));
             continue;
         }
 

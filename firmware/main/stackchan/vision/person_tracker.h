@@ -54,8 +54,8 @@ public:
 
     /// Explicit task on/off, driven by the agent conversation state machine (NOT polled inside
     /// the loop): false on wake-word/conversation start (the task stands down — hides preview,
-    /// reports no target — and blocks with zero CPU, freeing the PSRAM bus + CPU for audio);
-    /// true on conversation end / return to idle (the task resumes UHD detection + preview).
+    /// reports no target, and only pumps the camera buffer occasionally); true on conversation
+    /// end / return to idle (the task resumes UHD detection + preview).
     void setActive(bool active);
     bool engaged() const { return engaged_.load(); }
 
@@ -68,8 +68,8 @@ private:
 
     std::atomic<bool> started_{false};
     std::atomic<bool> enabled_{true};
-    // Conversation gate (see setActive). Starts inactive: the task blocks right after building the
-    // detector and only runs once the agent reaches idle (STANDBY) and calls setActive(true).
+    // Conversation gate (see setActive). Starts inactive: after building the detector, the task
+    // only performs camera keepalive until the agent reaches idle (STANDBY) and calls setActive(true).
     std::atomic<bool> active_{false};
     TaskHandle_t task_handle_{nullptr};
     std::atomic<bool> engaged_{false};
