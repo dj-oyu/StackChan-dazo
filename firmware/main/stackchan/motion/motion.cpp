@@ -105,6 +105,11 @@ bool Motion::isMoving()
     return _yaw_servo->isMoving() || _pitch_servo->isMoving();
 }
 
+bool Motion::isCommandedMotionActive() const
+{
+    return _yaw_servo->isCommandedMotionActive() || _pitch_servo->isCommandedMotionActive();
+}
+
 int Motion::getCurrentYawAngle()
 {
     return _yaw_servo->getCurrentAngle();

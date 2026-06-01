@@ -225,7 +225,7 @@ private:
     // On-device beat detector: decimate the 100 Hz kick energy, detect kick onsets,
     // octave-fold + median the intervals into a tempo, and PLL the beat phase. Result
     // is published via hal_bridge for the LED pulse. Runs in the audio task.
-    void BeatDetectStep(int energy, bool moving);
+    void BeatDetectStep(int energy);
     struct BeatDet {
         float dec_sum = 0.0f;
         int dec_cnt = 0;

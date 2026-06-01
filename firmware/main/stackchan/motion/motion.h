@@ -149,6 +149,7 @@ public:
     void lookAtPoint(float x, float y, float z, int speed = 500);
 
     bool isMoving();
+    bool isCommandedMotionActive() const;
     uitk::Vector2i getCurrentAngles();
     int getCurrentYawAngle();
     int getCurrentPitchAngle();
@@ -170,6 +171,7 @@ private:
     {
         return radians * RAD_TO_DEG;
     }
+
 };
 
 }  // namespace stackchan::motion

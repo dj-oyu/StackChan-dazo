@@ -6,6 +6,7 @@
 #pragma once
 #include <smooth_ui_toolkit.hpp>
 #include <uitk/short_namespace.hpp>
+#include <atomic>
 #include <cstdint>
 
 namespace stackchan::motion {
@@ -87,6 +88,7 @@ public:
      * @return false
      */
     bool isMoving();
+    bool isCommandedMotionActive() const;
 
     /**
      * @brief
@@ -147,6 +149,9 @@ public:
 protected:
     Servo()
     {
+        _angle_anim.onComplete([this]() {
+            _commanded_motion_active.store(false, std::memory_order_relaxed);
+        });
     }
 
     void set_angle_limit(uitk::Vector2i angleLimit)
@@ -168,6 +173,7 @@ protected:
 protected:
     uitk::Vector2i _angle_limit;
     uitk::AnimateValue _angle_anim;
+    std::atomic<bool> _commanded_motion_active{false};
 
     uint32_t _last_tick               = 0;
     uint32_t _last_torque_check_tick  = 0;

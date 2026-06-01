@@ -97,6 +97,11 @@ bool Servo::isMoving()
     return _angle_anim.done() == false || is_moving_impl();
 }
 
+bool Servo::isCommandedMotionActive() const
+{
+    return _commanded_motion_active.load(std::memory_order_relaxed);
+}
+
 void Servo::apply_default_spring_options()
 {
     auto& options          = _angle_anim.springOptions();
@@ -108,12 +113,17 @@ void Servo::apply_default_spring_options()
 void Servo::update_angle_anim_target(int angle)
 {
     angle = uitk::clamp(angle, _angle_limit.x, _angle_limit.y);
+    const int current_angle   = getCurrentAngle();
+    const bool should_move    = angle != current_angle || angle != static_cast<int>(_angle_anim.end);
 
     if (_auto_angle_sync_enabled) {
-        _angle_anim.teleport(getCurrentAngle());  // Use current angle as start
+        _angle_anim.teleport(current_angle);  // Use current angle as start
     }
     _angle_anim             = angle;  // Apply new target
     _snap_to_target_on_rest = true;
+    if (should_move) {
+        _commanded_motion_active.store(true, std::memory_order_relaxed);
+    }
 }
 
 uitk::SpringOptions_t Servo::map_speed_to_spring_options(int speed)

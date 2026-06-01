@@ -207,6 +207,11 @@ bool servo_is_moving()
     return GetStackChan().motion().isMoving();
 }
 
+bool servo_commanded_motion_active()
+{
+    return GetStackChan().motion().isCommandedMotionActive();
+}
+
 static BeatState s_beat_state;
 static std::mutex s_beat_mutex;
 

@@ -88,7 +88,10 @@ void app_play_sound(const std::string_view& sound);
 // True while the head servos are mid-move. Lets audio-side code (e.g. the idle
 // music survey / future beat detector) ignore frames contaminated by servo noise
 // using the known motion state instead of trying to detect it acoustically.
+// May query servo hardware. Do not call from audio_input.
 bool servo_is_moving();
+// Non-blocking commanded-motion state. Safe to call from audio_input.
+bool servo_commanded_motion_active();
 
 // Beat-detector state shared from the audio task (producer) to the stackchan update
 // task (consumer, drives the LED pulse). Beats occur at anchor_us + k*period_us.

@@ -751,7 +751,7 @@ void AudioService::MaybeEmitSpectrum(const std::vector<int16_t>& frame) {
 
     // ([KICK] serial stream removed now that detection runs on-device; re-enable with
     //  printf("[KICK]%c%02x\n", mv?'1':'0', v); if the PC viewer is needed again.)
-    BeatDetectStep(v, hal_bridge::servo_is_moving());
+    BeatDetectStep(v);
 }
 
 // Beat detector constants (tuned on the PC preview).
@@ -775,7 +775,7 @@ static void beat_isort(int64_t* a, int n) {
     }
 }
 
-void AudioService::BeatDetectStep(int energy, bool moving) {
+void AudioService::BeatDetectStep(int energy) {
     // 1) Decimate the 100 Hz energy to ~33 Hz (smoother single peaks).
     beat_.dec_sum += (float)energy;
     if (++beat_.dec_cnt < kBeatDecimate) {
@@ -819,7 +819,7 @@ void AudioService::BeatDetectStep(int energy, bool moving) {
         ESP_LOGI(TAG, "[BEAT] UNLOCK");
     }
 
-    if (moving) {
+    if (hal_bridge::servo_commanded_motion_active()) {
         return;  // servo noise: keep the baseline fresh but don't fire onsets
     }
 
