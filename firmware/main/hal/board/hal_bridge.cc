@@ -176,7 +176,7 @@ void board_show_detection_preview(void* l8_data, int width, int height, bool fac
     const int64_t t_set0 = esp_timer_get_time();
     disp->SetDetectionPreviewImage(std::move(image), face_overlay);
     const int64_t t_set1 = esp_timer_get_time();
-    ESP_LOGI("hal_bridge",
+    ESP_LOGD("hal_bridge",
              "[PERF] detection_preview alloc_wrap=%.2f display_set=%.2f total=%.2f size=%dx%d overlay=%d",
              (t_set0 - t0) / 1000.0f,
              (t_set1 - t_set0) / 1000.0f,

@@ -572,7 +572,7 @@ void PersonTracker::taskLoop()
             });
             t_capture_done = GetHAL().millis();
             if (!capture_ok) {
-                ESP_LOGW(TAG, "[PERF] capture failed lock_wait=%u capture=%u",
+                ESP_LOGD(TAG, "[PERF] capture failed lock_wait=%u capture=%u",
                          (unsigned)(t_lock_acq - t_lock_req),
                          (unsigned)(t_capture_done - t_lock_acq));
             }
@@ -746,7 +746,7 @@ void PersonTracker::taskLoop()
         }
         uint32_t t_preview_done = GetHAL().millis();
 
-        ESP_LOGI(TAG,
+        ESP_LOGD(TAG,
                  "[PERF] tracker lock_wait=%u capture_total=%u cb_delay=%u stats=%u gate=%u gain=%u "
                  "detect_assoc=%u preview_submit=%u loop=%u preview=%d dark=%d found=%d",
                  (unsigned)(t_lock_acq - t_lock_req),

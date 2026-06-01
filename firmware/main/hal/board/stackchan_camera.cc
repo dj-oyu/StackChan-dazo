@@ -789,7 +789,7 @@ bool StackChanCamera::captureFrame(int warmup_frames, const FrameHandler* raw_fo
                 if (ioctl(video_fd_, VIDIOC_QBUF, &buf) != 0) {
                     ESP_LOGE(TAG, "VIDIOC_QBUF failed");
                 }
-                ESP_LOGI(TAG,
+                ESP_LOGD(TAG,
                          "[PERF] camera_capture(raw) warmup=%d attempt=%d join=%.2f dq=%.2f diag=%.2f q=%.2f "
                          "total=%.2f frame=%ux%u fmt=0x%08lx swap=%d",
                          warmup_frames, i, join_us / 1000.0f, (t_dq1 - t_dq0) / 1000.0f, diag_us / 1000.0f,
@@ -1120,7 +1120,7 @@ bool StackChanCamera::captureFrame(int warmup_frames, const FrameHandler* raw_fo
         }
         const int64_t t_q1 = esp_timer_get_time();
         if (captured_frame) {
-            ESP_LOGI(TAG,
+            ESP_LOGD(TAG,
                      "[PERF] camera_capture warmup=%d attempt=%d join=%.2f dq=%.2f alloc=%.2f copy=%.2f diag=%.2f "
                      "rotate=%.2f q=%.2f total=%.2f frame=%ux%u len=%u fmt=0x%08lx",
                      warmup_frames,
