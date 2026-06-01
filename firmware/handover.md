@@ -108,8 +108,10 @@ returns; lit person → `pend=1→2→3 locked -> DET`.
 
 ## Build / flash / debug notes (this machine: IDF v6.0)
 
-- Init env then run: `. "$env:IDF_PATH\export.ps1"; idf.py build` ; flash `idf.py -p COM3 flash`
-  (target esp32s3). See memory `esp-idf-invocation`.
+- Build from `D:\vscode\stackchan\StackChan-dazo\firmware`: `. "$env:IDF_PATH\export.ps1"; idf.py build`
+  with `$env:IDF_PATH = C:\Users\power\esp32\esp-idf` (target esp32s3). Flash: `idf.py -p COM3 flash`.
+  In the Codex sandbox, if `ccache ... CreateProcess failed` or ninja build-log `Permission denied`
+  appears, rerun with `$env:IDF_CCACHE_ENABLE="0"` and normal-user escalation. Verified 2026-06-01.
 - **esp-dl 3.3.0 does NOT build under IDF v6.0 out of the box.** `managed_components/*` is
   gitignored, so after any component re-resolve / fullclean run
   **`python tools/patch_esp_dl_for_idf6.py`** (idempotent) before building, or the build breaks.
