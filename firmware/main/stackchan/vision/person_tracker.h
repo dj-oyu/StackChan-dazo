@@ -59,6 +59,13 @@ public:
     void setActive(bool active);
     bool engaged() const { return engaged_.load(); }
 
+    /// Called by PersonTrackModifier when the box it is aiming at has been judged static (a wall /
+    /// furniture the head centered that never moves). The detection task drops its association lock
+    /// and spatially blacklists that box region for a few seconds, so it (a) stops ignoring every
+    /// OTHER candidate while a stationary box is present and (b) doesn't immediately re-lock the same
+    /// spot. Latches; consumed on the task's next loop.
+    void rejectCurrentTarget() { reject_request_.store(true); }
+
     Target snapshot() const;
 
 private:
@@ -85,6 +92,9 @@ private:
     TaskHandle_t task_handle_{nullptr};
     std::atomic<bool> engaged_{false};
     std::atomic<bool> preview_enabled_{true};
+    // Set by rejectCurrentTarget() (modifier thread), consumed by the task: drop the lock + blacklist
+    // the current target's region. Latches so a reject signalled between loops is not lost.
+    std::atomic<bool> reject_request_{false};
 
     std::atomic<uint32_t> seq_{0};
     std::atomic<bool> found_{false};

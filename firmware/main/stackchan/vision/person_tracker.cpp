@@ -42,7 +42,23 @@ constexpr float kDetectScoreThr = 0.15f;  // model's internal box filter (defaul
 // false-positive boxes that pop up elsewhere (which otherwise look like "fast movement").
 constexpr float kAssocGatePx     = 90.f;  // max per-frame target jump (320x240 frame)
 constexpr int kReacquireMissDet  = 25;    // drop the lock after this many unassociated detections (~3 s)
-constexpr uint32_t kPeriodMs = 120;  // ~8 Hz detection cadence
+// Inter-loop idle. The detection cadence is dominated by the inference itself (detect_assoc
+// ~130 ms when the system is quiet, ballooning to 200-300 ms under core-0 load via shared
+// memory-bus contention) plus the periodic preview publish, so this delay is NOT the binding
+// constraint — measured best/median period was ~160/410 ms. Trimmed modestly from 120 to 80 ms
+// to claw back a little idle on quiet frames while keeping enough yield that the lower-priority
+// person_track task (core 1, pri 2) hands core 1 back to imu/headtouch/touch/stackchan_update,
+// preserving servo/LVGL smoothness.
+constexpr uint32_t kPeriodMs = 80;
+
+// Static-target blacklist. When the modifier judges the locked box static (a wall/furniture) it
+// calls rejectCurrentTarget(); we then drop the lock AND ignore any box whose center lands within
+// kBlacklistRadiusPx of the rejected position for kBlacklistMs. Without this the stationary box —
+// always present, always inside the association gate — would be re-selected (largest box) and
+// re-locked within a few frames, so a real person elsewhere is never noticed. The blacklist is
+// spatial (not a blanket mute): a person who appears AWAY from the furniture is acquired at once.
+constexpr float kBlacklistRadiusPx = 90.f;
+constexpr uint32_t kBlacklistMs    = 6000;
 
 // Lock-confirmation debounce. Before locking onto a NEW target, require this many consecutive
 // frames each producing a box near the same spot. A real person yields a spatially stable box
@@ -75,7 +91,22 @@ constexpr int kDarkLuma = 8;
 constexpr int kFlatStd = 10;
 constexpr uint32_t kDarkLogIntervalMs = 3000;
 constexpr int kDetectInputSize = 64;
-constexpr uint32_t kPreviewPeriodMs = 500;
+// Preview-publish cadence, counted in DETECTION FRAMES (publish the on-screen mosaic every Nth
+// detection), NOT a wall-clock interval. A `now - last >= ms` timer drifts with the variable loop
+// period (a slow, contended loop and a fast one are treated identically, so the preview rate
+// wanders and — when the loop period exceeds the interval — *every* loop becomes a heavy publish,
+// defeating the throttle). Counting frames makes the heavy publish land on a fixed 1-in-N share of
+// loops regardless of timing. N=3 -> ~1/3 of loops pay the LVGL publish; the rest are cheap
+// detect-only frames. (preview is also force-shown immediately whenever it is not currently on
+// screen, e.g. first frame / after a dark-scene hide, independent of the counter.)
+constexpr int kPreviewEveryNFrames = 3;
+
+// Try-lock timeout for the best-effort preview publish. The detect task (core1, pri 2) must never
+// block on the LVGL lock held by the lvgl_port render task (core1, pri 1) mid-render+flush — that
+// stall (~165ms measured) is the median killer. A tiny positive timeout makes the publish a real
+// try-lock (lvgl_port_lock(0) would wait FOREVER); if LVGL is busy we skip this frame and keep
+// detecting. Self-balancing: sparse publishes keep LVGL idle, so the try usually succeeds.
+constexpr int kPreviewLockTimeoutMs = 2;
 
 // Mean + std-dev of luma over a coarse subsample of an RGB565-LE frame (cheap; the
 // darkness/flatness signal when the preview is off so build_gray_preview doesn't run).
@@ -331,6 +362,12 @@ void PersonTracker::taskLoop()
     int lock_pending = 0;
     float pend_cx    = 0.f;
     float pend_cy    = 0.f;
+    // Static-target blacklist (see rejectCurrentTarget / kBlacklistMs): a region we refuse to
+    // select boxes from until bl_until_ms, set when the modifier reports the current target static.
+    bool bl_active      = false;
+    float bl_cx         = 0.f;
+    float bl_cy         = 0.f;
+    uint32_t bl_until_ms = 0;
     // Reusable UHD input buffer. Keep it small and preferably internal-RAM backed; the model was
     // trained on 64x64 stretched frames, so the detector never needs the full 320x240 RGB565 copy.
     uint16_t* det_buf = static_cast<uint16_t*>(
@@ -344,7 +381,7 @@ void PersonTracker::taskLoop()
         delete detector;
         return;
     }
-    uint32_t last_preview_ms = 0;
+    int frames_since_preview = kPreviewEveryNFrames;  // detection frames since the last preview publish
 
     while (true) {
         // Conversation gate. When the agent is in a conversation, setActive(false) has been called;
@@ -399,8 +436,27 @@ void PersonTracker::taskLoop()
 
         const bool want_preview = preview_enabled_.load();
         const uint32_t now_ms   = GetHAL().millis();
+
+        // Static-target rejection from the modifier: drop the association lock and blacklist the
+        // box region we were aiming at, so the stationary box stops masking other candidates and
+        // isn't re-locked immediately. track_cx/cy hold the last locked target position.
+        if (reject_request_.exchange(false) && locked) {
+            bl_cx       = track_cx;
+            bl_cy       = track_cy;
+            bl_until_ms = now_ms + kBlacklistMs;
+            bl_active   = true;
+            locked      = false;
+            lock_pending = 0;
+            assoc_miss  = 0;
+            ESP_LOGI(TAG, "static target rejected -> drop lock, blacklist (%.0f,%.0f) for %ums",
+                     bl_cx, bl_cy, (unsigned)kBlacklistMs);
+        }
+        if (bl_active && now_ms >= bl_until_ms) {
+            bl_active = false;
+        }
+        ++frames_since_preview;
         const bool want_preview_update =
-            want_preview && (!preview_shown || now_ms - last_preview_ms >= kPreviewPeriodMs);
+            want_preview && (!preview_shown || frames_since_preview >= kPreviewEveryNFrames);
         uint8_t* preview_gray   = nullptr;
         int preview_w           = 0;
         int preview_h           = 0;
@@ -555,6 +611,14 @@ void PersonTracker::taskLoop()
                     std::swap(y1, y2);
                 }
             };
+            // Reject boxes sitting on a blacklisted static target (see kBlacklistMs). Applied in
+            // BOTH selection branches so the furniture is neither re-followed (locked) nor
+            // re-selected as the largest box (unlocked) while the blacklist is active.
+            auto in_blacklist = [&](float cx, float cy) {
+                if (!bl_active) return false;
+                float d2 = (cx - bl_cx) * (cx - bl_cx) + (cy - bl_cy) * (cy - bl_cy);
+                return d2 < kBlacklistRadiusPx * kBlacklistRadiusPx;
+            };
 
             // Detect on the native-size frame and scale boxes back to camera coords. det_buf already
             // holds the gain-applied LE 64x64 input, so the model input is unchanged.
@@ -581,6 +645,7 @@ void PersonTracker::taskLoop()
                     load_scaled_box(r, rx1, ry1, rx2, ry2);
                     float cx = 0.5f * (rx1 + rx2);
                     float cy = ry1 + kAimHeadFrac * (ry2 - ry1);
+                    if (in_blacklist(cx, cy)) continue;
                     float d2 = (cx - track_cx) * (cx - track_cx) + (cy - track_cy) * (cy - track_cy);
                     if (d2 <= best_d2) {
                         best_d2  = d2;
@@ -594,6 +659,9 @@ void PersonTracker::taskLoop()
                     if (r.box.size() < 4 || r.score < kAimScoreThr) continue;
                     int rx1, ry1, rx2, ry2;
                     load_scaled_box(r, rx1, ry1, rx2, ry2);
+                    float cx = 0.5f * (rx1 + rx2);
+                    float cy = ry1 + kAimHeadFrac * (ry2 - ry1);
+                    if (in_blacklist(cx, cy)) continue;
                     int a = (rx2 - rx1) * (ry2 - ry1);
                     if (a > best_area) {
                         best_area = a;
@@ -673,10 +741,15 @@ void PersonTracker::taskLoop()
             // face is composited (cropped) over the camera; otherwise the plain mosaic shows.
             // preview_gray is the back buffer; publishing it (borrowed) makes it the new front, so
             // flip the index — the next frame writes the other buffer, never the one LVGL now shows.
-            hal_bridge::board_show_detection_preview(preview_gray, preview_w, preview_h, engaged_.load());
-            preview_front_idx_ ^= 1;
-            preview_shown = true;
-            last_preview_ms = now_ms;
+            // Best-effort: if LVGL is busy the publish is skipped (returns false); keep BOTH buffers
+            // (no flip) and do NOT reset the frame counter, so the next eligible frame retries.
+            // Detection is never blocked on the lock.
+            if (hal_bridge::board_try_show_detection_preview(preview_gray, preview_w, preview_h,
+                                                             engaged_.load(), kPreviewLockTimeoutMs)) {
+                preview_front_idx_ ^= 1;
+                preview_shown = true;
+                frames_since_preview = 0;
+            }
         } else if (preview_shown && !want_preview) {
             hal_bridge::board_hide_detection_preview();
             preview_shown = false;

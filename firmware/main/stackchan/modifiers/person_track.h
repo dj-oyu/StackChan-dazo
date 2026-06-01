@@ -9,6 +9,7 @@
 #include <smooth_ui_toolkit.hpp>
 #include <uitk/short_namespace.hpp>
 #include <hal/hal.h>
+#include <esp_log.h>
 #include <cmath>
 
 namespace stackchan {
@@ -42,9 +43,11 @@ public:
             return;
         }
 
-        // After a target was judged static (a wall/furniture the head had centered and that
-        // never moved), stand down for a cooldown so IdleMotion can scan the head elsewhere
-        // instead of us immediately re-centering the same spot.
+        // After a target was judged static, stand down briefly. This is only a short *bridge*:
+        // the real suppression is the tracker's spatial blacklist (rejectCurrentTarget below),
+        // which keeps the same furniture box from being re-locked while still allowing OTHER
+        // candidates. The bridge just covers the one-loop latency until the tracker applies it,
+        // so we don't re-engage the stale furniture detection in the meantime.
         if (now < ignore_until_ms_) {
             disengage(tracker);
             return;
@@ -63,11 +66,11 @@ public:
         // Rising edge: seed the integrator from where the head currently points so
         // we drive relative to reality, then claim engagement to mute idle motion.
         if (!active_) {
-            auto cur         = motion.getCurrentAngles();  // 0.1deg units (yaw, pitch)
-            accum_yaw_       = cur.x;
-            accum_pitch_     = cur.y;
-            active_          = true;
-            centered_streak_ = 0;
+            auto cur     = motion.getCurrentAngles();  // 0.1deg units (yaw, pitch)
+            accum_yaw_   = cur.x;
+            accum_pitch_ = cur.y;
+            active_         = true;
+            stuck_since_ms_ = 0;  // reset the "railed and can't aim" dwell timer
             tracker.setEngaged(true);
         }
 
@@ -79,32 +82,56 @@ public:
         }
         last_seq_ = t.seq;
 
-        bool moved = false;
+        const int prev_yaw   = accum_yaw_;
+        const int prev_pitch = accum_pitch_;
+        bool want_move       = false;  // a correction was requested (target outside the deadzone)
         if (std::fabs(t.err_x) > kDeadzoneX) {
             int d = static_cast<int>(std::lround(kKpYaw * t.err_x)) * kYawDir;
             d     = uitk::clamp(d, -kMaxStepYaw, kMaxStepYaw);
             accum_yaw_ = uitk::clamp(accum_yaw_ + d, kYawMin, kYawMax);
-            moved      = true;
+            want_move  = true;
         }
         if (std::fabs(t.err_y) > kDeadzoneY) {
             int d = static_cast<int>(std::lround(kKpPitch * t.err_y)) * kPitchDir;
             d     = uitk::clamp(d, -kMaxStepPitch, kMaxStepPitch);
             accum_pitch_ = uitk::clamp(accum_pitch_ + d, kPitchMin, kPitchMax);
-            moved        = true;
+            want_move    = true;
         }
-        if (moved) {
+        // Did the head pose actually change? A correction the clamp swallowed (head already at its
+        // yaw/pitch limit) leaves accum unchanged.
+        const bool head_changed = (accum_yaw_ != prev_yaw) || (accum_pitch_ != prev_pitch);
+        if (head_changed) {
             motion.moveWithSpeed(accum_yaw_, accum_pitch_, kSpeed);
-            centered_streak_ = 0;  // target needed correcting -> it's moving -> not static
-        } else {
-            // Target sits inside the deadzone (centered, not moving). A real person fidgets
-            // and leaves the deadzone; a wall/furniture stays put. After enough consecutive
-            // still detections, judge it static: stand down + cooldown so idle scans away.
-            // (This uses the controller's own "no correction needed" state — no servo read,
-            // and it works *while* aiming, unlike an isMoving()/box-stillness check.)
-            if (++centered_streak_ >= kStaticHoldHits) {
-                ignore_until_ms_ = now + kStaticCooldownMs;
+        }
+
+        // Give-up condition: NOT "the target stopped moving" (that would abandon a still / inactive
+        // PERSON we are looking straight at), but "we are trying to aim and physically CAN'T". That
+        // is exactly want_move (target outside the deadzone, we asked to turn) AND !head_changed (the
+        // servo is railed at a limit, the command didn't budge). A target we can actually center
+        // clears want_move, so a motionless person stays tracked indefinitely; only an unreachable
+        // box — furniture off to the side at the yaw/pitch clamp, the observed permanent-lock case —
+        // trips this. Sustained for kStuckHoldMs, we drop the tracker lock + blacklist the spot.
+        const bool stuck = want_move && !head_changed;
+        if (stuck) {
+            if (stuck_since_ms_ == 0) {
+                stuck_since_ms_ = now;
+            } else if (now - stuck_since_ms_ >= kStuckHoldMs) {
+                ESP_LOGI("PersonTrk", "unreachable target -> reject (stuck %ums, err=%.2f,%.2f accum=%d,%d)",
+                         (unsigned)(now - stuck_since_ms_), t.err_x, t.err_y, accum_yaw_, accum_pitch_);
+                tracker.rejectCurrentTarget();
+                ignore_until_ms_ = now + kRejectBridgeMs;
                 disengage(tracker);
+                return;
             }
+        } else {
+            stuck_since_ms_ = 0;  // centered (no correction wanted) or still free to move -> not stuck
+        }
+
+        if (now - dbg_log_ms_ >= kDbgLogMs) {
+            dbg_log_ms_ = now;
+            ESP_LOGI("PersonTrk", "engaged err=%.2f,%.2f accum=%d,%d want=%d moved=%d stuck=%ums",
+                     t.err_x, t.err_y, accum_yaw_, accum_pitch_, (int)want_move, (int)head_changed,
+                     (unsigned)(stuck ? now - stuck_since_ms_ : 0));
         }
     }
 
@@ -115,7 +142,6 @@ private:
             active_ = false;
             tracker.setEngaged(false);
         }
-        centered_streak_ = 0;
     }
 
     // ---- Tunables. Signs/gains assume the GC0308 mounting + servo polarity and
@@ -132,17 +158,23 @@ private:
     static constexpr int kYawMin = -800, kYawMax = 800;
     static constexpr int kPitchMin = 100, kPitchMax = 500;
     static constexpr int kSpeed = 260;
-    // Static-target rejection: this many consecutive centered (deadzone) detections marks the
-    // target static, then we stand down for the cooldown so idle motion looks elsewhere.
-    static constexpr int kStaticHoldHits        = 16;    // ~2 s at the ~8 Hz detect rate
-    static constexpr uint32_t kStaticCooldownMs = 5000;
+    // Give-up on an UNREACHABLE target (see _update): when a correction is requested but the servo
+    // is railed (head can't move toward the target) continuously for kStuckHoldMs, drop the lock +
+    // blacklist the spot. This deliberately does NOT fire on a centered still target, so an inactive
+    // person we are looking straight at is kept. kRejectBridgeMs is the short local stand-down that
+    // covers the tracker's one-loop latency before its spatial blacklist takes over.
+    static constexpr uint32_t kStuckHoldMs    = 2000;
+    static constexpr uint32_t kRejectBridgeMs = 1000;
+    static constexpr uint32_t kDbgLogMs       = 700;  // throttle for the engaged-state debug log
 
     bool active_              = false;
     uint32_t last_seq_        = 0;
     int accum_yaw_            = 0;
     int accum_pitch_          = 0;
-    int centered_streak_      = 0;
+    // "Railed and can't aim" dwell: millis() when the stall began, 0 when not stalled.
+    uint32_t stuck_since_ms_  = 0;
     uint32_t ignore_until_ms_ = 0;
+    uint32_t dbg_log_ms_      = 0;
 };
 
 }  // namespace stackchan
