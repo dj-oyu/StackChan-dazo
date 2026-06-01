@@ -203,6 +203,7 @@ private:
     void OpusCodecTask();
     void PushTaskToEncodeQueue(AudioTaskType type, std::vector<int16_t>&& pcm);
     void SetDecodeSampleRate(int sample_rate, int frame_duration);
+    void OpenOpusEncoder();  // lazy-opened on first Opus encode; never called in raw-PCM (Grok) sessions
     void CheckAndUpdateAudioPowerState();
     void SynthSquelchCue(std::vector<int16_t>& out, int sample_rate, int duration_ms, float amplitude, bool rasp);
 
