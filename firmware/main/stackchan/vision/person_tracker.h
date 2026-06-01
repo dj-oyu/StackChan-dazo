@@ -66,6 +66,17 @@ private:
     static void taskTrampoline(void* arg);
     void taskLoop();
 
+    // Detection-preview double buffer (L8 mosaic). The task (single producer) writes the BACK
+    // buffer and publishes a BORROWED reference to LVGL; the FRONT buffer (currently shown) is
+    // never written, so no per-frame malloc/free and no torn frame. Allocated once on first use
+    // and kept for the process (this is a singleton task). The preview dims are constant
+    // (sensor / kPreviewDownsample), so the size never grows after the first allocation — hence
+    // it is safe to (re)allocate only while nothing is borrowed. back = preview_buf_[front ^ 1].
+    uint8_t* ensurePreviewBackBuffer(size_t n);
+    uint8_t* preview_buf_[2]   = {nullptr, nullptr};
+    size_t   preview_buf_size_ = 0;
+    int      preview_front_idx_ = 0;
+
     std::atomic<bool> started_{false};
     std::atomic<bool> enabled_{true};
     // Conversation gate (see setActive). Starts inactive: after building the detector, the task

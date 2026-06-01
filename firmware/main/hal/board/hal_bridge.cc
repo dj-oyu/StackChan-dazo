@@ -163,15 +163,13 @@ void board_show_detection_preview(void* l8_data, int width, int height, bool fac
     const int64_t t0 = esp_timer_get_time();
     auto* disp = dynamic_cast<StackChanAvatarDisplay*>(Board::GetInstance().GetDisplay());
     if (disp == nullptr || l8_data == nullptr) {
-        if (l8_data) {
-            heap_caps_free(l8_data);
-        }
-        return;
+        return;  // l8_data is borrowed (caller-owned); nothing to free here.
     }
-    // L8 = 1 byte/pixel; stride == width. SetPreviewImage takes ownership of the
-    // LvglAllocatedImage, which frees l8_data when the next frame replaces it.
+    // L8 = 1 byte/pixel; stride == width. l8_data is BORROWED: the caller (PersonTracker) owns it
+    // as one half of a fixed double buffer and guarantees it stays valid and unwritten until the
+    // next publish, so the preview wraps it in a non-owning LvglBorrowedImage (no free on replace).
     size_t size = static_cast<size_t>(width) * static_cast<size_t>(height);
-    auto image  = std::make_unique<LvglAllocatedImage>(l8_data, size, width, height, width, LV_COLOR_FORMAT_L8);
+    auto image  = std::make_unique<LvglBorrowedImage>(l8_data, size, width, height, width, LV_COLOR_FORMAT_L8);
     // SetDetectionPreviewImage takes the display lock itself (DisplayLockGuard); do NOT wrap it
     // in disply_lvgl_lock() too, or we risk a double-lock hang. It also applies the overlay mode
     // in the same critical section so z-order/size only change on mode transitions.

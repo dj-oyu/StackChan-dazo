@@ -65,8 +65,9 @@ StackChanCamera* board_get_camera();
 std::mutex& camera_capture_mutex();
 
 // Detection preview (debug). Shows a grayscale (LV_COLOR_FORMAT_L8) camera frame with
-// the person bounding box on the avatar screen. board_show_detection_preview takes
-// ownership of l8_data (heap_caps-allocated, width*height bytes) and frees it.
+// the person bounding box on the avatar screen. l8_data (width*height bytes) is BORROWED,
+// not owned: the caller keeps ownership and must keep it valid and unwritten until the next
+// publish/hide (PersonTracker satisfies this with a fixed double buffer). Not freed here.
 // face_overlay=true composites the real avatar face over the camera (the avatar's black
 // background is masked transparent and it is lifted above the camera) as the lock indicator;
 // false shows the plain camera mosaic.

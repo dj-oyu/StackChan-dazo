@@ -152,9 +152,12 @@ constexpr int kPreviewDownsample = 4;
 // the per-pixel luma conversion, the mean luma over the downsampled set (~1/ds^2 of the
 // frame = our whole-frame brightness estimate) is returned via out_mean_luma — this drives
 // both the darkness gate and the auto-brightness gain, so no separate luma pass is needed.
-// Caller (board_show_detection_preview) takes ownership of the buffer. nullptr on alloc fail.
-uint8_t* build_gray_preview(const uint8_t* rgb565, int w, int h, int ds, int* out_w, int* out_h, int* out_mean_luma,
-                            int* out_std_luma, bool swap)
+// Downsample an RGB565 frame into the caller-provided L8 buffer `out` (must hold at least
+// (w/ds)*(h/ds) bytes) and report the downsampled dims + mean/std luma. Returns false on invalid
+// dims or a null buffer. Does NOT allocate — the buffer is owned by the caller (PersonTracker's
+// preview double buffer).
+bool build_gray_preview(const uint8_t* rgb565, int w, int h, int ds, uint8_t* out, int* out_w, int* out_h,
+                        int* out_mean_luma, int* out_std_luma, bool swap)
 {
     const int ow   = w / ds;
     const int oh   = h / ds;
@@ -162,14 +165,11 @@ uint8_t* build_gray_preview(const uint8_t* rgb565, int w, int h, int ds, int* ou
     *out_h         = oh;
     *out_mean_luma = 0;
     *out_std_luma  = 0;
-    if (ow <= 0 || oh <= 0) {
-        return nullptr;
+    if (ow <= 0 || oh <= 0 || out == nullptr) {
+        return false;
     }
-    const size_t n = static_cast<size_t>(ow) * static_cast<size_t>(oh);
-    auto* gray     = static_cast<uint8_t*>(heap_caps_malloc(n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-    if (!gray) {
-        return nullptr;
-    }
+    const size_t n      = static_cast<size_t>(ow) * static_cast<size_t>(oh);
+    uint8_t* gray       = out;
     const uint16_t* src = reinterpret_cast<const uint16_t*>(rgb565);
     uint32_t sum        = 0;
     uint64_t sum_sq     = 0;
@@ -192,7 +192,7 @@ uint8_t* build_gray_preview(const uint8_t* rgb565, int w, int h, int ds, int* ou
     double var = static_cast<double>(sum_sq) / n - m * m;
     *out_mean_luma = static_cast<int>(m);
     *out_std_luma  = static_cast<int>(std::sqrt(var > 0 ? var : 0.0));
-    return gray;
+    return true;
 }
 
 // Brighten the L8 preview in place by `gain` so the on-screen mosaic matches the brightened
@@ -229,6 +229,31 @@ PersonTracker& PersonTracker::instance()
 {
     static PersonTracker s;
     return s;
+}
+
+// Return the BACK buffer (the one not currently published), allocating the pair on first use.
+// Reallocation only happens when a larger size is requested; since the preview dims are constant
+// at runtime, that occurs exactly once (before anything is borrowed), so it never frees a buffer
+// LVGL is still showing. Returns nullptr if either allocation fails (caller falls back to coarse
+// luma stats and skips the preview).
+uint8_t* PersonTracker::ensurePreviewBackBuffer(size_t n)
+{
+    if (preview_buf_size_ < n) {
+        for (auto*& b : preview_buf_) {
+            heap_caps_free(b);
+            b = static_cast<uint8_t*>(heap_caps_malloc(n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+        }
+        if (!preview_buf_[0] || !preview_buf_[1]) {
+            for (auto*& b : preview_buf_) {
+                heap_caps_free(b);
+                b = nullptr;
+            }
+            preview_buf_size_ = 0;
+            return nullptr;
+        }
+        preview_buf_size_ = n;
+    }
+    return preview_buf_[preview_front_idx_ ^ 1];
 }
 
 PersonTracker::Target PersonTracker::snapshot() const
@@ -423,9 +448,12 @@ void PersonTracker::taskLoop()
                 int mean_luma = 128;
                 int luma_std  = 99;
                 if (!dark_mode && want_preview_update) {
-                    preview_gray = build_gray_preview(data, w, h, kPreviewDownsample, &preview_w, &preview_h,
-                                                      &mean_luma, &luma_std, swap_bytes);
-                    if (preview_gray == nullptr) {
+                    const size_t pn   = static_cast<size_t>(w / kPreviewDownsample) * (h / kPreviewDownsample);
+                    uint8_t* back     = ensurePreviewBackBuffer(pn);
+                    if (back && build_gray_preview(data, w, h, kPreviewDownsample, back, &preview_w, &preview_h,
+                                                   &mean_luma, &luma_std, swap_bytes)) {
+                        preview_gray = back;
+                    } else {
                         frame_luma_stats(data, w, h, &mean_luma, &luma_std, swap_bytes);
                     }
                 } else {
@@ -444,12 +472,9 @@ void PersonTracker::taskLoop()
                         last_dark_log_ms = now;
                     }
                     // The camera mosaic is a pointless (and wasteful to render) flat dark frame —
-                    // drop the preview and let the normal avatar come back. Free the buffer we
-                    // built only to measure luma; it is never shown.
-                    if (preview_gray) {
-                        heap_caps_free(preview_gray);
-                        preview_gray = nullptr;
-                    }
+                    // drop the preview and let the normal avatar come back. The back buffer we built
+                    // into is persistent (double buffer) and simply left unpublished; nothing to free.
+                    preview_gray = nullptr;
                     scene_dark = true;
                     dark_mode = true;
                     t_gate_done = esp_timer_get_time();
@@ -459,9 +484,12 @@ void PersonTracker::taskLoop()
                     ESP_LOGI(TAG, "scene recovered (luma=%d std=%d) -> resume detection", mean_luma, luma_std);
                     dark_mode = false;
                     if (want_preview_update) {
-                        preview_gray = build_gray_preview(data, w, h, kPreviewDownsample, &preview_w, &preview_h,
-                                                          &mean_luma, &luma_std, swap_bytes);
-                        if (preview_gray == nullptr) {
+                        const size_t pn = static_cast<size_t>(w / kPreviewDownsample) * (h / kPreviewDownsample);
+                        uint8_t* back   = ensurePreviewBackBuffer(pn);
+                        if (back && build_gray_preview(data, w, h, kPreviewDownsample, back, &preview_w, &preview_h,
+                                                       &mean_luma, &luma_std, swap_bytes)) {
+                            preview_gray = back;
+                        } else {
                             frame_luma_stats(data, w, h, &mean_luma, &luma_std, swap_bytes);
                         }
                     }
@@ -643,7 +671,10 @@ void PersonTracker::taskLoop()
         } else if (preview_gray) {
             // Camera mosaic + tracked box. face_overlay = engaged: when locked, the real avatar
             // face is composited (cropped) over the camera; otherwise the plain mosaic shows.
+            // preview_gray is the back buffer; publishing it (borrowed) makes it the new front, so
+            // flip the index — the next frame writes the other buffer, never the one LVGL now shows.
             hal_bridge::board_show_detection_preview(preview_gray, preview_w, preview_h, engaged_.load());
+            preview_front_idx_ ^= 1;
             preview_shown = true;
             last_preview_ms = now_ms;
         } else if (preview_shown && !want_preview) {
