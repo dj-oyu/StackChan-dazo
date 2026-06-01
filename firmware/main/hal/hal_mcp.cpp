@@ -15,6 +15,7 @@
 #include <lvgl_display.h>
 #include <freertos/semphr.h>
 #include <freertos/task.h>
+#include <algorithm>
 #include <cstdio>
 
 using namespace stackchan;
@@ -36,30 +37,58 @@ static void move_head_from_json(int yaw, int pitch, int speed)
 }
 
 // The head move is a spring animation that keeps running on the stackchan update
-// task (hal.cpp) after move_head_from_json() returns. Block until the head
-// actually reaches its target before the shutter fires (otherwise the photo is
-// taken mid-rotation), capped so a stalled/disconnected servo can't hang the
-// call, then add a short post-motion settle for mechanical vibration / the
-// sensor's auto-exposure to stabilize.
-static void wait_for_head_to_settle(int extra_settle_ms)
+// task (hal.cpp) after move_head_from_json() returns. Block until the commanded
+// head animation completes before the shutter fires (otherwise the photo is
+// taken mid-rotation), then add a short post-motion settle for mechanical
+// vibration / the sensor's auto-exposure to stabilize. Use the cached commanded
+// motion state here so the camera path never polls the servo UART.
+static bool wait_for_head_to_settle(int extra_settle_ms)
 {
     auto& motion = GetStackChan().motion();
 
-    const int poll_ms  = 20;
-    const int max_wait = 4000;
-    int waited         = 0;
-    // Let the freshly-set animation target register before sampling isMoving().
+    const int poll_ms       = 20;
+    const int settle_step_ms = 50;
+    const int max_wait      = 8000;
+    int waited              = 0;
+    // Let the freshly-set animation target register before sampling motion state.
+    motion.update();
     vTaskDelay(pdMS_TO_TICKS(poll_ms));
+    motion.update();
     waited += poll_ms;
-    while (motion.isMoving() && waited < max_wait) {
+    while (motion.isCommandedMotionActive() && waited < max_wait) {
         vTaskDelay(pdMS_TO_TICKS(poll_ms));
+        motion.update();
         waited += poll_ms;
     }
-    if (extra_settle_ms > 0) {
-        vTaskDelay(pdMS_TO_TICKS(extra_settle_ms));
+    if (motion.isCommandedMotionActive()) {
+        mclog::tagWarn(_tag, "head did not settle: motion_wait={}ms extra={}ms commanded_active={}", waited,
+                       extra_settle_ms, motion.isCommandedMotionActive());
+        return false;
     }
-    mclog::tagInfo(_tag, "head settled: motion_wait={}ms extra={}ms still_moving={}", waited, extra_settle_ms,
-                   static_cast<int>(motion.isMoving()));
+    int settled = 0;
+    while (settled < extra_settle_ms) {
+        const int step = std::min(settle_step_ms, extra_settle_ms - settled);
+        vTaskDelay(pdMS_TO_TICKS(step));
+        motion.update();
+        settled += step;
+        if (motion.isCommandedMotionActive()) {
+            waited += settled;
+            settled = 0;
+            while (motion.isCommandedMotionActive() && waited < max_wait) {
+                vTaskDelay(pdMS_TO_TICKS(poll_ms));
+                motion.update();
+                waited += poll_ms;
+            }
+            if (motion.isCommandedMotionActive()) {
+                mclog::tagWarn(_tag, "head moved during settle: motion_wait={}ms extra={}ms commanded_active={}",
+                               waited, extra_settle_ms, motion.isCommandedMotionActive());
+                return false;
+            }
+        }
+    }
+    mclog::tagInfo(_tag, "head settled: motion_wait={}ms extra={}ms commanded_active={}", waited, extra_settle_ms,
+                   motion.isCommandedMotionActive());
+    return true;
 }
 
 void Hal::xiaozhi_mcp_init()
@@ -183,15 +212,13 @@ void Hal::xiaozhi_mcp_init()
                     head_turned = true;
                 }
 
-                wait_for_head_to_settle(settle_ms);
+                if (!wait_for_head_to_settle(settle_ms)) {
+                    throw std::runtime_error("Head did not settle before photo");
+                }
 
                 TaskPriorityReset priority_reset(1);
-                {
-                    // Serialize against the continuous person-tracking capture.
-                    std::lock_guard<std::mutex> cam_lock(hal_bridge::camera_capture_mutex());
-                    if (!camera->Capture()) {
-                        throw std::runtime_error("Failed to capture photo");
-                    }
+                if (!camera->Capture()) {
+                    throw std::runtime_error("Failed to capture photo");
                 }
 
                 // The frame is now grabbed, so turn the head back to where it was
@@ -224,7 +251,7 @@ void Hal::xiaozhi_mcp_init()
                     m.pitchServo().moveWithSpeed(original_pitch * 10, speed);
                     m.setAutoAngleSyncEnabled(true);
                 }
-                wait_for_head_to_settle(0);
+                (void)wait_for_head_to_settle(0);
                 head_turned = false;
 
                 bool accepted = false;

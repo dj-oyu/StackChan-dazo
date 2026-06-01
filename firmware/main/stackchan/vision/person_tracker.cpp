@@ -76,11 +76,6 @@ constexpr int kFlatStd = 10;
 constexpr uint32_t kDarkLogIntervalMs = 3000;
 constexpr int kDetectInputSize = 64;
 constexpr uint32_t kPreviewPeriodMs = 500;
-// While conversation mode is active, UHD detection/preview/head tracking stay suspended,
-// but the GC0308 DVP stream still needs occasional DQBUF/QBUF cycles. With req.count==1,
-// leaving the single mmap buffer filled for the whole conversation can make the sensor resume
-// with green/corrupt frames and sometimes stick there.
-constexpr uint32_t kConversationCameraKeepaliveMs = 200;
 
 // Mean + std-dev of luma over a coarse subsample of an RGB565-LE frame (cheap; the
 // darkness/flatness signal when the preview is off so build_gray_preview doesn't run).
@@ -328,10 +323,8 @@ void PersonTracker::taskLoop()
 
     while (true) {
         // Conversation gate. When the agent is in a conversation, setActive(false) has been called;
-        // stand down (drop preview, report no target so the head holds), but keep the DVP stream
-        // breathing with a cheap DQBUF/QBUF. UHD inference, preview allocation/LVGL, and head
-        // aiming remain off, so audio keeps the CPU/PSRAM budget while the single camera buffer
-        // does not sit stalled for the whole conversation.
+        // stand down (drop preview, report no target so the head holds) and block until
+        // setActive(true) wakes us at conversation end.
         if (!active_.load()) {
             if (preview_shown) {
                 hal_bridge::board_hide_detection_preview();
@@ -339,16 +332,7 @@ void PersonTracker::taskLoop()
             }
             found_.store(false);
             seq_.fetch_add(1);
-            if (hal_bridge::is_xiaozhi_ready() && !GetStackChan().motion().isModifyLocked()) {
-                StackChanCamera* cam = hal_bridge::board_get_camera();
-                if (cam != nullptr) {
-                    std::unique_lock<std::mutex> lk(hal_bridge::camera_capture_mutex(), std::defer_lock);
-                    if (lk.try_lock()) {
-                        (void)cam->PumpOneFrame();
-                    }
-                }
-            }
-            ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(kConversationCameraKeepaliveMs));
+            ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
             continue;
         }
 
@@ -416,13 +400,11 @@ void PersonTracker::taskLoop()
         int64_t t_detect_done  = 0;
 
         {
-            // Serialize with the photo/vision path (look_and_take_photo also calls
-            // Capture()); a single V4L2 device cannot be dequeued from two tasks. The
-            // handler runs while frame_ is valid; we do detection + preview build there.
-            std::unique_lock<std::mutex> lk(hal_bridge::camera_capture_mutex(), std::defer_lock);
+            // In active/idle tracking, the tracker is the camera owner: LLM photo tool calls run
+            // during conversation mode, where active_ is false and the tracker is blocked.
+            // Avoid taking the camera mutex on the hot UHD path.
             t_lock_req = esp_timer_get_time();
-            lk.lock();
-            t_lock_acq = esp_timer_get_time();
+            t_lock_acq = t_lock_req;
             // The handler runs WHILE the single mmap buffer is HELD (req.count==1), so it stays
             // cheap (~10 ms): sample luma, run the flat/dark gate, and build the 64x64 det_buf.
             // It does NOT call detector->run() — the ~141 ms inference happens BELOW, after Capture()

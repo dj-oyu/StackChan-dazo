@@ -85,9 +85,6 @@ public:
     bool Capture(const FrameHandler& forward);
     virtual bool EncodeToJpegDataUri(std::string& data_uri, int quality = 80) override;
     bool DumpRawCaptureToLog();
-    // DQBUF/QBUF exactly one frame without validation, copy, preview, or JPEG side effects.
-    // Used as a low-cost keepalive while conversation mode has UHD/preview suspended.
-    bool PumpOneFrame();
     bool StreamCaptures();
 
     // 翻转控制函数

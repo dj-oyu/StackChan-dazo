@@ -11,7 +11,6 @@
 #include "mcp_server.h"
 #include "assets.h"
 #include "settings.h"
-#include "hal/board/hal_bridge.h"
 
 #include <cstring>
 #include <esp_log.h>
@@ -1172,10 +1171,6 @@ void Application::RequestCameraAttachment() {
         }
 
         TaskPriorityReset priority_reset(1);
-        // Hold the shared camera-grab lock from capture through JPEG encode so the
-        // continuous person-tracking task cannot realloc the frame buffer while the
-        // user is still reviewing/attaching this photo. Released when the lambda returns.
-        std::lock_guard<std::mutex> cam_lock(hal_bridge::camera_capture_mutex());
         if (!camera->Capture()) {
             display->ShowNotification("Failed to capture photo");
             return;

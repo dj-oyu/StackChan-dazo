@@ -1312,32 +1312,6 @@ bool StackChanCamera::DumpRawCaptureToLog()
     return true;
 }
 
-bool StackChanCamera::PumpOneFrame()
-{
-    if (!streaming_on_ || video_fd_ < 0) {
-        return false;
-    }
-
-    struct v4l2_buffer buf = {};
-    buf.type               = V4L2_BUF_TYPE_VIDEO_CAPTURE;
-    buf.memory             = V4L2_MEMORY_MMAP;
-    const int64_t t0       = esp_timer_get_time();
-    if (ioctl(video_fd_, VIDIOC_DQBUF, &buf) != 0) {
-        ESP_LOGE(TAG, "keepalive VIDIOC_DQBUF failed");
-        return false;
-    }
-    const int64_t t_dq = esp_timer_get_time();
-    if (ioctl(video_fd_, VIDIOC_QBUF, &buf) != 0) {
-        ESP_LOGE(TAG, "keepalive VIDIOC_QBUF failed");
-        return false;
-    }
-    ESP_LOGD(TAG, "[PERF] camera_keepalive dq=%.2f total=%.2f bytes=%u",
-             (t_dq - t0) / 1000.0f,
-             (esp_timer_get_time() - t0) / 1000.0f,
-             (unsigned)buf.bytesused);
-    return true;
-}
-
 bool StackChanCamera::StreamCaptures()
 {
     if (encoder_thread_.joinable()) {
