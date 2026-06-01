@@ -56,10 +56,6 @@ public:
     virtual void ClearChatMessages() override;
     virtual void SetPreviewImage(std::unique_ptr<LvglImage> image) override;
     void SetDetectionPreviewImage(std::unique_ptr<LvglImage> image, bool face_overlay);
-    // Best-effort variant for the detection hot path: takes the LVGL lock with a short timeout.
-    // Returns false (publishing nothing) if the renderer is busy, so the caller (person_tracker)
-    // never blocks on the lock. The blocking SetDetectionPreviewImage stays for the photo path.
-    bool TrySetDetectionPreviewImage(std::unique_ptr<LvglImage> image, bool face_overlay, int timeout_ms);
     // Person-tracking lock indicator: when `on`, crop the avatar panel to the face box and lift
     // it above the camera preview. `off` restores the normal full-screen avatar panel.
     void SetFaceOverlay(bool on);

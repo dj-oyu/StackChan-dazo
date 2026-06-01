@@ -101,13 +101,6 @@ constexpr int kDetectInputSize = 64;
 // screen, e.g. first frame / after a dark-scene hide, independent of the counter.)
 constexpr int kPreviewEveryNFrames = 3;
 
-// Try-lock timeout for the best-effort preview publish. The detect task (core1, pri 2) must never
-// block on the LVGL lock held by the lvgl_port render task (core1, pri 1) mid-render+flush — that
-// stall (~165ms measured) is the median killer. A tiny positive timeout makes the publish a real
-// try-lock (lvgl_port_lock(0) would wait FOREVER); if LVGL is busy we skip this frame and keep
-// detecting. Self-balancing: sparse publishes keep LVGL idle, so the try usually succeeds.
-constexpr int kPreviewLockTimeoutMs = 2;
-
 // Mean + std-dev of luma over a coarse subsample of an RGB565-LE frame (cheap; the
 // darkness/flatness signal when the preview is off so build_gray_preview doesn't run).
 // When `swap` is set the source is big-endian RGB565 (raw mmap, no copy-time byteswap); each
@@ -741,15 +734,10 @@ void PersonTracker::taskLoop()
             // face is composited (cropped) over the camera; otherwise the plain mosaic shows.
             // preview_gray is the back buffer; publishing it (borrowed) makes it the new front, so
             // flip the index — the next frame writes the other buffer, never the one LVGL now shows.
-            // Best-effort: if LVGL is busy the publish is skipped (returns false); keep BOTH buffers
-            // (no flip) and do NOT reset the frame counter, so the next eligible frame retries.
-            // Detection is never blocked on the lock.
-            if (hal_bridge::board_try_show_detection_preview(preview_gray, preview_w, preview_h,
-                                                             engaged_.load(), kPreviewLockTimeoutMs)) {
-                preview_front_idx_ ^= 1;
-                preview_shown = true;
-                frames_since_preview = 0;
-            }
+            hal_bridge::board_show_detection_preview(preview_gray, preview_w, preview_h, engaged_.load());
+            preview_front_idx_ ^= 1;
+            preview_shown = true;
+            frames_since_preview = 0;
         } else if (preview_shown && !want_preview) {
             hal_bridge::board_hide_detection_preview();
             preview_shown = false;
