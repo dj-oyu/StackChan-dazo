@@ -568,6 +568,26 @@ void StackChanAvatarDisplay::SetDetectionPreviewImage(std::unique_ptr<LvglImage>
     ApplyFaceOverlayLocked(face_overlay);
 }
 
+bool StackChanAvatarDisplay::TrySetDetectionPreviewImage(std::unique_ptr<LvglImage> image, bool face_overlay,
+                                                         int timeout_ms)
+{
+    // Best-effort: if the lvgl_port render task holds the lock (mid-render+flush), bail out instead
+    // of blocking the detection task on it. (lvgl_port_lock(0) waits forever, so pass a small
+    // positive timeout for a real try-lock.) Mirrors SetDetectionPreviewImage's work otherwise.
+    if (!Lock(timeout_ms)) {
+        return false;
+    }
+    if (image == nullptr) {
+        ApplyFaceOverlayLocked(false);
+        SetPreviewImageLocked(nullptr, true);
+    } else {
+        SetPreviewImageLocked(std::move(image), true);
+        ApplyFaceOverlayLocked(face_overlay);
+    }
+    Unlock();
+    return true;
+}
+
 void StackChanAvatarDisplay::SetFaceOverlay(bool on)
 {
     DisplayLockGuard lock(this);

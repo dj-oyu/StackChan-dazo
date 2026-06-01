@@ -72,6 +72,11 @@ std::mutex& camera_capture_mutex();
 // background is masked transparent and it is lifted above the camera) as the lock indicator;
 // false shows the plain camera mosaic.
 void board_show_detection_preview(void* l8_data, int width, int height, bool face_overlay);
+// Best-effort publish for the detection hot path: acquires the LVGL lock with a short timeout and
+// returns false (nothing published) if the renderer is busy, so the caller never blocks. Same
+// borrowed-buffer contract as board_show_detection_preview. timeout_ms is passed through to the
+// LVGL lock (a small positive value, NOT 0 — lvgl_port_lock(0) waits forever).
+bool board_try_show_detection_preview(void* l8_data, int width, int height, bool face_overlay, int timeout_ms);
 void board_hide_detection_preview();
 // Turn the UHD person-tracking task on/off. Called from the display state machine: false while a
 // conversation is active (suspends UHD + preview, freeing the bus/CPU for audio), true when the

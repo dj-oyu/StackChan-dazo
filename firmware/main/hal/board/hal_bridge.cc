@@ -186,6 +186,31 @@ void board_show_detection_preview(void* l8_data, int width, int height, bool fac
              (int)face_overlay);
 }
 
+bool board_try_show_detection_preview(void* l8_data, int width, int height, bool face_overlay, int timeout_ms)
+{
+    const int64_t t0 = esp_timer_get_time();
+    auto* disp = dynamic_cast<StackChanAvatarDisplay*>(Board::GetInstance().GetDisplay());
+    if (disp == nullptr || l8_data == nullptr) {
+        return false;  // l8_data is borrowed (caller-owned); nothing to free here.
+    }
+    // Same borrowed-buffer wrap as board_show_detection_preview (no free on replace).
+    size_t size = static_cast<size_t>(width) * static_cast<size_t>(height);
+    auto image  = std::make_unique<LvglBorrowedImage>(l8_data, size, width, height, width, LV_COLOR_FORMAT_L8);
+    const int64_t t_set0 = esp_timer_get_time();
+    const bool published = disp->TrySetDetectionPreviewImage(std::move(image), face_overlay, timeout_ms);
+    const int64_t t_set1 = esp_timer_get_time();
+    ESP_LOGI("hal_bridge",
+             "[PERF] detection_preview alloc_wrap=%.2f display_set=%.2f total=%.2f size=%dx%d overlay=%d published=%d",
+             (t_set0 - t0) / 1000.0f,
+             (t_set1 - t_set0) / 1000.0f,
+             (t_set1 - t0) / 1000.0f,
+             width,
+             height,
+             (int)face_overlay,
+             (int)published);
+    return published;
+}
+
 void board_hide_detection_preview()
 {
     auto* disp = dynamic_cast<StackChanAvatarDisplay*>(Board::GetInstance().GetDisplay());
