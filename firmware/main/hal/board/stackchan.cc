@@ -446,6 +446,10 @@ private:
         io_config.cs_gpio_num                   = GPIO_NUM_3;
         io_config.dc_gpio_num                   = GPIO_NUM_35;
         io_config.spi_mode                      = 2;
+        // 40 MHz. Tried 80 MHz (SPI source / 1) to halve the flush sweep and shorten the partial-
+        // flush tearing, but the ILI9342/wiring margin can't take it — the panel showed shifted /
+        // mirrored garbage (mis-clocked pixel data). 40 MHz (/2) is the stable ceiling on this board,
+        // and there is no clean divider between 40 and 80 off the 80 MHz source. Keep 40.
         io_config.pclk_hz                       = 40 * 1000 * 1000;
         io_config.trans_queue_depth             = 10;
         io_config.lcd_cmd_bits                  = 8;

@@ -42,14 +42,17 @@ constexpr float kDetectScoreThr = 0.15f;  // model's internal box filter (defaul
 // false-positive boxes that pop up elsewhere (which otherwise look like "fast movement").
 constexpr float kAssocGatePx     = 90.f;  // max per-frame target jump (320x240 frame)
 constexpr int kReacquireMissDet  = 25;    // drop the lock after this many unassociated detections (~3 s)
-// Inter-loop idle. The detection cadence is dominated by the inference itself (detect_assoc
-// ~130 ms when the system is quiet, ballooning to 200-300 ms under core-0 load via shared
-// memory-bus contention) plus the periodic preview publish, so this delay is NOT the binding
-// constraint — measured best/median period was ~160/410 ms. Trimmed modestly from 120 to 80 ms
-// to claw back a little idle on quiet frames while keeping enough yield that the lower-priority
-// person_track task (core 1, pri 2) hands core 1 back to imu/headtouch/touch/stackchan_update,
-// preserving servo/LVGL smoothness.
-constexpr uint32_t kPeriodMs = 80;
+// Inter-loop idle. This is the main core-1 window the lower-priority LVGL render task (pri 1) gets:
+// while this person_track task (pri 2) is runnable it preempts the renderer, so the avatar is frozen
+// through each ~150-300 ms inference and only advances during this vTaskDelay. Perceived smoothness
+// tracks the avatar render FREQUENCY ~= 1/(fixed_freeze + kPeriodMs), and there is an OPTIMUM, not a
+// "bigger is better": too small (80) and a render frame can't complete inside one window so frames
+// stall across loops (choppy); too big (150) and the loop period just stretches, dropping avatar FPS
+// (also choppy). The sweet spot is roughly the smallest idle that still lets one render frame finish
+// — measured by feel to sit around 110-140 ms. (A residual pulse at the loop rate is unavoidable here
+// because the renderer can't interrupt a running inference; killing that needs the detect-vs-render
+// priority relationship, a separate, detection-rate-costing lever.)
+constexpr uint32_t kPeriodMs = 120;
 
 // Static-target blacklist. When the modifier judges the locked box static (a wall/furniture) it
 // calls rejectCurrentTarget(); we then drop the lock AND ignore any box whose center lands within
