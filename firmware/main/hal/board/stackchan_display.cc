@@ -147,6 +147,11 @@ StackChanAvatarDisplay::StackChanAvatarDisplay(esp_lcd_panel_io_handle_t panel_i
         .color_format = LV_COLOR_FORMAT_RGB565,
         .flags =
             {
+                // Draw buffer kept in internal DMA RAM. Moving it to PSRAM (buff_spiram=1) was tried
+                // to free ~12.5KB internal for the UHD model, but measurement showed it made runtime
+                // free-internal SPIKIER (median 53KB->39KB, dips to 25KB near OOM) — PSRAM-sourced SPI
+                // flushes transiently pressure internal — so it's a net loss for sizing the model's
+                // internal budget. Reverted.
                 .buff_dma     = 1,
                 .buff_spiram  = 0,
                 .sw_rotate    = 0,
@@ -834,6 +839,12 @@ void StackChanAvatarDisplay::SetStatus(const char* status)
 
         _is_xiaozhi_idle = false;
     }
+
+    // Drive the UHD person-tracker on/off with the conversation state: it runs (and shows the
+    // camera preview) while idle, and is suspended for the duration of a conversation — freeing the
+    // PSRAM bus + CPU for the audio pipeline; the head holds its position. This is the single
+    // explicit on/off command; person_tracker does not poll agent state in its loop.
+    hal_bridge::board_set_person_tracking_active(is_idle);
 
     // Clear sleep state
     if (is_sleeping_) {

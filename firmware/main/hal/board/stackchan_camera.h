@@ -45,10 +45,27 @@ private:
     std::string explain_token_;
     std::thread encoder_thread_;
 
+protected:
+    // Called with the freshly captured frame (RGB565-family) while it is still valid. Lets a
+    // caller process a frame without Capture's built-in side effects. `swap_bytes` says whether the
+    // pixels are big-endian (raw mmap, not yet byteswapped); the caller swaps each sampled pixel
+    // when set. Declared before captureFrame() (which takes a const FrameHandler*) so the type is
+    // visible there.
+    using FrameHandler =
+        std::function<void(const uint8_t* rgb565, int width, int height, int v4l2_format, bool swap_bytes)>;
+
+private:
     // Grab one validated frame into frame_ (no shutter, no preview). Shared by both
     // Capture() overloads. warmup_frames extra frames are dequeued+discarded first (photos
     // use 2 to settle exposure; continuous tracking uses 0). Returns false on failure.
-    bool captureFrame(int warmup_frames);
+    //
+    // raw_forward (tracking fast path): when non-null AND the sensor format is an RGB565-family
+    // format, the validated raw mmap buffer is handed to (*raw_forward) WHILE STILL DEQUEUED
+    // (zero alloc/copy), then immediately QBUF'd — the ~150KB byteswap copy, the format-switch
+    // copy and the rotate block are all skipped, and frame_.data is left untouched. For any
+    // other format it falls back to the full copy path and then invokes (*raw_forward) on the
+    // copied frame_.data (swap_bytes=false) so behavior matches the old code.
+    bool captureFrame(int warmup_frames, const FrameHandler* raw_forward = nullptr);
     // Render the current frame_ to the on-screen color preview (default photo path).
     // Returns false if the preview could not be built (mirrors the old Capture() result).
     bool renderPreview();
@@ -58,9 +75,6 @@ public:
     ~StackChanCamera();
 
     virtual void SetExplainUrl(const std::string& url, const std::string& token);
-    // Called with the freshly captured frame (RGB565) while it is still valid. Lets a
-    // caller process a frame without Capture's built-in side effects.
-    using FrameHandler = std::function<void(const uint8_t* rgb565, int width, int height, int v4l2_format)>;
 
     // Photo/vision capture: plays the shutter sound and renders the on-screen color preview.
     virtual bool Capture() override;

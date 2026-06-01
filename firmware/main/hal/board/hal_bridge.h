@@ -72,6 +72,10 @@ std::mutex& camera_capture_mutex();
 // false shows the plain camera mosaic.
 void board_show_detection_preview(void* l8_data, int width, int height, bool face_overlay);
 void board_hide_detection_preview();
+// Turn the UHD person-tracking task on/off. Called from the display state machine: false while a
+// conversation is active (suspends UHD + preview, freeing the bus/CPU for audio), true when the
+// agent is idle (resumes them). Decouples the policy (conversation state) from person_tracker's loop.
+void board_set_person_tracking_active(bool active);
 int board_get_battery_level();
 bool board_is_battery_charging();
 void board_set_backlight_brightness(uint8_t brightness, bool permanent = false);

@@ -7,6 +7,7 @@
 #include "stackchan_display.h"
 #include <esp_log.h>
 #include <esp_err.h>
+#include <esp_timer.h>
 #include <nvs.h>
 #include <nvs_flash.h>
 #include <driver/gpio.h>
@@ -17,6 +18,7 @@
 #include <lvgl_display.h>
 #include <lvgl_image.h>
 #include <stackchan/stackchan.h>
+#include <stackchan/vision/person_tracker.h>
 #include <esp_heap_caps.h>
 #include <memory>
 #include <mutex>
@@ -158,6 +160,7 @@ std::mutex& camera_capture_mutex()
 
 void board_show_detection_preview(void* l8_data, int width, int height, bool face_overlay)
 {
+    const int64_t t0 = esp_timer_get_time();
     auto* disp = dynamic_cast<StackChanAvatarDisplay*>(Board::GetInstance().GetDisplay());
     if (disp == nullptr || l8_data == nullptr) {
         if (l8_data) {
@@ -172,7 +175,17 @@ void board_show_detection_preview(void* l8_data, int width, int height, bool fac
     // SetDetectionPreviewImage takes the display lock itself (DisplayLockGuard); do NOT wrap it
     // in disply_lvgl_lock() too, or we risk a double-lock hang. It also applies the overlay mode
     // in the same critical section so z-order/size only change on mode transitions.
+    const int64_t t_set0 = esp_timer_get_time();
     disp->SetDetectionPreviewImage(std::move(image), face_overlay);
+    const int64_t t_set1 = esp_timer_get_time();
+    ESP_LOGI("hal_bridge",
+             "[PERF] detection_preview alloc_wrap=%.2f display_set=%.2f total=%.2f size=%dx%d overlay=%d",
+             (t_set0 - t0) / 1000.0f,
+             (t_set1 - t_set0) / 1000.0f,
+             (t_set1 - t0) / 1000.0f,
+             width,
+             height,
+             (int)face_overlay);
 }
 
 void board_hide_detection_preview()
@@ -182,6 +195,11 @@ void board_hide_detection_preview()
         return;
     }
     disp->SetDetectionPreviewImage(nullptr, false);
+}
+
+void board_set_person_tracking_active(bool active)
+{
+    stackchan::vision::PersonTracker::instance().setActive(active);
 }
 
 bool servo_is_moving()

@@ -5,6 +5,7 @@
 #include <unistd.h>
 #include <errno.h>
 #include <esp_heap_caps.h>
+#include <esp_timer.h>
 #include <esp_task_wdt.h>
 #include <cstdio>
 #include <cstring>
@@ -500,15 +501,19 @@ static bool yuv_pixel_is_green(uint8_t y, uint8_t u, uint8_t v)
 // where a partially-updated frame is intact at the top but corrupt below (observed on this
 // sensor). The loop is branch-free — it only accumulates channel sums and the R*G cross
 // term. All thresholds are applied once, later, in looks_like_bad_green_frame().
-static CameraFrameQuality analyze_rgb565_frame(const uint8_t* data, size_t len, uint32_t width)
+static CameraFrameQuality analyze_rgb565_frame(const uint8_t* data, size_t len, uint32_t width,
+                                               bool swap_bytes = false)
 {
     CameraFrameQuality q;
     if (data == nullptr || len < 2 || width == 0) {
         return q;
     }
-    // frame_.data is little-endian RGB565 here (the YUV422P/RGB565X copy paths byte-swap to LE
-    // to match the RGB565_LE downstream), so read low byte first.
-    q.first = (uint16_t)(data[0] | (data[1] << 8));
+    // The verdict is computed on little-endian RGB565 samples. When the source is the raw mmap
+    // buffer for a format whose copy path byte-swaps to LE (YUV422P/RGB565X, or RGB565 under
+    // CONFIG_XIAOZHI_ENABLE_CAMERA_ENDIANNESS_SWAP), swap_bytes==true so we interpret each 16-bit
+    // pixel as big-endian here — yielding the exact same channel values as reading post-copy
+    // frame_.data. Otherwise read low byte first (already LE).
+    q.first = swap_bytes ? (uint16_t)((data[0] << 8) | data[1]) : (uint16_t)(data[0] | (data[1] << 8));
 
     const uint32_t pixels = (uint32_t)(len / 2);
     const uint32_t height = pixels / width;
@@ -521,7 +526,8 @@ static CameraFrameQuality analyze_rgb565_frame(const uint8_t* data, size_t len, 
         if (y >= height) y = height - 1;
         const uint8_t* row = data + (size_t)y * width * 2;
         for (uint32_t x = 0; x < width; x++) {
-            uint16_t v = (uint16_t)(row[2 * x] | (row[2 * x + 1] << 8));
+            uint16_t v = swap_bytes ? (uint16_t)((row[2 * x] << 8) | row[2 * x + 1])
+                                    : (uint16_t)(row[2 * x] | (row[2 * x + 1] << 8));
             uint32_t r = (v >> 11) & 0x1f;
             uint32_t g = (v >> 5) & 0x3f;
             uint32_t b = v & 0x1f;
@@ -559,12 +565,12 @@ static CameraFrameQuality analyze_yuyv_frame(const uint8_t* data, size_t len)
 }
 
 static CameraFrameQuality analyze_frame_by_format(const uint8_t* data, size_t len, v4l2_pix_fmt_t format,
-                                                  uint32_t width)
+                                                  uint32_t width, bool swap_bytes = false)
 {
     if (format == V4L2_PIX_FMT_YUYV) {
         return analyze_yuyv_frame(data, len);
     }
-    return analyze_rgb565_frame(data, len, width);
+    return analyze_rgb565_frame(data, len, width, swap_bytes);
 }
 
 static bool looks_like_bad_green_frame(const CameraFrameQuality& q)
@@ -677,22 +683,24 @@ bool StackChanCamera::Capture()
 
 bool StackChanCamera::Capture(const FrameHandler& forward)
 {
-    // Grab a frame and hand it to the caller (no shutter, no built-in preview). frame_ is
-    // valid for the duration of the callback. warmup_frames=0: continuous capture wants the
-    // freshest frame with minimal latency (the green-frame validator still guards quality).
-    if (!captureFrame(/*warmup_frames=*/0)) {
-        return false;
-    }
-    if (forward) {
-        forward(frame_.data, frame_.width, frame_.height, static_cast<int>(frame_.format));
-    }
-    return true;
+    // Grab a frame and hand it to the caller (no shutter, no built-in preview). warmup_frames=0:
+    // continuous capture wants the freshest frame with minimal latency (the green-frame validator
+    // still guards quality). On the RGB565-family fast path, `forward` fires INSIDE captureFrame on
+    // the raw mmap buffer (no ~150KB alloc/copy), with the buffer QBUF'd immediately afterward; on
+    // the non-RGB565-family fallback, captureFrame copies into frame_.data and invokes `forward` on
+    // it (swap_bytes=false). Either way the handler is driven from captureFrame, so nothing here
+    // touches frame_. Returns false if capture failed.
+    return captureFrame(/*warmup_frames=*/0, &forward);
 }
 
-bool StackChanCamera::captureFrame(int warmup_frames)
+bool StackChanCamera::captureFrame(int warmup_frames, const FrameHandler* raw_forward)
 {
+    const int64_t t_total0 = esp_timer_get_time();
+    int64_t join_us        = 0;
     if (encoder_thread_.joinable()) {
+        const int64_t t_join0 = esp_timer_get_time();
         encoder_thread_.join();
+        join_us = esp_timer_get_time() - t_join0;
     }
 
     if (!streaming_on_ || video_fd_ < 0) {
@@ -714,12 +722,86 @@ bool StackChanCamera::captureFrame(int warmup_frames)
         struct v4l2_buffer buf = {};
         buf.type               = V4L2_BUF_TYPE_VIDEO_CAPTURE;
         buf.memory             = V4L2_MEMORY_MMAP;
+        const int64_t t_dq0 = esp_timer_get_time();
         if (ioctl(video_fd_, VIDIOC_DQBUF, &buf) != 0) {
             ESP_LOGE(TAG, "VIDIOC_DQBUF failed");
             return false;
         }
+        const int64_t t_dq1 = esp_timer_get_time();
+        int64_t alloc_us    = 0;
+        int64_t copy_us     = 0;
+        int64_t diag_us     = 0;
+        int64_t rotate_us   = 0;
         if (i >= kWarmupFrames) {
+            // Validate the RAW mmap buffer BEFORE alloc/copy so a bad green/uniform frame costs
+            // only a QBUF + retry — no ~150KB PSRAM alloc and no byteswap copy. To keep the
+            // verdict bit-identical to analyzing post-copy frame_.data, reading the raw buffer
+            // must apply the same per-pixel byteswap the copy step would: YUV422P and RGB565X are
+            // always swapped (BE->LE), and RGB565 is swapped only when the endianness-swap config
+            // is enabled. YUYV is byte-order-agnostic in its analyzer, so the flag is ignored
+            // there. The analyzer maps YUV422P/RGB565X onto the rgb565 path (only YUYV is special).
+            bool raw_bswap = (sensor_format_ == V4L2_PIX_FMT_YUV422P) || (sensor_format_ == V4L2_PIX_FMT_RGB565X);
+#ifdef CONFIG_XIAOZHI_ENABLE_CAMERA_ENDIANNESS_SWAP
+            if (sensor_format_ == V4L2_PIX_FMT_RGB565) raw_bswap = true;
+#endif
+            const int64_t t_diag0 = esp_timer_get_time();
+            auto diag = analyze_frame_by_format((const uint8_t*)mmap_buffers_[buf.index].start, buf.bytesused,
+                                                sensor_format_, frame_.width, raw_bswap);
+            int64_t diag_cov = diag.n ? ((int64_t)diag.n * diag.sum_rg - diag.sum_r * diag.sum_g) : 0;
+            ESP_LOGI(TAG,
+                     "[DIAG] frame %dx%d fmt=0x%08lx len=%u first=0x%04x n=%lu sumR=%lld sumG=%lld sumB=%lld "
+                     "cov=%lld free_psram=%u free_int=%u",
+                     (int)frame_.width, (int)frame_.height, (unsigned long)sensor_format_, (unsigned)buf.bytesused,
+                     diag.first, (unsigned long)diag.n, (long long)diag.sum_r, (long long)diag.sum_g,
+                     (long long)diag.sum_b, (long long)diag_cov,
+                     (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
+                     (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+            diag_us = esp_timer_get_time() - t_diag0;
+            if (looks_like_bad_green_frame(diag)) {
+                bool can_retry = i + 1 < kMaxCaptureAttempts;
+                ESP_LOGW(TAG, "discard suspicious green/uniform camera frame%s %d/%d",
+                         can_retry ? ", retry" : "", i - kWarmupFrames + 1,
+                         kMaxCaptureAttempts - kWarmupFrames);
+                if (ioctl(video_fd_, VIDIOC_QBUF, &buf) != 0) {
+                    ESP_LOGE(TAG, "Retry cleanup: VIDIOC_QBUF failed");
+                }
+                if (can_retry) {
+                    vTaskDelay(pdMS_TO_TICKS(30));
+                }
+                continue;
+            }
+
+            // Tracking fast path: when a raw-forward handler is supplied AND the sensor streams an
+            // RGB565-family format (this board's GC0308 always does), hand the caller the validated
+            // raw mmap buffer DIRECTLY — no ~150KB PSRAM alloc, no byteswap copy, no rotate. The
+            // caller samples it cheaply while it is still dequeued; raw_bswap (computed above for
+            // the green check) tells it whether to byteswap each sampled BE pixel, exactly matching
+            // what the copy path would have produced. QBUF immediately after so the single DVP mmap
+            // buffer (req.count==1) is not held across the caller's later inference. frame_ is left
+            // untouched (the photo path's last buffer is preserved / simply unused here).
+            const bool rgb565_family = (sensor_format_ == V4L2_PIX_FMT_RGB565) ||
+                                       (sensor_format_ == V4L2_PIX_FMT_RGB565X) ||
+                                       (sensor_format_ == V4L2_PIX_FMT_YUV422P);
+            if (raw_forward && *raw_forward && rgb565_family) {
+                (*raw_forward)((const uint8_t*)mmap_buffers_[buf.index].start, frame_.width, frame_.height,
+                               (int)sensor_format_, raw_bswap);
+                const int64_t t_q0_fast = esp_timer_get_time();
+                if (ioctl(video_fd_, VIDIOC_QBUF, &buf) != 0) {
+                    ESP_LOGE(TAG, "VIDIOC_QBUF failed");
+                }
+                ESP_LOGI(TAG,
+                         "[PERF] camera_capture(raw) warmup=%d attempt=%d join=%.2f dq=%.2f diag=%.2f q=%.2f "
+                         "total=%.2f frame=%ux%u fmt=0x%08lx swap=%d",
+                         warmup_frames, i, join_us / 1000.0f, (t_dq1 - t_dq0) / 1000.0f, diag_us / 1000.0f,
+                         (esp_timer_get_time() - t_q0_fast) / 1000.0f,
+                         (esp_timer_get_time() - t_total0) / 1000.0f, (unsigned)frame_.width,
+                         (unsigned)frame_.height, (unsigned long)sensor_format_, (int)raw_bswap);
+                captured_frame = true;
+                break;
+            }
+
             // 保存帧副本到PSRAM
+            const int64_t t_alloc0 = esp_timer_get_time();
             if (frame_.data) {
                 heap_caps_free(frame_.data);
                 frame_.data   = nullptr;
@@ -734,6 +816,7 @@ bool StackChanCamera::captureFrame(int warmup_frames)
                 }
                 return false;
             }
+            alloc_us = esp_timer_get_time() - t_alloc0;
 
 #ifdef CONFIG_XIAOZHI_ENABLE_ROTATE_CAMERA_IMAGE
             ESP_LOGD(TAG, "mmap_buffers_[buf.index].length = %d, sensor_width = %d, sensor_height = %d",
@@ -745,6 +828,7 @@ bool StackChanCamera::captureFrame(int warmup_frames)
             ESP_LOG_BUFFER_HEXDUMP(TAG, mmap_buffers_[buf.index].start, MIN(mmap_buffers_[buf.index].length, 64),
                                    ESP_LOG_DEBUG);
 
+            const int64_t t_copy0 = esp_timer_get_time();
             switch (sensor_format_) {
                 case V4L2_PIX_FMT_RGB565:
                 case V4L2_PIX_FMT_RGB24:
@@ -792,41 +876,10 @@ bool StackChanCamera::captureFrame(int warmup_frames)
                     }
                     return false;
             }
-
-            // [TEMP DIAG] Fingerprint the captured frame using frame_.format so all
-            // downstream paths agree on the same FourCC interpretation. Also logs free
-            // memory to spot OOM/bandwidth pressure at capture time.
-            {
-                auto diag = analyze_frame_by_format(frame_.data, frame_.len, frame_.format, frame_.width);
-                int64_t diag_cov = diag.n ? ((int64_t)diag.n * diag.sum_rg - diag.sum_r * diag.sum_g) : 0;
-                ESP_LOGI(TAG,
-                         "[DIAG] frame %dx%d fmt=0x%08lx len=%u first=0x%04x n=%lu sumR=%lld sumG=%lld sumB=%lld "
-                         "cov=%lld free_psram=%u free_int=%u",
-                         (int)frame_.width, (int)frame_.height, (unsigned long)frame_.format, (unsigned)frame_.len,
-                         diag.first, (unsigned long)diag.n, (long long)diag.sum_r, (long long)diag.sum_g,
-                         (long long)diag.sum_b, (long long)diag_cov,
-                         (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
-                         (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
-                if (looks_like_bad_green_frame(diag)) {
-                    bool can_retry = i + 1 < kMaxCaptureAttempts;
-                    ESP_LOGW(TAG, "discard suspicious green/uniform camera frame%s %d/%d",
-                             can_retry ? ", retry" : "", i - kWarmupFrames + 1,
-                             kMaxCaptureAttempts - kWarmupFrames);
-                    heap_caps_free(frame_.data);
-                    frame_.data = nullptr;
-                    frame_.len = 0;
-                    frame_.format = 0;
-                    if (ioctl(video_fd_, VIDIOC_QBUF, &buf) != 0) {
-                        ESP_LOGE(TAG, "Retry cleanup: VIDIOC_QBUF failed");
-                    }
-                    if (can_retry) {
-                        vTaskDelay(pdMS_TO_TICKS(30));
-                    }
-                    continue;
-                }
-            }
+            copy_us = esp_timer_get_time() - t_copy0;
 
 #ifdef CONFIG_XIAOZHI_ENABLE_ROTATE_CAMERA_IMAGE
+            const int64_t t_rotate0 = esp_timer_get_time();
 #ifndef CONFIG_SOC_PPA_SUPPORTED
             uint8_t* rotate_dst =
                 (uint8_t*)heap_caps_aligned_alloc(64, frame_.len, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
@@ -1056,14 +1109,41 @@ bool StackChanCamera::captureFrame(int warmup_frames)
             heap_caps_free(rotate_src);
             rotate_src = nullptr;
 #endif  // CONFIG_SOC_PPA_SUPPORTED
+            rotate_us = esp_timer_get_time() - t_rotate0;
 #endif  // CONFIG_XIAOZHI_ENABLE_ROTATE_CAMERA_IMAGE
             captured_frame = true;
         }
 
+        const int64_t t_q0 = esp_timer_get_time();
         if (ioctl(video_fd_, VIDIOC_QBUF, &buf) != 0) {
             ESP_LOGE(TAG, "VIDIOC_QBUF failed");
         }
+        const int64_t t_q1 = esp_timer_get_time();
         if (captured_frame) {
+            ESP_LOGI(TAG,
+                     "[PERF] camera_capture warmup=%d attempt=%d join=%.2f dq=%.2f alloc=%.2f copy=%.2f diag=%.2f "
+                     "rotate=%.2f q=%.2f total=%.2f frame=%ux%u len=%u fmt=0x%08lx",
+                     warmup_frames,
+                     i,
+                     join_us / 1000.0f,
+                     (t_dq1 - t_dq0) / 1000.0f,
+                     alloc_us / 1000.0f,
+                     copy_us / 1000.0f,
+                     diag_us / 1000.0f,
+                     rotate_us / 1000.0f,
+                     (t_q1 - t_q0) / 1000.0f,
+                     (t_q1 - t_total0) / 1000.0f,
+                     (unsigned)frame_.width,
+                     (unsigned)frame_.height,
+                     (unsigned)frame_.len,
+                     (unsigned long)frame_.format);
+            // Non-RGB565-family fallback: the RGB565-family fast path already broke out before the
+            // copy, so reaching here with raw_forward set means we took the full-copy path for a
+            // format that can't be sampled raw. Drive the caller's handler on the copied (LE)
+            // frame_.data — buffer already QBUF'd — with swap_bytes=false to match the old code.
+            if (raw_forward && *raw_forward) {
+                (*raw_forward)(frame_.data, frame_.width, frame_.height, (int)frame_.format, /*swap_bytes=*/false);
+            }
             break;
         }
     }

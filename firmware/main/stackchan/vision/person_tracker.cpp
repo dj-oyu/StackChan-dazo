@@ -17,6 +17,7 @@
 #include <freertos/task.h>
 #include <esp_log.h>
 #include <esp_heap_caps.h>
+#include <esp_timer.h>
 #include <settings.h>
 
 #include <algorithm>
@@ -73,10 +74,21 @@ constexpr int kDarkLuma = 8;
 // featureless and skip detection. (Measured dark std-dev is only a few counts.)
 constexpr int kFlatStd = 10;
 constexpr uint32_t kDarkLogIntervalMs = 3000;
+constexpr int kDetectInputSize = 64;
+constexpr uint32_t kPreviewPeriodMs = 500;
 
 // Mean + std-dev of luma over a coarse subsample of an RGB565-LE frame (cheap; the
 // darkness/flatness signal when the preview is off so build_gray_preview doesn't run).
-void frame_luma_stats(const uint8_t* rgb565, int w, int h, int* out_mean, int* out_std)
+// When `swap` is set the source is big-endian RGB565 (raw mmap, no copy-time byteswap); each
+// 16-bit pixel is read as (lo<<8)|hi so the extracted R/G/B are bit-identical to the post-byteswap
+// little-endian frame the copy path used to produce.
+static inline uint16_t rgb565_read(const uint16_t* p, int i, bool swap)
+{
+    const uint8_t* b = reinterpret_cast<const uint8_t*>(p) + static_cast<size_t>(i) * 2;
+    return swap ? static_cast<uint16_t>((b[0] << 8) | b[1]) : static_cast<uint16_t>(b[0] | (b[1] << 8));
+}
+
+void frame_luma_stats(const uint8_t* rgb565, int w, int h, int* out_mean, int* out_std, bool swap)
 {
     const uint16_t* src = reinterpret_cast<const uint16_t*>(rgb565);
     constexpr int step  = 16;  // ~1/256 of pixels
@@ -86,7 +98,7 @@ void frame_luma_stats(const uint8_t* rgb565, int w, int h, int* out_mean, int* o
     for (int y = 0; y < h; y += step) {
         const uint16_t* row = src + static_cast<size_t>(y) * w;
         for (int x = 0; x < w; x += step) {
-            uint16_t px = row[x];
+            uint16_t px = rgb565_read(row, x, swap);
             int r       = ((px >> 11) & 0x1F) << 3;
             int g       = ((px >> 5) & 0x3F) << 2;
             int b       = (px & 0x1F) << 3;
@@ -107,17 +119,25 @@ void frame_luma_stats(const uint8_t* rgb565, int w, int h, int* out_mean, int* o
     *out_std  = static_cast<int>(std::sqrt(var > 0 ? var : 0.0));
 }
 
-// Brighten an RGB565-LE frame by `gain` (>=1) into dst (same layout), saturating per channel.
-void apply_gain_rgb565(const uint8_t* src_b, uint8_t* dst_b, size_t n_px, float gain)
+// Resize RGB565-LE to the UHD model's native square input, applying gain while writing the
+// small buffer. UHD was trained on aspect-ratio-ignored 64x64 frames, so this intentionally
+// stretches the camera frame instead of letterboxing it.
+void build_detector_input_rgb565(const uint8_t* src_b, int src_w, int src_h, uint16_t* dst, int dst_size, float gain,
+                                 bool swap)
 {
     const uint16_t* src = reinterpret_cast<const uint16_t*>(src_b);
-    uint16_t* dst       = reinterpret_cast<uint16_t*>(dst_b);
-    for (size_t i = 0; i < n_px; ++i) {
-        uint16_t px = src[i];
-        int r       = std::min(31, static_cast<int>(((px >> 11) & 0x1F) * gain + 0.5f));
-        int g       = std::min(63, static_cast<int>(((px >> 5) & 0x3F) * gain + 0.5f));
-        int b       = std::min(31, static_cast<int>((px & 0x1F) * gain + 0.5f));
-        dst[i]      = static_cast<uint16_t>((r << 11) | (g << 5) | b);
+    for (int y = 0; y < dst_size; ++y) {
+        const int sy = y * src_h / dst_size;
+        const uint16_t* row = src + static_cast<size_t>(sy) * src_w;
+        uint16_t* drow      = dst + static_cast<size_t>(y) * dst_size;
+        for (int x = 0; x < dst_size; ++x) {
+            const int sx = x * src_w / dst_size;
+            uint16_t px  = rgb565_read(row, sx, swap);
+            int r        = std::min(31, static_cast<int>(((px >> 11) & 0x1F) * gain + 0.5f));
+            int g        = std::min(63, static_cast<int>(((px >> 5) & 0x3F) * gain + 0.5f));
+            int b        = std::min(31, static_cast<int>((px & 0x1F) * gain + 0.5f));
+            drow[x]      = static_cast<uint16_t>((r << 11) | (g << 5) | b);
+        }
     }
 }
 
@@ -134,7 +154,7 @@ constexpr int kPreviewDownsample = 4;
 // both the darkness gate and the auto-brightness gain, so no separate luma pass is needed.
 // Caller (board_show_detection_preview) takes ownership of the buffer. nullptr on alloc fail.
 uint8_t* build_gray_preview(const uint8_t* rgb565, int w, int h, int ds, int* out_w, int* out_h, int* out_mean_luma,
-                            int* out_std_luma)
+                            int* out_std_luma, bool swap)
 {
     const int ow   = w / ds;
     const int oh   = h / ds;
@@ -157,7 +177,7 @@ uint8_t* build_gray_preview(const uint8_t* rgb565, int w, int h, int ds, int* ou
         const uint16_t* srow = src + static_cast<size_t>(oy * ds) * w;
         uint8_t* drow        = gray + static_cast<size_t>(oy) * ow;
         for (int ox = 0; ox < ow; ++ox) {
-            uint16_t px      = srow[ox * ds];  // nearest sample
+            uint16_t px      = rgb565_read(srow, ox * ds, swap);  // nearest sample
             int r            = ((px >> 11) & 0x1F) << 3;
             int g            = ((px >> 5) & 0x3F) << 2;
             int b            = (px & 0x1F) << 3;
@@ -232,6 +252,10 @@ void PersonTracker::begin()
     {
         Settings settings("agent", false);
         enabled_.store(settings.GetInt("face_track", 1) != 0);
+        // Camera preview ON when idle. It no longer intrudes during conversations: the whole
+        // person-tracker task (UHD + preview) is suspended for the duration of a conversation via
+        // setActive(false) and resumed at conversation end, so the preview only ever shows while
+        // the agent is idle.
         preview_enabled_.store(settings.GetInt("face_preview", 1) != 0);
     }
     ESP_LOGI(TAG, "starting detection task (enabled=%d)", (int)enabled_.load());
@@ -241,7 +265,19 @@ void PersonTracker::begin()
     // carries the lighter UI/motion tasks (stackchan_update pri 3, touch pri 5, imu/
     // headtouch pri 2). Priority 2 keeps person_track below stackchan_update and touch,
     // so it fills core-1 idle time without disrupting servo/LVGL smoothness.
-    xTaskCreatePinnedToCore(&PersonTracker::taskTrampoline, "person_track", 8192, this, 2, nullptr, 1);
+    xTaskCreatePinnedToCore(&PersonTracker::taskTrampoline, "person_track", 8192, this, 2, &task_handle_, 1);
+}
+
+void PersonTracker::setActive(bool active)
+{
+    // Explicit on/off from the conversation state machine (hal_bridge::board_set_person_tracking_active,
+    // called from the display SetStatus idle/conversation transition). On a false->true edge, wake the
+    // task out of its paused ulTaskNotifyTake block. The notification latches, so a resume signalled
+    // before the task parks is not lost.
+    bool was = active_.exchange(active);
+    if (active && !was && task_handle_ != nullptr) {
+        xTaskNotifyGive(task_handle_);
+    }
 }
 
 void PersonTracker::taskTrampoline(void* arg)
@@ -270,12 +306,38 @@ void PersonTracker::taskLoop()
     int lock_pending = 0;
     float pend_cx    = 0.f;
     float pend_cy    = 0.f;
-    // Reusable brightened-frame buffer for auto-brightness (RGB565, sized lazily to the frame;
-    // never freed — the task runs for the lifetime of the process).
-    uint16_t* enh = nullptr;
-    size_t enh_px = 0;
+    // Reusable UHD input buffer. Keep it small and preferably internal-RAM backed; the model was
+    // trained on 64x64 stretched frames, so the detector never needs the full 320x240 RGB565 copy.
+    uint16_t* det_buf = static_cast<uint16_t*>(
+        heap_caps_malloc(kDetectInputSize * kDetectInputSize * sizeof(uint16_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+    if (!det_buf) {
+        det_buf = static_cast<uint16_t*>(
+            heap_caps_malloc(kDetectInputSize * kDetectInputSize * sizeof(uint16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    }
+    if (!det_buf) {
+        ESP_LOGE(TAG, "failed to allocate UHD input buffer");
+        delete detector;
+        return;
+    }
+    uint32_t last_preview_ms = 0;
 
     while (true) {
+        // Conversation gate. When the agent is in a conversation, setActive(false) has been called;
+        // stand down (drop preview, report no target so the head holds) and BLOCK here with zero CPU
+        // — freeing the PSRAM bus + CPU for the audio pipeline — until setActive(true) wakes us at
+        // conversation end. The on/off is commanded by the state machine; the loop never polls agent
+        // state itself.
+        if (!active_.load()) {
+            if (preview_shown) {
+                hal_bridge::board_hide_detection_preview();
+                preview_shown = false;
+            }
+            found_.store(false);
+            seq_.fetch_add(1);
+            ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+            continue;
+        }
+
         if (!enabled_.load()) {
             vTaskDelay(pdMS_TO_TICKS(250));
             continue;
@@ -313,37 +375,67 @@ void PersonTracker::taskLoop()
         float cand_cy    = 0.f;
 
         const bool want_preview = preview_enabled_.load();
+        const uint32_t now_ms   = GetHAL().millis();
+        const bool want_preview_update =
+            want_preview && (!preview_shown || now_ms - last_preview_ms >= kPreviewPeriodMs);
         uint8_t* preview_gray   = nullptr;
         int preview_w           = 0;
         int preview_h           = 0;
         bool scene_dark         = false;  // flat/dark frame: hide preview, restore the avatar
+        // Phase-split state: the capture lambda runs while the single mmap buffer is HELD, so it
+        // only samples (luma/gate/det_buf/preview) and must stay cheap. It sets frame_ready + the
+        // captured frame dims; the detector->run() + association + box-draw then run BELOW, after
+        // Capture() returns and the buffer has been QBUF'd (so the 141ms inference never holds it).
+        bool frame_ready        = false;  // good, non-dark frame; det_buf built and ready to detect
+        int cap_w               = 0;      // captured frame width  (valid after buffer freed)
+        int cap_h               = 0;      // captured frame height (valid after buffer freed)
+        int cap_mean_luma       = 128;    // measured frame mean luma (for the moved det log)
+        int cap_luma_std        = 99;     // measured frame luma std  (for the moved det log)
+        int64_t t_loop0        = esp_timer_get_time();
+        int64_t t_lock_req     = 0;
+        int64_t t_lock_acq     = 0;
+        int64_t t_capture_done = 0;
+        int64_t t_cb0          = 0;
+        int64_t t_stats_done   = 0;
+        int64_t t_gate_done    = 0;
+        int64_t t_gain_done    = 0;
+        int64_t t_detect_done  = 0;
 
         {
             // Serialize with the photo/vision path (look_and_take_photo also calls
             // Capture()); a single V4L2 device cannot be dequeued from two tasks. The
             // handler runs while frame_ is valid; we do detection + preview build there.
-            std::lock_guard<std::mutex> lk(hal_bridge::camera_capture_mutex());
-            cam->Capture([&](const uint8_t* data, int w, int h, int fmt) {
-                if (!data || w <= 0 || h <= 0 || fmt != V4L2_PIX_FMT_RGB565) {
+            std::unique_lock<std::mutex> lk(hal_bridge::camera_capture_mutex(), std::defer_lock);
+            t_lock_req = esp_timer_get_time();
+            lk.lock();
+            t_lock_acq = esp_timer_get_time();
+            // The handler runs WHILE the single mmap buffer is HELD (req.count==1), so it stays
+            // cheap (~10 ms): sample luma, run the flat/dark gate, and build the 64x64 det_buf.
+            // It does NOT call detector->run() — the ~141 ms inference happens BELOW, after Capture()
+            // returns and the buffer has been QBUF'd. `data` is raw RGB565-family bytes; `swap_bytes`
+            // says whether to read each pixel big-endian (bit-identical to the old post-byteswap LE
+            // frame). det_buf (internal RAM) and preview_gray (PSRAM) are caller-owned and survive
+            // the QBUF, so detecting/drawing on them after release is safe.
+            bool capture_ok = cam->Capture([&](const uint8_t* data, int w, int h, int /*fmt*/, bool swap_bytes) {
+                t_cb0 = esp_timer_get_time();
+                if (!data || w <= 0 || h <= 0) {
                     return;
                 }
-                const size_t npx = static_cast<size_t>(w) * static_cast<size_t>(h);
-
                 // 1) Measure luma/std. In normal preview mode, the grayscale preview conversion
-                //    gives us stats for free. While already in a flat/dark scene, probe with the
-                //    cheap stats pass first; if it is still dark, avoid allocating/rendering a
-                //    useless L8 preview buffer.
+                //    gives us stats for free only on throttled preview frames. Other frames use
+                //    cheap coarse stats so LVGL is not fed a new image every detector iteration.
                 int mean_luma = 128;
                 int luma_std  = 99;
-                if (dark_mode || !want_preview) {
-                    frame_luma_stats(data, w, h, &mean_luma, &luma_std);
-                } else {
+                if (!dark_mode && want_preview_update) {
                     preview_gray = build_gray_preview(data, w, h, kPreviewDownsample, &preview_w, &preview_h,
-                                                      &mean_luma, &luma_std);
+                                                      &mean_luma, &luma_std, swap_bytes);
                     if (preview_gray == nullptr) {
-                        frame_luma_stats(data, w, h, &mean_luma, &luma_std);
+                        frame_luma_stats(data, w, h, &mean_luma, &luma_std, swap_bytes);
                     }
+                } else {
+                    frame_luma_stats(data, w, h, &mean_luma, &luma_std, swap_bytes);
                 }
+                t_stats_done = esp_timer_get_time();
 
                 // 2) Flatness / darkness gate: a dark or covered frame is nearly uniform (low
                 //    std-dev) — the detector hallucinates a fixed "default" box on it (GC0308's
@@ -364,133 +456,180 @@ void PersonTracker::taskLoop()
                     }
                     scene_dark = true;
                     dark_mode = true;
+                    t_gate_done = esp_timer_get_time();
                     return;  // candidate stays false -> reported as "no person"
                 }
                 if (dark_mode) {
                     ESP_LOGI(TAG, "scene recovered (luma=%d std=%d) -> resume detection", mean_luma, luma_std);
                     dark_mode = false;
-                    if (want_preview) {
+                    if (want_preview_update) {
                         preview_gray = build_gray_preview(data, w, h, kPreviewDownsample, &preview_w, &preview_h,
-                                                          &mean_luma, &luma_std);
+                                                          &mean_luma, &luma_std, swap_bytes);
                         if (preview_gray == nullptr) {
-                            frame_luma_stats(data, w, h, &mean_luma, &luma_std);
+                            frame_luma_stats(data, w, h, &mean_luma, &luma_std, swap_bytes);
                         }
                     }
                 }
+                t_gate_done = esp_timer_get_time();
 
-                // 3) Auto-brightness: if the frame is dark (backlit / looking up at the user),
-                //    brighten a copy toward kTargetLuma and run detection on it. Brighten the
-                //    preview by the same gain so the on-screen mosaic matches what we detect on.
-                const uint8_t* det_src = data;
+                // 3) Build the detector's native 64x64 input. If the frame is dark (backlit /
+                //    looking up at the user), apply gain during this resize instead of making a
+                //    full 320x240 brightened copy.
+                float gain = 1.0f;
                 if (mean_luma < kTargetLuma) {
-                    float gain = std::min(kMaxGain, static_cast<float>(kTargetLuma) / static_cast<float>(mean_luma));
-                    if (enh == nullptr || enh_px < npx) {
-                        if (enh) heap_caps_free(enh);
-                        enh    = static_cast<uint16_t*>(heap_caps_malloc(npx * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-                        enh_px = enh ? npx : 0;
-                    }
-                    if (enh) {
-                        apply_gain_rgb565(data, reinterpret_cast<uint8_t*>(enh), npx, gain);
-                        det_src = reinterpret_cast<const uint8_t*>(enh);
-                        if (preview_gray) {
-                            scale_gray(preview_gray, static_cast<size_t>(preview_w) * preview_h, gain);
-                        }
-                    }
+                    gain = std::min(kMaxGain, static_cast<float>(kTargetLuma) / static_cast<float>(mean_luma));
                 }
-
-                // 4) Detect on the (possibly brightened) frame.
-                dl::image::img_t img;
-                img.data     = const_cast<uint8_t*>(det_src);
-                img.width    = w;
-                img.height   = h;
-                img.pix_type = dl::image::DL_IMAGE_PIX_TYPE_RGB565LE;
-                int bx1 = 0, by1 = 0, bx2 = 0, by2 = 0;
-                float pscore  = 0.f;
-                bool have_box = false;
-                auto& results = detector->run(img);
-
-                // Pick ONE box via data association. Locked: the box whose HEAD point is nearest
-                // the tracked target (within the gate) — follow the same person, ignore FP boxes
-                // elsewhere. Unlocked: lock onto the largest box (closest/most prominent ~ the
-                // person). The aim point is biased toward the top of the box (kAimHeadFrac) so we
-                // track the head/face, not the chest — vital up close where the box fills frame.
-                if (locked) {
-                    float best_d2 = kAssocGatePx * kAssocGatePx;
-                    for (const auto& r : results) {
-                        if (r.box.size() < 4 || r.score < kAimScoreThr) continue;
-                        float cx = 0.5f * (r.box[0] + r.box[2]);
-                        float cy = r.box[1] + kAimHeadFrac * (r.box[3] - r.box[1]);
-                        float d2 = (cx - track_cx) * (cx - track_cx) + (cy - track_cy) * (cy - track_cy);
-                        if (d2 <= best_d2) {
-                            best_d2  = d2;
-                            bx1 = r.box[0]; by1 = r.box[1]; bx2 = r.box[2]; by2 = r.box[3];
-                            pscore = r.score; have_box = true;
-                        }
-                    }
-                } else {
-                    int best_area = -1;
-                    for (const auto& r : results) {
-                        if (r.box.size() < 4 || r.score < kAimScoreThr) continue;
-                        int a = (r.box[2] - r.box[0]) * (r.box[3] - r.box[1]);
-                        if (a > best_area) {
-                            best_area = a;
-                            bx1 = r.box[0]; by1 = r.box[1]; bx2 = r.box[2]; by2 = r.box[3];
-                            pscore = r.score; have_box = true;
-                        }
-                    }
+                build_detector_input_rgb565(data, w, h, det_buf, kDetectInputSize, gain, swap_bytes);
+                if (gain > 1.0f && preview_gray) {
+                    scale_gray(preview_gray, static_cast<size_t>(preview_w) * preview_h, gain);
                 }
+                t_gain_done = esp_timer_get_time();
 
-                bool accept = false;
-                if (have_box) {
-                    float hx = 0.5f * (bx1 + bx2);
-                    float hy = by1 + kAimHeadFrac * (by2 - by1);  // head/face point, not body center
-                    if (locked) {
-                        accept = true;  // already tracking; the box was gated by association above
-                    } else {
-                        // Not locked yet: confirm over consecutive consistent frames before
-                        // committing (debounces transient noise FPs that jump frame-to-frame).
-                        float pd2 = (hx - pend_cx) * (hx - pend_cx) + (hy - pend_cy) * (hy - pend_cy);
-                        if (lock_pending > 0 && pd2 <= kAssocGatePx * kAssocGatePx) {
-                            ++lock_pending;
-                        } else {
-                            lock_pending = 1;
-                        }
-                        pend_cx = hx;
-                        pend_cy = hy;
-                        if (lock_pending >= kConfirmHits) {
-                            locked = true;
-                            accept = true;
-                        }
-                    }
-                    if (accept) {
-                        cand_cx    = hx;
-                        cand_cy    = hy;
-                        err_x      = hx / static_cast<float>(w) - 0.5f;
-                        err_y      = hy / static_cast<float>(h) - 0.5f;
-                        best_score = pscore;
-                        candidate  = true;
-                        track_cx   = hx;
-                        track_cy   = hy;
-                        assoc_miss = 0;
-                    }
-                } else {
-                    // No box this frame. Reset the tentative confirmation; if we were locked,
-                    // coast and drop the lock only after a sustained miss.
-                    lock_pending = 0;
-                    if (locked && ++assoc_miss > kReacquireMissDet) {
-                        locked = false;
-                    }
-                }
-                ESP_LOGI(TAG, "det n=%d luma=%d std=%d locked=%d pend=%d miss=%d score=%.2f box=[%d,%d,%d,%d] -> %s",
-                         (int)results.size(), mean_luma, luma_std, (int)locked, lock_pending, assoc_miss, pscore,
-                         bx1, by1, bx2, by2, candidate ? "DET" : "none");
-
-                // 5) Draw the tracked box onto the preview mosaic only once the target is
-                //    confirmed (candidate) — never for an unconfirmed/transient box.
-                if (preview_gray && candidate) {
-                    draw_box_on_gray(preview_gray, preview_w, preview_h, kPreviewDownsample, bx1, by1, bx2, by2);
-                }
+                // Export to taskLoop scope: the frame is good and non-dark, det_buf is built, and
+                // the dims are needed below (after the buffer is freed) to scale detector boxes back
+                // to camera coords. The detector->run()+association+box-draw run AFTER Capture()
+                // returns, so the mmap buffer is no longer held during inference.
+                cap_w         = w;
+                cap_h         = h;
+                cap_mean_luma = mean_luma;
+                cap_luma_std  = luma_std;
+                frame_ready   = true;
             });
+            t_capture_done = esp_timer_get_time();
+            if (!capture_ok) {
+                ESP_LOGW(TAG, "[PERF] capture failed lock_wait=%.2f capture=%.2f",
+                         (t_lock_acq - t_lock_req) / 1000.0f,
+                         (t_capture_done - t_lock_acq) / 1000.0f);
+            }
+        }
+        // ---- mmap buffer is now QBUF'd (released) -- the ~141 ms inference below no longer holds it ----
+
+        // 4+5) Inference + data association + accept/lock/debounce + box-draw. Identical logic to
+        //      the old in-lambda code; only its LOCATION moved here (after Capture() returns) so the
+        //      single DVP mmap buffer is freed before the slow detector->run(). det_buf/preview_gray
+        //      survive the QBUF. cap_w/cap_h replace the lambda's w/h.
+        if (frame_ready && !scene_dark) {
+            const int w = cap_w;
+            const int h = cap_h;
+            const float det_to_frame_x = static_cast<float>(w) / static_cast<float>(kDetectInputSize);
+            const float det_to_frame_y = static_cast<float>(h) / static_cast<float>(kDetectInputSize);
+            auto sx_box = [&](int x) {
+                return std::clamp(static_cast<int>(std::lround(x * det_to_frame_x)), 0, w - 1);
+            };
+            auto sy_box = [&](int y) {
+                return std::clamp(static_cast<int>(std::lround(y * det_to_frame_y)), 0, h - 1);
+            };
+            auto load_scaled_box = [&](const dl::detect::result_t& r, int& x1, int& y1, int& x2, int& y2) {
+                x1 = sx_box(r.box[0]);
+                y1 = sy_box(r.box[1]);
+                x2 = sx_box(r.box[2]);
+                y2 = sy_box(r.box[3]);
+                if (x2 < x1) {
+                    std::swap(x1, x2);
+                }
+                if (y2 < y1) {
+                    std::swap(y1, y2);
+                }
+            };
+
+            // Detect on the native-size frame and scale boxes back to camera coords. det_buf already
+            // holds the gain-applied LE 64x64 input, so the model input is unchanged.
+            dl::image::img_t img;
+            img.data     = reinterpret_cast<uint8_t*>(det_buf);
+            img.width    = kDetectInputSize;
+            img.height   = kDetectInputSize;
+            img.pix_type = dl::image::DL_IMAGE_PIX_TYPE_RGB565LE;
+            int bx1 = 0, by1 = 0, bx2 = 0, by2 = 0;
+            float pscore  = 0.f;
+            bool have_box = false;
+            auto& results = detector->run(img);
+
+            // Pick ONE box via data association. Locked: the box whose HEAD point is nearest
+            // the tracked target (within the gate) — follow the same person, ignore FP boxes
+            // elsewhere. Unlocked: lock onto the largest box (closest/most prominent ~ the
+            // person). The aim point is biased toward the top of the box (kAimHeadFrac) so we
+            // track the head/face, not the chest — vital up close where the box fills frame.
+            if (locked) {
+                float best_d2 = kAssocGatePx * kAssocGatePx;
+                for (const auto& r : results) {
+                    if (r.box.size() < 4 || r.score < kAimScoreThr) continue;
+                    int rx1, ry1, rx2, ry2;
+                    load_scaled_box(r, rx1, ry1, rx2, ry2);
+                    float cx = 0.5f * (rx1 + rx2);
+                    float cy = ry1 + kAimHeadFrac * (ry2 - ry1);
+                    float d2 = (cx - track_cx) * (cx - track_cx) + (cy - track_cy) * (cy - track_cy);
+                    if (d2 <= best_d2) {
+                        best_d2  = d2;
+                        bx1 = rx1; by1 = ry1; bx2 = rx2; by2 = ry2;
+                        pscore = r.score; have_box = true;
+                    }
+                }
+            } else {
+                int best_area = -1;
+                for (const auto& r : results) {
+                    if (r.box.size() < 4 || r.score < kAimScoreThr) continue;
+                    int rx1, ry1, rx2, ry2;
+                    load_scaled_box(r, rx1, ry1, rx2, ry2);
+                    int a = (rx2 - rx1) * (ry2 - ry1);
+                    if (a > best_area) {
+                        best_area = a;
+                        bx1 = rx1; by1 = ry1; bx2 = rx2; by2 = ry2;
+                        pscore = r.score; have_box = true;
+                    }
+                }
+            }
+
+            bool accept = false;
+            if (have_box) {
+                float hx = 0.5f * (bx1 + bx2);
+                float hy = by1 + kAimHeadFrac * (by2 - by1);  // head/face point, not body center
+                if (locked) {
+                    accept = true;  // already tracking; the box was gated by association above
+                } else {
+                    // Not locked yet: confirm over consecutive consistent frames before
+                    // committing (debounces transient noise FPs that jump frame-to-frame).
+                    float pd2 = (hx - pend_cx) * (hx - pend_cx) + (hy - pend_cy) * (hy - pend_cy);
+                    if (lock_pending > 0 && pd2 <= kAssocGatePx * kAssocGatePx) {
+                        ++lock_pending;
+                    } else {
+                        lock_pending = 1;
+                    }
+                    pend_cx = hx;
+                    pend_cy = hy;
+                    if (lock_pending >= kConfirmHits) {
+                        locked = true;
+                        accept = true;
+                    }
+                }
+                if (accept) {
+                    cand_cx    = hx;
+                    cand_cy    = hy;
+                    err_x      = hx / static_cast<float>(w) - 0.5f;
+                    err_y      = hy / static_cast<float>(h) - 0.5f;
+                    best_score = pscore;
+                    candidate  = true;
+                    track_cx   = hx;
+                    track_cy   = hy;
+                    assoc_miss = 0;
+                }
+            } else {
+                // No box this frame. Reset the tentative confirmation; if we were locked,
+                // coast and drop the lock only after a sustained miss.
+                lock_pending = 0;
+                if (locked && ++assoc_miss > kReacquireMissDet) {
+                    locked = false;
+                }
+            }
+            ESP_LOGI(TAG, "det n=%d luma=%d std=%d locked=%d pend=%d miss=%d score=%.2f box=[%d,%d,%d,%d] -> %s",
+                     (int)results.size(), cap_mean_luma, cap_luma_std, (int)locked, lock_pending, assoc_miss, pscore,
+                     bx1, by1, bx2, by2, candidate ? "DET" : "none");
+
+            // Draw the tracked box onto the preview mosaic only once the target is confirmed
+            // (candidate) — never for an unconfirmed/transient box.
+            if (preview_gray && candidate) {
+                draw_box_on_gray(preview_gray, preview_w, preview_h, kPreviewDownsample, bx1, by1, bx2, by2);
+            }
+            t_detect_done = esp_timer_get_time();
         }
 
         // The tracker reports whether the associated target was detected this frame. Static-
@@ -510,10 +649,28 @@ void PersonTracker::taskLoop()
             // face is composited (cropped) over the camera; otherwise the plain mosaic shows.
             hal_bridge::board_show_detection_preview(preview_gray, preview_w, preview_h, engaged_.load());
             preview_shown = true;
+            last_preview_ms = now_ms;
         } else if (preview_shown && !want_preview) {
             hal_bridge::board_hide_detection_preview();
             preview_shown = false;
         }
+        int64_t t_preview_done = esp_timer_get_time();
+
+        ESP_LOGI(TAG,
+                 "[PERF] tracker lock_wait=%.2f capture_total=%.2f cb_delay=%.2f stats=%.2f gate=%.2f gain=%.2f "
+                 "detect_assoc=%.2f preview_submit=%.2f loop=%.2f preview=%d dark=%d found=%d",
+                 (t_lock_acq - t_lock_req) / 1000.0f,
+                 (t_capture_done - t_lock_acq) / 1000.0f,
+                 (t_cb0 > 0 ? t_cb0 - t_lock_acq : 0) / 1000.0f,
+                 (t_stats_done > 0 && t_cb0 > 0 ? t_stats_done - t_cb0 : 0) / 1000.0f,
+                 (t_gate_done > 0 && t_stats_done > 0 ? t_gate_done - t_stats_done : 0) / 1000.0f,
+                 (t_gain_done > 0 && t_gate_done > 0 ? t_gain_done - t_gate_done : 0) / 1000.0f,
+                 (t_detect_done > 0 && t_gain_done > 0 ? t_detect_done - t_gain_done : 0) / 1000.0f,
+                 (t_preview_done - t_capture_done) / 1000.0f,
+                 (t_preview_done - t_loop0) / 1000.0f,
+                 (int)want_preview,
+                 (int)scene_dark,
+                 (int)found);
 
         if (found) {
             err_x_.store(err_x);
