@@ -1171,6 +1171,9 @@ bool StackChanCamera::renderPreview()
         size_t stride                  = ((w * 2) + 3) & ~3;  // 4字节对齐
         lv_color_format_t color_format = LV_COLOR_FORMAT_RGB565;
         uint8_t* data                  = nullptr;
+        // RGB565 borrows frame_.data directly (no copy); other formats allocate a converted
+        // buffer that LVGL must own/free. See the per-case handling below.
+        bool borrow_frame              = false;
 
         ESP_LOGD(TAG, "preview build: frame.format=0x%08lx sensor_format=0x%08lx w=%u h=%u len=%u",
                  (unsigned long)frame_.format, (unsigned long)sensor_format_, (unsigned)w, (unsigned)h,
@@ -1224,13 +1227,14 @@ bool StackChanCamera::renderPreview()
             }
 
             case V4L2_PIX_FMT_RGB565: {
-                data = (uint8_t*)heap_caps_malloc(w * h * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-                if (data == nullptr) {
-                    ESP_LOGE(TAG, "Failed to allocate memory for preview image");
-                    return false;
-                }
-                memcpy(data, frame_.data, MIN(frame_.len, (size_t)w * h * 2));
-                lvgl_image_size = (size_t)w * h * 2;
+                // Borrow frame_.data directly — no alloc, no copy. frame_ is stable from now
+                // until this preview is dismissed (the next copy-path Capture() that frees/
+                // reallocs it only runs for the next photo, after SetPreviewImage(nullptr) has
+                // already dropped this borrowed image), and no other task writes frame_ during
+                // the photo-confirm flow. See LvglBorrowedImage's contract.
+                data            = frame_.data;
+                lvgl_image_size = MIN(frame_.len, (size_t)w * h * 2);
+                borrow_frame    = true;
                 break;
             }
 
@@ -1266,7 +1270,12 @@ bool StackChanCamera::renderPreview()
                 return false;
         }
 
-        auto image = std::make_unique<LvglAllocatedImage>(data, lvgl_image_size, w, h, stride, color_format);
+        std::unique_ptr<LvglImage> image;
+        if (borrow_frame) {
+            image = std::make_unique<LvglBorrowedImage>(data, lvgl_image_size, w, h, stride, color_format);
+        } else {
+            image = std::make_unique<LvglAllocatedImage>(data, lvgl_image_size, w, h, stride, color_format);
+        }
         display->SetPreviewImage(std::move(image));
     }
     return true;

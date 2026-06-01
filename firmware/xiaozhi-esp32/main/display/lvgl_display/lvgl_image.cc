@@ -62,3 +62,16 @@ LvglAllocatedImage::~LvglAllocatedImage() {
         image_dsc_.data = nullptr;
     }
 }
+
+LvglBorrowedImage::LvglBorrowedImage(const void* data, size_t size, int width, int height, int stride,
+                                     int color_format) {
+    bzero(&image_dsc_, sizeof(image_dsc_));
+    image_dsc_.data_size = size;
+    image_dsc_.data = static_cast<const uint8_t*>(data);
+    image_dsc_.header.magic = LV_IMAGE_HEADER_MAGIC;
+    image_dsc_.header.cf = color_format;
+    image_dsc_.header.w = width;
+    image_dsc_.header.h = height;
+    image_dsc_.header.stride = stride;
+}
+// No destructor: the default does NOT free image_dsc_.data (the buffer is borrowed, not owned).

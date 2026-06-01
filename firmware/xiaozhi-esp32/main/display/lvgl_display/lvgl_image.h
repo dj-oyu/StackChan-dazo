@@ -51,3 +51,23 @@ public:
 private:
     lv_img_dsc_t image_dsc_;
 };
+
+// Non-owning image: wraps a caller-owned pixel buffer for display WITHOUT taking
+// ownership. Unlike LvglAllocatedImage, the (default) destructor does NOT free the
+// buffer. Use this to bypass LVGL's free-on-destroy and avoid a redundant copy when the
+// buffer's lifetime is already managed elsewhere.
+//
+// CONTRACT (the caller MUST guarantee):
+//  - the buffer stays valid AND unmodified for as long as the preview references it
+//    (i.e. until SetPreviewImage is replaced/cleared), and
+//  - no other task rewrites/reallocs the buffer while LVGL is rendering it.
+// Violating either gives a use-after-free or a torn frame. (e.g. StackChanCamera::frame_
+// is stable between captures, so the photo-confirm preview can safely borrow it.)
+class LvglBorrowedImage : public LvglImage {
+public:
+    LvglBorrowedImage(const void* data, size_t size, int width, int height, int stride, int color_format);
+    virtual const lv_img_dsc_t* image_dsc() const override { return &image_dsc_; }
+
+private:
+    lv_img_dsc_t image_dsc_;
+};
