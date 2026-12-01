@@ -1,0 +1,180 @@
+// PC で顔を描いて PPM に書く。実機と同じ next/components/face3d を、同じ行数ずつの帯で描く。
+//   zig c++ -std=c++17 -O2 -I../../next/components/face3d/include render.cpp ../../next/components/face3d/*.cpp -o render.exe
+//   render <出力フォルダー> sheet   表情 12 種（普段の姿とフード姿）と、向き・口・まばたき・電池・暗くなるエモートの見本
+//   render <出力フォルダー> morph   表情から表情への移り変わり（全部の組み合わせ）と、まばたき・口・暗くなるエモートに飛びがないかの検査
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "face3d.h"
+
+static uint16_t s_frame[kFaceW * kFaceH];
+static int s_max_verts, s_max_tris;
+static const char *kNames[FACE_EMOTIONS] = {"neutral", "happy", "angry", "sad", "doubt", "sleepy",
+                                            "smirk_l", "smirk_r", "pout_l", "pout_r", "grin_l", "grin_r"};
+
+static void paint() {
+    FaceStats st = face3d_stats();
+    if (st.vertices > s_max_verts) s_max_verts = st.vertices;
+    if (st.triangles > s_max_tris) s_max_tris = st.triangles;
+    if (st.full) { puts("頂点か三角形の入れ物が足りない（kMaxVerts / kMaxTris / kMaxTexVerts）"); exit(1); }
+    for (int y = 0; y < kFaceH; y += kFaceBandRows) face3d_band(y, kFaceBandRows, s_frame + y * kFaceW);
+}
+
+// 表情が移りきるまで待つ。呼吸の 1 周（2π / 2.1 秒）ちょうどを進めるので、上下のずれは 0 になる
+static void settle(FaceInput in) {
+    face3d_init();
+    for (int i = 0; i < 40; i++) face3d_update(in, 2 * 3.14159265f / 2.1f / 40);
+    paint();
+}
+
+static void save(const char *dir, const char *name, FaceInput in) {
+    settle(in);
+    char path[512];
+    snprintf(path, sizeof path, "%s/%s.ppm", dir, name);
+    FILE *f = fopen(path, "wb");
+    if (!f) { perror(path); exit(1); }
+    fprintf(f, "P6\n%d %d\n255\n", kFaceW, kFaceH);
+    for (uint16_t p : s_frame) {
+        unsigned char c[3] = {(unsigned char)((p >> 11) * 255 / 31), (unsigned char)(((p >> 5) & 63) * 255 / 63),
+                              (unsigned char)((p & 31) * 255 / 31)};
+        fwrite(c, 1, 3, f);
+    }
+    fclose(f);
+    printf("%-14s 頂点 %4d 三角形 %4d\n", name, face3d_stats().vertices, face3d_stats().triangles);
+}
+
+static int channel_diff(uint16_t a, uint16_t b) {
+    int r = abs((a >> 11) - (b >> 11)), g = abs(((a >> 5) & 63) - ((b >> 5) & 63)) / 2, bl = abs((a & 31) - (b & 31));
+    return r > g ? (r > bl ? r : bl) : (g > bl ? g : bl);
+}
+
+// 隣り合う絵の差を見る。形や色が連続なら、大きく変わる画素は輪郭の数十個だけ。
+// しきい値で急に出たり消えたりする部品があると、その瞬間だけ跳ね上がる
+static constexpr int kLimit = 60;
+struct Worst { int pixels, at; };
+// 頭が傾くと、細かい柄だけでも多くの画素が変わる。そこで、多く変わった 1 ms を 16 に刻み直す。
+// 続いた動きなら刻むほど減り、本当に飛んでいれば減らない
+static constexpr int kSplit = 16, kJump = 30;
+
+static void step(Worst &w, int at, const FaceInput &in, float dt) {
+    static uint16_t prev[kFaceW * kFaceH];
+    memcpy(prev, s_frame, sizeof prev);
+    face3d_update(in, dt);
+    paint();
+    int n = 0;
+    for (int i = 0; i < kFaceW * kFaceH; i++) n += channel_diff(prev[i], s_frame[i]) >= 8;   // 4 分の 1 以上
+    if (n > w.pixels) w = {n, at};
+}
+
+static int morph(FaceInput in) {
+    int bad = 0, pairs = 0;
+    Worst all = {}, fine = {}, other = {};
+    for (int hood = 0; hood < 2; hood++) {
+        in.hood = hood;
+        const char *wear = hood ? "フード" : "普段";
+        for (int from = 0; from < FACE_EMOTIONS; from++)
+            for (int to = 0; to < FACE_EMOTIONS; to++) {
+                if (from == to) continue;
+                in.emotion = (FaceEmotion)from;
+                settle(in);
+                in.emotion = (FaceEmotion)to;
+                bool hot[601] = {};
+                for (int ms = 1; ms <= 600; ms++) {
+                    Worst w = {};
+                    step(w, ms, in, 0.001f);
+                    hot[ms] = w.pixels > kJump;
+                    if (w.pixels > all.pixels) all = w;
+                }
+                in.emotion = (FaceEmotion)from;
+                settle(in);
+                in.emotion = (FaceEmotion)to;
+                Worst w = {};
+                for (int ms = 1; ms <= 600; ms++) {
+                    if (!hot[ms]) { face3d_update(in, 0.001f); continue; }
+                    paint();
+                    for (int i = 0; i < kSplit; i++) step(w, ms, in, 0.001f / kSplit);
+                }
+                if (w.pixels > fine.pixels) fine = w;
+                if (w.pixels > kJump) printf("%s %s -> %s: 1/16 ms で %d 画素（%d ms）飛んでいる\n", wear, kNames[from], kNames[to], w.pixels, w.at);
+                bad += w.pixels > kJump;
+                pairs++;
+            }
+        // まばたき・暗くなるエモートを 0 から 1 まで 1000 段階で動かす。時間は止める
+        for (int e = 0; e < FACE_EMOTIONS; e++)
+            for (int what = 0; what < 2; what++) {
+                FaceInput k = in;
+                k.emotion = (FaceEmotion)e;
+                settle(k);
+                Worst w = {};
+                for (int i = 1; i <= 1000; i++) {
+                    (what ? k.shadow : k.blink) = i / 1000.0f;
+                    step(w, i, k, 0);
+                }
+                if (w.pixels > other.pixels) other = w;
+                if (w.pixels > kLimit) printf("%s %s の%s: %d 画素（%d / 1000）飛んでいる\n", wear, kNames[e], what ? "暗転" : "まばたき", w.pixels, w.at);
+                bad += w.pixels > kLimit;
+            }
+        // 口を開けて閉じる
+        for (int e = 0; e < FACE_EMOTIONS; e++) {
+            FaceInput k = in;
+            k.emotion = (FaceEmotion)e;
+            settle(k);
+            Worst w = {};
+            for (int ms = 1; ms <= 800; ms++) {
+                k.mouth = ms <= 400;
+                step(w, ms, k, 0.0005f);
+            }
+            if (w.pixels > other.pixels) other = w;
+            if (w.pixels > kLimit) printf("%s %s の口: %d 画素（%d）飛んでいる\n", wear, kNames[e], w.pixels, w.at);
+            bad += w.pixels > kLimit;
+        }
+    }
+    printf("表情の組み合わせ %d 通り。大きく変わった画素は、1 ms で最大 %d、1/16 ms で最大 %d（上限 %d）\n", pairs, all.pixels, fine.pixels, kJump);
+    printf("まばたき・暗転・口は最大 %d（上限 %d）。飛び %d 件\n", other.pixels, kLimit, bad);
+    return bad ? 1 : 0;
+}
+
+static void sheet(const char *dir, FaceInput base) {
+    char name[48];
+    for (int hood = 0; hood < 2; hood++)
+        for (int e = 0; e < FACE_EMOTIONS; e++) {
+            FaceInput in = base;
+            in.hood = hood;
+            in.emotion = (FaceEmotion)e;
+            snprintf(name, sizeof name, "%s_%s", hood ? "hood" : "bare", kNames[e]);
+            save(dir, name, in);
+        }
+    FaceInput in = base; in.yaw = -0.45f; in.gaze_x = -0.8f; save(dir, "left", in);
+    in = base; in.yaw = 0.45f; in.pitch = 0.2f; in.gaze_x = 0.8f; in.gaze_y = 0.6f; save(dir, "right", in);
+    in = base; in.pitch = -0.3f; in.gaze_y = -0.8f; save(dir, "up", in);
+    in = base; in.mouth = 1; save(dir, "talk", in);
+    in = base; in.mouth = 0.4f; save(dir, "talk_half", in);
+    in = base; in.blink = 0.6f; save(dir, "blink_half", in);
+    in = base; in.blink = 1; save(dir, "blink", in);
+    in = base; in.battery = 0.3f; in.roll = 0.2f; save(dir, "battery_low", in);
+    in = base; in.hood = true; in.emotion = FACE_SMIRK_R;
+    for (int i = 1; i <= 4; i++) {
+        in.shadow = i / 4.0f;
+        snprintf(name, sizeof name, "shadow_%d", i);
+        save(dir, name, in);
+    }
+    in.shadow = 0;
+    in.pitch = 0.1f;    // lod の front / left / right と比べる向き
+    for (int i = -1; i <= 1; i++) {
+        in.yaw = 0.45f * i;
+        in.pitch = i ? 0.1f : 0;
+        snprintf(name, sizeof name, "cmp_%s", i < 0 ? "left" : i ? "right" : "front");
+        save(dir, name, in);
+    }
+}
+
+int main(int argc, char **argv) {
+    if (argc < 3) return 2;
+    FaceInput base = {};
+    base.battery = 1;
+    int result = 0;
+    if (!strcmp(argv[2], "morph")) result = morph(base);
+    else sheet(argv[1], base);
+    printf("最大: 頂点 %d 三角形 %d\n", s_max_verts, s_max_tris);
+    return result;
+}
