@@ -1,0 +1,19 @@
+// 首・LED・表情と、それを動かすもの（§15.1 robot/）。首と 3D の顔は、1 つの動き（motion.h）から動かす。ほかは空実装
+#pragma once
+
+enum RobotPart { ROBOT_HEAD, ROBOT_LED, ROBOT_FACE };
+// 部位を動かしてよい相手。仕様の ReqSrc と同じ並び（mode が対応させる）
+enum RobotDriver { DRIVER_NONE, DRIVER_REMOTE, DRIVER_TOOL, DRIVER_STATUS, DRIVER_TRACKER, DRIVER_IDLE_ANIM, DRIVER_BEAT };
+
+void robot_tracker(bool on);
+void robot_idle_motion(bool on);
+void robot_beat(bool on);
+void robot_give(RobotPart part, RobotDriver driver);
+// 遠隔操作で首を少し動かす（1 上 2 下 3 左 4 右）。首の持ち主が Remote のときだけ
+void robot_head_nudge(int dir);
+// 首を、スマホで最後に決めた向きに戻す（見張りを始めるとき）
+void robot_head_home();
+// 動きを dt 秒だけ進め、首に伝える。顔を出していなくても呼び続ける
+void robot_tick(float dt);
+// 今の動きを 3D の顔に伝える（dt は前の 1 枚からの秒数）。あとは face3d_band で描く
+void robot_face_update(float dt);

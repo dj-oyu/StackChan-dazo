@@ -1,0 +1,41 @@
+// Tailscale（microlink）。auth key が設定されているときだけ動かす。
+// 参加すると tailnet の 100.x の口が lwIP に足され、ページ（web.cpp）はそのまま tailnet からも開ける。
+// 受け入れる相手は tailnet の ACL に従う（CONFIG_ML_PACKET_FILTER_ENFORCE）。
+#include "net/net.h"
+#include "esp_heap_caps.h"
+#include "esp_log.h"
+#include "microlink.h"
+
+static const char *TAG = "tailnet";
+static microlink_t *s_ml;
+
+// microlink のタスクから呼ばれる。ログに出すだけ（状態は主のタスクが net_tailnet_up で見る）
+static void on_state(microlink_t *ml, microlink_state_t st, void *) {
+    char ip[16] = "-";
+    if (st == ML_STATE_CONNECTED) microlink_ip_to_str(microlink_get_vpn_ip(ml), ip);
+    if (st == ML_STATE_AUTH_FAILED) ESP_LOGE(TAG, "auth key が使えない（期限切れ・取り消し・承認待ち）");
+    ESP_LOGI(TAG, "state=%d ip=%s internal=%u", (int)st, ip, (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+}
+
+void net_tailnet_start() {
+    if (s_ml) {   // Wi-Fi がつなぎ直った: 鍵と相手の一覧はそのままで、口だけ開き直す
+        microlink_rebind(s_ml);
+        return;
+    }
+    if (!net_config()->ts_key[0]) return;
+    microlink_config_t c = {};
+    c.auth_key = net_config()->ts_key;
+    c.device_name = "stackchan";
+    c.enable_derp = c.enable_stun = c.enable_disco = true;
+    microlink_t *ml = microlink_init(&c);
+    if (!ml) { ESP_LOGE(TAG, "microlink_init failed"); return; }
+    microlink_set_state_callback(ml, on_state, nullptr);
+    if (microlink_start(ml) != ESP_OK) {
+        ESP_LOGE(TAG, "microlink_start failed");
+        microlink_destroy(ml);
+        return;
+    }
+    s_ml = ml;
+}
+
+bool net_tailnet_up() { return s_ml && microlink_is_connected(s_ml) && microlink_get_vpn_ip(s_ml) != 0; }

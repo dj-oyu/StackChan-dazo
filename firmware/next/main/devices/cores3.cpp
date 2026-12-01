@@ -1,0 +1,363 @@
+// 実機: M5Stack CoreS3 + StackChan の胴体。ピン・番地・レジスターは元のファーム（main/hal/board/stackchan.cc、
+// main/hal/hal_servo.cpp、main/hal/hal_io_expander.cpp、stackchan_camera.cc）と同じ。
+//   I2C(1) SDA=12 SCL=11: AXP2101 0x34（電源・バックライト）/ AW9523 0x58（液晶・アンプのリセット）/ FT6336 0x38（タッチ）/
+//                         GC0308（カメラ。esp_video が使う）/ 胴体の PY32 0x6F（サーボの電源）
+//   液晶 ILI9342: SPI3 MOSI=37 SCLK=36 CS=3 DC=35、40 MHz / サーボ: UART1 TX=6 RX=7、1 Mbps
+#include <fcntl.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/ioctl.h>
+#include <sys/mman.h>
+#include <unistd.h>
+#include "devices/devices.h"
+#include "driver/i2c_master.h"
+#include "driver/spi_master.h"
+#include "driver/uart.h"
+#include "esp_heap_caps.h"
+#include "esp_jpeg_enc.h"
+#include "esp_lcd_ili9341.h"
+#include "esp_lcd_panel_io.h"
+#include "esp_lcd_panel_ops.h"
+#include "esp_log.h"
+#include "esp_timer.h"
+#include "esp_video_device.h"
+#include "esp_video_init.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
+#include "linux/videodev2.h"
+#include "nvs.h"
+
+static const char *TAG = "dev";
+static constexpr int kW = 320, kH = 240;
+
+// ---------- I2C ----------
+static i2c_master_bus_handle_t s_bus;
+static i2c_master_dev_handle_t s_axp, s_aw, s_touch, s_py32;
+
+static i2c_master_dev_handle_t add(uint8_t addr, uint32_t hz) {
+    i2c_device_config_t c = {};
+    c.dev_addr_length = I2C_ADDR_BIT_LEN_7;
+    c.device_address = addr;
+    c.scl_speed_hz = hz;
+    i2c_master_dev_handle_t h = nullptr;
+    ESP_ERROR_CHECK(i2c_master_bus_add_device(s_bus, &c, &h));
+    return h;
+}
+static void wr(i2c_master_dev_handle_t d, uint8_t reg, uint8_t v) {
+    uint8_t b[2] = {reg, v};
+    i2c_master_transmit(d, b, 2, 100);
+}
+static uint8_t rd(i2c_master_dev_handle_t d, uint8_t reg) {
+    uint8_t v = 0;
+    i2c_master_transmit_receive(d, &reg, 1, &v, 1, 100);
+    return v;
+}
+static void wait(int ms) { vTaskDelay(pdMS_TO_TICKS(ms)); }
+
+// 電源（AXP2101）。元のファームの Pmic のコンストラクターと同じ順番で書く
+static void power_init() {
+    wr(s_axp, 0x90, rd(s_axp, 0x90) | 0b10110100);
+    wr(s_axp, 0x97, 0b11110 - 2);
+    wr(s_axp, 0x69, 0b00110101);
+    wr(s_axp, 0x30, 0b111111);
+    wr(s_axp, 0x90, 0xBF);
+    wr(s_axp, 0x94, 28);
+    wr(s_axp, 0x95, 28);
+    wr(s_axp, 0x27, 0x00);
+    wr(s_axp, 0x62, (rd(s_axp, 0x62) & 0xE0) | 13);   // 充電 700 mA
+    // IO エキスパンダー（AW9523）: 出力と向き、アンプと液晶のリセット
+    wr(s_aw, 0x02, 0b00000111);
+    wr(s_aw, 0x03, 0b10001111);
+    wr(s_aw, 0x04, 0b00011000);
+    wr(s_aw, 0x05, 0b00001100);
+    wr(s_aw, 0x11, 0b00010000);
+    wr(s_aw, 0x12, 0xFF);
+    wr(s_aw, 0x13, 0xFF);
+    wr(s_aw, 0x02, 0b00000011); wait(10); wr(s_aw, 0x02, 0b00000111); wait(50);
+}
+
+// バックライト: 0 で消す。1〜100 は DLDO1 の電圧（0x99 = 20〜28）
+static void backlight(int percent) {
+    uint8_t v = rd(s_axp, 0x90);
+    if (percent <= 0) { wr(s_axp, 0x90, v & ~0x80); return; }
+    wr(s_axp, 0x99, (uint8_t)(20 + percent * 8 / 100));
+    wr(s_axp, 0x90, v | 0x80);
+}
+
+// 胴体の PY32: ピン 0 が「VM EN」（サーボの電源）
+static void body_init() {
+    for (int i = 0; i < 6; i++) {
+        uint8_t ver = rd(s_py32, 0x02);
+        if (ver != 0x00 && ver != 0xFF) break;
+        wait(200);
+    }
+    wr(s_py32, 0x03, rd(s_py32, 0x03) | 0x01);   // 出力
+    wr(s_py32, 0x09, rd(s_py32, 0x09) | 0x01);   // プルアップ
+    wr(s_py32, 0x05, rd(s_py32, 0x05) | 0x01);   // 1 = 電源を入れる
+    wait(200);
+}
+
+// ---------- 液晶（帯は 1 枚。送り終わるのを待って、次を描く。2D は変わったときに描くだけなので、2 枚目は要らない） ----------
+static constexpr size_t kBandBytes = kW * kBandRows * 2;
+static esp_lcd_panel_io_handle_t s_lcd;
+static SemaphoreHandle_t s_free;   // 帯が空いている（送り終わった）
+static uint16_t *s_band;
+
+static bool on_band_sent(esp_lcd_panel_io_handle_t, esp_lcd_panel_io_event_data_t *, void *) {
+    BaseType_t woken = pdFALSE;
+    xSemaphoreGiveFromISR(s_free, &woken);
+    if (woken) portYIELD_FROM_ISR();   // SPI 版の esp_lcd は戻り値を捨てるので、ここで切り替える
+    return false;
+}
+uint16_t *devices_band() {
+    xSemaphoreTake(s_free, portMAX_DELAY);
+    return s_band;
+}
+void devices_send_band(int y, uint16_t *px) {
+    uint32_t *p = (uint32_t *)px;   // SPI は上位バイトから送る。2 画素ずつ入れ替える
+    for (int i = 0; i < kW * kBandRows / 2; i++) p[i] = ((p[i] & 0x00FF00FFu) << 8) | ((p[i] >> 8) & 0x00FF00FFu);
+    if (y == 0) {   // 範囲の指定は 1 画面に 1 回。tx_param は、前の画面を送り終わるまで待つ
+        const uint8_t cols[4] = {0, 0, (kW - 1) >> 8, (kW - 1) & 0xFF}, rows[4] = {0, 0, 0, kH - 1};
+        ESP_ERROR_CHECK(esp_lcd_panel_io_tx_param(s_lcd, 0x2A, cols, sizeof cols));
+        ESP_ERROR_CHECK(esp_lcd_panel_io_tx_param(s_lcd, 0x2B, rows, sizeof rows));
+    }
+    // 2 本目からは命令なし（-1）で、続きの画素だけを送る
+    ESP_ERROR_CHECK(esp_lcd_panel_io_tx_color(s_lcd, y == 0 ? 0x2C : -1, px, kBandBytes));
+}
+
+static void lcd_init() {
+    s_free = xSemaphoreCreateCounting(1, 1);
+    s_band = (uint16_t *)heap_caps_malloc(kBandBytes, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+    assert(s_band);
+    spi_bus_config_t bus = {};
+    bus.mosi_io_num = 37;
+    bus.miso_io_num = -1;
+    bus.sclk_io_num = 36;
+    bus.quadwp_io_num = -1;
+    bus.quadhd_io_num = -1;
+    bus.max_transfer_sz = kBandBytes;
+    ESP_ERROR_CHECK(spi_bus_initialize(SPI3_HOST, &bus, SPI_DMA_CH_AUTO));
+    esp_lcd_panel_io_spi_config_t io = {};
+    io.cs_gpio_num = GPIO_NUM_3;
+    io.dc_gpio_num = GPIO_NUM_35;
+    io.spi_mode = 2;
+    io.pclk_hz = 40 * 1000 * 1000;
+    io.trans_queue_depth = 10;
+    io.lcd_cmd_bits = 8;
+    io.lcd_param_bits = 8;
+    io.on_color_trans_done = on_band_sent;
+    ESP_ERROR_CHECK(esp_lcd_new_panel_io_spi(SPI3_HOST, &io, &s_lcd));
+    esp_lcd_panel_handle_t panel = nullptr;
+    esp_lcd_panel_dev_config_t pc = {};
+    pc.reset_gpio_num = GPIO_NUM_NC;
+    pc.rgb_ele_order = LCD_RGB_ELEMENT_ORDER_BGR;
+    pc.bits_per_pixel = 16;
+    ESP_ERROR_CHECK(esp_lcd_new_panel_ili9341(s_lcd, &pc, &panel));
+    esp_lcd_panel_reset(panel);
+    wr(s_aw, 0x03, 0b10000001); wait(20); wr(s_aw, 0x03, 0b10000011); wait(10);   // 液晶のリセットは AW9523 で
+    esp_lcd_panel_init(panel);
+    esp_lcd_panel_invert_color(panel, true);
+    esp_lcd_panel_disp_on_off(panel, true);
+
+}
+
+// ---------- タッチ（FT6336。割り込みはないので、主のループから読む） ----------
+bool devices_poll_long_press() {
+    static int64_t next_read, since = -1;   // since: 押し始めた時刻。-1 は離している、0 は長押しを知らせたあと
+    int64_t now = esp_timer_get_time();
+    if (now < next_read) return false;
+    next_read = now + 30 * 1000;
+    uint8_t reg = 0x02, points = 0;
+    bool down = i2c_master_transmit_receive(s_touch, &reg, 1, &points, 1, 20) == ESP_OK && (points & 0x0F) > 0;
+    if (!down) since = -1;
+    else if (since < 0) since = now;
+    else if (since > 0 && now - since > 1000 * 1000) {
+        since = 0;
+        return true;
+    }
+    return false;
+}
+
+// ---------- サーボ（Feetech SCS: FF FF id len inst addr data… ~sum。16 ビットは上位から） ----------
+static constexpr uart_port_t kServoUart = UART_NUM_1;
+
+static void servo_write(int id, uint8_t addr, const uint8_t *d, int n) {
+    uint8_t p[16];
+    int len = n + 3;
+    p[0] = 0xFF; p[1] = 0xFF; p[2] = (uint8_t)id; p[3] = (uint8_t)len; p[4] = 0x03; p[5] = addr;
+    uint8_t sum = (uint8_t)(id + len + 0x03 + addr);
+    for (int i = 0; i < n; i++) { p[6 + i] = d[i]; sum += d[i]; }
+    p[6 + n] = (uint8_t)~sum;
+    uart_write_bytes(kServoUart, p, 7 + n);
+}
+void devices_servo(int id, int raw, int ms) {
+    if (raw < 0) raw = 0;
+    if (raw > 1000) raw = 1000;
+    uint8_t d[6] = {(uint8_t)(raw >> 8), (uint8_t)raw, (uint8_t)(ms >> 8), (uint8_t)ms, 0, 0};   // 位置・かける時間・速さは任せる
+    servo_write(id, 42, d, 6);
+}
+int devices_servo_zero(int id) {
+    int32_t v = id == 1 ? 460 : 620;
+    nvs_handle_t h;
+    if (nvs_open("servo", NVS_READONLY, &h) == ESP_OK) {
+        nvs_get_i32(h, id == 1 ? "zero_pos_1" : "zero_pos_2", &v);
+        nvs_close(h);
+    }
+    return (int)v;
+}
+static void servo_init() {
+    uart_config_t c = {};
+    c.baud_rate = 1000000;
+    c.data_bits = UART_DATA_8_BITS;
+    c.parity = UART_PARITY_DISABLE;
+    c.stop_bits = UART_STOP_BITS_1;
+    c.flow_ctrl = UART_HW_FLOWCTRL_DISABLE;
+    c.source_clk = UART_SCLK_DEFAULT;
+    uart_driver_install(kServoUart, 256, 256, 0, nullptr, 0);
+    uart_param_config(kServoUart, &c);
+    uart_set_pin(kServoUart, 6, 7, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE);
+    for (int id = 1; id <= 2; id++) {
+        uint8_t on = 1;
+        servo_write(id, 40, &on, 1);   // トルクを入れる。最初の向きは robot が決める（真ん中の raw は、上下の首では止まるところより下）
+    }
+}
+
+// ---------- カメラ（GC0308、esp_video の DVP。中身は YUYV（Y Cb Y Cr）） ----------
+static int s_cam = -1;
+static uint8_t *s_cam_buf;
+static size_t s_cam_len;
+static bool s_cam_on;
+static SemaphoreHandle_t s_cam_lock;
+static int64_t s_cam_returned;   // 前にバッファを返した時刻（写真・配信・動き検知で共通）
+
+static void camera_init() {
+    static esp_cam_ctlr_dvp_pin_config_t pins = {};
+    pins.data_width = CAM_CTLR_DATA_WIDTH_8;
+    const int data[8] = {39, 40, 41, 42, 15, 16, 48, 47};
+    for (int i = 0; i < 8; i++) pins.data_io[i] = (gpio_num_t)data[i];
+    pins.vsync_io = GPIO_NUM_46;
+    pins.de_io = GPIO_NUM_38;
+    pins.pclk_io = GPIO_NUM_45;
+    pins.xclk_io = GPIO_NUM_NC;   // 20 MHz の発振器が板についている
+    static esp_video_init_dvp_config_t dvp = {};
+    dvp.sccb_config.init_sccb = false;
+    dvp.sccb_config.i2c_handle = s_bus;
+    dvp.sccb_config.freq = 100000;
+    dvp.reset_pin = GPIO_NUM_NC;
+    dvp.pwdn_pin = GPIO_NUM_NC;
+    dvp.dvp_pin = pins;
+    dvp.xclk_freq = 20000000;
+    esp_video_init_config_t vc = {};
+    vc.dvp = &dvp;
+    if (esp_video_init(&vc) != ESP_OK) { ESP_LOGE(TAG, "camera: esp_video_init failed"); return; }
+    int fd = open(ESP_VIDEO_DVP_DEVICE_NAME, O_RDWR);
+    if (fd < 0) { ESP_LOGE(TAG, "camera: open failed"); return; }
+    v4l2_requestbuffers req = {};
+    req.count = 1;
+    req.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+    req.memory = V4L2_MEMORY_MMAP;
+    v4l2_buffer b = {};
+    b.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+    b.memory = V4L2_MEMORY_MMAP;
+    b.index = 0;
+    int type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+    if (ioctl(fd, VIDIOC_REQBUFS, &req) || ioctl(fd, VIDIOC_QUERYBUF, &b)) { ESP_LOGE(TAG, "camera: buffers"); close(fd); return; }
+    s_cam_buf = (uint8_t *)mmap(nullptr, b.length, PROT_READ | PROT_WRITE, MAP_SHARED, fd, b.m.offset);
+    assert(((uintptr_t)s_cam_buf & 15) == 0);   // JPEG の符号器に直接渡すので、16 バイト境界が要る
+    s_cam_len = b.length;
+    if (ioctl(fd, VIDIOC_QBUF, &b) || ioctl(fd, VIDIOC_STREAMON, &type)) { ESP_LOGE(TAG, "camera: stream"); close(fd); return; }
+    s_cam = fd;
+    s_cam_lock = xSemaphoreCreateMutex();
+    ESP_LOGI(TAG, "camera: ready (%u bytes)", (unsigned)s_cam_len);
+}
+
+// 1 枚とって fn に渡す（YUYV、320×240）。バッファは 1 枚なので、返す（QBUF）まで次は撮られない。
+// 返すまでが 50 ms（センサーの 1 枚分）を超えると、1 枚 100 ms が 150 ms になる。
+// 取り出せるのは前に返した直後の 1 枚なので、0.5 秒以上たっていたら古い。捨てて撮り直す（50〜100 ms 待つ）
+template <typename F> static bool capture(F fn) {
+    if (s_cam < 0 || !s_cam_on) return false;
+    xSemaphoreTake(s_cam_lock, portMAX_DELAY);
+    v4l2_buffer b = {};
+    b.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+    b.memory = V4L2_MEMORY_MMAP;
+    bool ok = ioctl(s_cam, VIDIOC_DQBUF, &b) == 0;
+    if (ok && esp_timer_get_time() - s_cam_returned > 500 * 1000)
+        ok = ioctl(s_cam, VIDIOC_QBUF, &b) == 0 && ioctl(s_cam, VIDIOC_DQBUF, &b) == 0;
+    if (ok) {
+        ok = fn((const uint8_t *)s_cam_buf);
+        ioctl(s_cam, VIDIOC_QBUF, &b);
+        s_cam_returned = esp_timer_get_time();
+    }
+    xSemaphoreGive(s_cam_lock);
+    return ok;
+}
+
+bool devices_camera_jpeg(uint8_t **jpg, size_t *len) {
+    return capture([&](const uint8_t *px) {
+        jpeg_enc_config_t cfg = DEFAULT_JPEG_ENC_CONFIG();
+        cfg.width = kW;
+        cfg.height = kH;
+        cfg.src_type = JPEG_PIXEL_FORMAT_YCbYCr;
+        cfg.subsampling = JPEG_SUBSAMPLE_420;
+        cfg.quality = 60;
+        jpeg_enc_handle_t enc = nullptr;
+        int cap = 64 * 1024, out_len = 0;
+        uint8_t *out = (uint8_t *)heap_caps_malloc(cap, MALLOC_CAP_SPIRAM);
+        bool ok = out && jpeg_enc_open(&cfg, &enc) == JPEG_ERR_OK &&
+                  jpeg_enc_process(enc, px, kW * kH * 2, out, cap, &out_len) == JPEG_ERR_OK;
+        if (enc) jpeg_enc_close(enc);
+        if (!ok) { free(out); return false; }
+        *jpg = out;
+        *len = (size_t)out_len;
+        return true;
+    });
+}
+
+bool devices_camera_gray(uint8_t *out) {
+    return capture([&](const uint8_t *px) {
+        const int bw = kW / kGrayW, bh = kH / kGrayH;
+        for (int gy = 0; gy < kGrayH; gy++)
+            for (int gx = 0; gx < kGrayW; gx++) {
+                int sum = 0;
+                for (int y = 0; y < bh; y++)
+                    for (int x = 0; x < bw; x++) {
+                        int i = (gy * bh + y) * kW + gx * bw + x;
+                        sum += px[2 * i];   // Y Cb Y Cr の Y
+                    }
+                out[gy * kGrayW + gx] = (uint8_t)(sum / (bw * bh));
+            }
+        return true;
+    });
+}
+
+// ---------- 入口 ----------
+void devices_init() {
+    i2c_master_bus_config_t bc = {};
+    bc.i2c_port = I2C_NUM_1;
+    bc.sda_io_num = GPIO_NUM_12;
+    bc.scl_io_num = GPIO_NUM_11;
+    bc.clk_source = I2C_CLK_SRC_DEFAULT;
+    bc.glitch_ignore_cnt = 7;
+    bc.flags.enable_internal_pullup = true;
+    ESP_ERROR_CHECK(i2c_new_master_bus(&bc, &s_bus));
+    s_axp = add(0x34, 400000);
+    s_aw = add(0x58, 400000);
+    s_touch = add(0x38, 400000);
+    s_py32 = add(0x6F, 100000);
+    power_init();
+    lcd_init();
+    camera_init();
+    body_init();
+    servo_init();
+    backlight(80);
+}
+
+void devices_display(bool on) {
+    ESP_LOGI(TAG, "display=%d", on);
+    backlight(on ? 80 : 0);
+}
+
+void devices_camera(bool on) {
+    ESP_LOGI(TAG, "camera=%d", on);
+    s_cam_on = on;
+}

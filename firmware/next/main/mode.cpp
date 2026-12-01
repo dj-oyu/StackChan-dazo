@@ -1,0 +1,59 @@
+#include "mode.h"
+#include "devices/devices.h"
+#include "robot/robot.h"
+#include "voice/voice.h"
+
+static sc_world_t s_w;
+static sc_res_t s_on;  // 今つけている資源（起動したときは全部切れている）
+static int s_owner[SC_CH_COUNT] = {SC_NO_OWNER, SC_NO_OWNER, SC_NO_OWNER};
+
+static_assert(DRIVER_REMOTE == SC_SRC_REMOTE + 1 && DRIVER_BEAT == SC_SRC_BEAT + 1, "RobotDriver は ReqSrc と同じ並び");
+
+// 今の状態 s_w に合わせて、資源と首・LED・表情を切り替える。
+// 資源をどうしたいかは仕様の表（sc_core の res）で決まっていて、ここは順番だけを決める
+static void sync() {
+    const sc_res_t &want = s_w.res;
+    // 1. 先に止める。TTS は内部 SRAM を WakeNet・追跡と取り合うので、止めてから始める（§14.3）
+    if (s_on.idle_motion && !want.idle_motion) robot_idle_motion(false);
+    if (s_on.beat && !want.beat) robot_beat(false);
+    if (s_on.tracker && !want.tracker) robot_tracker(false);
+    if (s_on.wakenet && !want.wakenet) voice_wakenet(false);
+    if (s_on.realtime && !want.realtime) voice_realtime(false);
+    if (s_on.tts && !want.tts) voice_tts(false);
+    if (s_on.display && !want.display) devices_display(false);
+    if (s_on.camera && !want.camera) devices_camera(false);   // カメラは追跡と取り合うので、止めてから始める
+    // 2. 始める
+    if (!s_on.display && want.display) devices_display(true);
+    if (!s_on.tts && want.tts) voice_tts(true);
+    if (!s_on.realtime && want.realtime) voice_realtime(true);
+    if (!s_on.wakenet && want.wakenet) voice_wakenet(true);
+    if (!s_on.camera && want.camera) devices_camera(true);
+    if (!s_on.tracker && want.tracker) robot_tracker(true);
+    if (!s_on.beat && want.beat) robot_beat(true);
+    if (!s_on.idle_motion && want.idle_motion) robot_idle_motion(true);
+    bool camera_started = !s_on.camera && want.camera;
+    s_on = want;
+    // 3. 首・LED・表情は、要求のうち一番優先度の高いものに渡す
+    for (int ch = 0; ch < SC_CH_COUNT; ch++) {
+        int o = sc_owner_of(s_w.req, (sc_channel_t)ch);
+        if (o == s_owner[ch]) continue;
+        robot_give((RobotPart)ch, o == SC_NO_OWNER ? DRIVER_NONE : (RobotDriver)(o + 1));
+        s_owner[ch] = o;
+    }
+    if (camera_started) robot_head_home();   // 見張りは、待機の動きの途中の向きではなく、スマホで決めた向きから始める
+}
+
+void mode_init(bool configured) {
+    sc_init(&s_w, configured);
+    sync();
+}
+
+sc_err_t mode_post(const sc_event_t *e) {
+    sc_err_t err = sc_apply(&s_w, e);
+    if (err != SC_OK) return err;
+    sync();
+    if (e->kind == SC_EV_REMOTE_CMD) robot_head_nudge(e->arg);   // 首は遠隔操作が持ったあとで動かす
+    return err;
+}
+
+const sc_world_t *mode_world() { return &s_w; }

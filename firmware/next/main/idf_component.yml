@@ -1,0 +1,12 @@
+dependencies:
+  idf: ">=6.0"
+  espressif/qrcode: "0.2.0"   # 見張りの画面の QR コード
+  # QEMU の仮想液晶（テスト用）
+  espressif/esp_lcd_qemu_rgb: "^1"
+  # 実機（CoreS3）: 液晶 ILI9342、カメラ GC0308（esp_video の DVP）、JPEG（S3 には JPEG の回路がないのでソフトで）。
+  # 版は元のファーム（firmware/dependencies.lock）と同じにそろえる
+  espressif/esp_lcd_ili9341: ">=2.0"   # 1.2.0 は ESP-IDF v6 の rgb_endian の変更で通らない
+  espressif/esp_video: "*"   # 1.3.1 は ESP-IDF v6.0.1 の CAM_CTLR_COLOR_YUV422 の変更で通らない
+  espressif/esp_new_jpeg: "^0.6.1"
+  # Tailscale（計画書 §11）。実機だけが使う
+  camm2325/microlink: "2.3.0"

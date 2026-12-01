@@ -1,0 +1,2 @@
+# QEMU のテスト用（test/qemu/run.ps1 が sdkconfig.defaults の上に重ねる）
+CONFIG_SC_BOARD_QEMU=y

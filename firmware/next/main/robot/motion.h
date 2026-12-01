@@ -1,0 +1,35 @@
+// 動き: 顔のアニメと首のモーターを、1 つの定義から動かす。ESP-IDF に依存しない（PC のテスト test/host/motion_test.cpp）。
+//   定義に書くのは「どこを、どんな顔で見て、首を何割使うか」だけ。動かす側は、顔と首を別々に動かさない。
+//   目、頭、首の順に追いかける。首が動いた分だけ画面の頭は正面に戻るので、合わせて狙った向きになる。
+//   角度は度。左右は、向かい合って見たときの右が正。上下は上が正（顔とサーボの向きの違いは、外に出すときに直す）。
+#pragma once
+#include "face3d.h"
+
+enum MotionClip { MOTION_STILL, MOTION_IDLE };   // 動きを足すときは、motion.cpp の表と一緒に足す
+
+// 首の範囲。実機では真ん中から約 12 度のところで止まり、それより下を目標にすると押し続けて負荷がかかる（12/1 に実測）
+static constexpr float kYawMax = 90, kPitchMin = 14, kPitchMax = 30;
+static constexpr float kFaceMax = 25;   // 画面の頭を回す角度の上限
+
+struct MotionAxis {
+    float aim;         // 動きの中心（スマホで決めた首の向き）
+    float goal;        // 首の行き先
+    float neck, vel;   // 首の今の角度（指令の値）と速さ
+    float head, eye;   // 画面の頭と目の、首から見た角度
+};
+struct Motion {
+    MotionClip clip;
+    float t;                  // clip を始めてからの秒数
+    bool neck_on, face_on;    // clip で首・顔を動かしてよいか（仕様の持ち主）
+    MotionAxis yaw = {}, pitch = {kPitchMin, kPitchMin, kPitchMin, 0, 0, 0};
+    FaceEmotion emotion;
+    float blink_t;
+};
+
+void motion_step(Motion &m, float dt);
+// 首の向きを決め、動きの中心にする。範囲の外なら、範囲の端にする。clip が首を動かしていなければ、すぐそこへ向かう
+void motion_aim(Motion &m, float yaw, float pitch);
+// 首を減速して止める
+void motion_stop(Motion &m);
+// 今の顔（首の角度は m.yaw.neck と m.pitch.neck）
+FaceInput motion_face(const Motion &m);

@@ -1,0 +1,31 @@
+// 3D の顔。ESP-IDF にも液晶にも依存しない（PC のテスト tools/face3d/render.cpp と同じものを使う）。
+// 毎フレーム頂点を計算し、三角形を帯ごとの z バッファで塗る。形と色は face3d_data.cpp（ゴールデンの .blend から作る）。
+#pragma once
+#include <stdint.h>
+
+static constexpr int kFaceW = 320, kFaceH = 240;
+static constexpr int kFaceBandRows = 20;   // 一度に描ける行数の上限（z バッファの大きさ）
+
+// face3d_data.cpp の kPoses と同じ並び。名前の L / R は画面の左右（口のずれる向き）
+enum FaceEmotion { FACE_NEUTRAL, FACE_HAPPY, FACE_ANGRY, FACE_SAD, FACE_DOUBT, FACE_SLEEPY,
+                   FACE_SMIRK_L, FACE_SMIRK_R, FACE_POUT_L, FACE_POUT_R, FACE_GRIN_L, FACE_GRIN_R, FACE_EMOTIONS };
+
+struct FaceInput {
+    FaceEmotion emotion;
+    float yaw, pitch, roll;   // 頭の向き（ラジアン）。右・下・右へ傾ける向きが正
+    float gaze_x, gaze_y;     // 視線 -1..1（右・下が正）
+    float mouth;              // 口の開き 0..1（音声の大きさを入れる）
+    float blink;              // まばたき 0..1（1 で閉じる）
+    float battery;            // 頭の電池の残量 0..1（目盛りは 4 段階）
+    float shadow;             // 暗くなるエモート 0..1（1 でシルエット。目の光や柄は光って残る）
+    bool hood;                // ハッカーの服を着る
+};
+
+void face3d_init();
+// 1 フレーム分の頂点を計算し、見える三角形の一覧を作る。dt は前のフレームからの秒数
+void face3d_update(const FaceInput &in, float dt);
+// 上から y0 行目からの rows 行（kFaceBandRows まで）を RGB565 で描く。1 行は kFaceW 画素
+void face3d_band(int y0, int rows, uint16_t *px);
+
+struct FaceStats { int vertices, triangles; bool full; };   // triangles は見える分だけ。full は入れ物が足りず絵が欠けた印
+FaceStats face3d_stats();

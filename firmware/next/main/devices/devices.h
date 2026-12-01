@@ -1,0 +1,27 @@
+// 板の初期化とドライバー（§15.1 devices/）。ハードへの入口はここだけ。
+// 実機（M5Stack CoreS3 + StackChan の胴体）は cores3.cpp、QEMU のテスト用は qemu.cpp（CONFIG_SC_BOARD_QEMU）。
+// devices_init() は液晶も用意する。切り替えたことは "dev: <名前>=<値>" のログで知らせる（QEMU のテストが読む）。
+#pragma once
+#include <stddef.h>
+#include <stdint.h>
+
+void devices_init();
+void devices_display(bool on);
+// 液晶（320×240）に 1 画面を送る。上から kBandRows 行ずつ、次に送る帯を受け取り、全部の画素（RGB565）を描いてから送る:
+//   for (int y = 0; y < 240; y += kBandRows) { uint16_t *px = devices_band(); …描く…; devices_send_band(y, px); }
+// 帯は 1 枚。devices_band は、前の帯を送り終わるまで待つ
+static constexpr int kBandRows = 20;
+uint16_t *devices_band();
+void devices_send_band(int y, uint16_t *px);
+// セントリーモードのカメラ（ブラウザへの配信と、止まったかを見る映像の比べ）。追跡（robot_tracker）とは同時に使わない
+void devices_camera(bool on);
+// カメラがついているときだけ撮れる。jpg は使い終わったら free する
+bool devices_camera_jpeg(uint8_t **jpg, size_t *len);
+// 映像の比べ用に、輝度を 40×30 に縮めて out（1200 バイト）に入れる
+static constexpr int kGrayW = 40, kGrayH = 30;
+bool devices_camera_gray(uint8_t *out);
+// 首のサーボ（Feetech SCS、id 1 = 左右、2 = 上下）を、ms かけて raw（0〜1000）まで動かす
+void devices_servo(int id, int raw, int ms);
+int devices_servo_zero(int id);   // 真ん中の raw（元のファームが NVS "servo" に残した値。なければ既定値）
+// タッチを読み、長押しが 1 秒になったときに 1 回だけ true。主のループから呼び続ける
+bool devices_poll_long_press();

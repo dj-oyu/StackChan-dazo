@@ -1,0 +1,5 @@
+menu "StackChan"
+    config SC_BOARD_QEMU
+        bool "QEMU の仮想の板（テスト用。実機のドライバーを使わない）"
+        default n
+endmenu
