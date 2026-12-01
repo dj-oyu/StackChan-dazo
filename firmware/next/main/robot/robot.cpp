@@ -33,8 +33,8 @@ void robot_head_nudge(int dir) {
     float yaw = s_motion.yaw.aim, pitch = s_motion.pitch.aim;
     if (dir == 1) pitch += kStep;
     if (dir == 2) pitch -= kStep;
-    if (dir == 3) yaw += kStep;
-    if (dir == 4) yaw -= kStep;
+    if (dir == 3) yaw -= kStep;
+    if (dir == 4) yaw += kStep;
     motion_aim(s_motion, yaw, pitch);
 }
 void robot_head_home() { motion_aim(s_motion, s_motion.yaw.aim, s_motion.pitch.aim); }
@@ -59,7 +59,7 @@ void robot_tick(float dt) {
     if (since_put < 0.04f) return;
     since_put = 0;
     // 顔を描く間は送れない（1 枚 約 60 ms）ので、100 ms かけて動かし、次に送るまでの間もサーボが動き続けるようにする
-    put(1, s_motion.yaw.neck, &last[0], starting ? 1000 : 100);
+    put(1, motion_servo_yaw(s_motion), &last[0], starting ? 1000 : 100);
     put(2, s_motion.pitch.neck, &last[1], starting ? 1000 : 100);
 }
 

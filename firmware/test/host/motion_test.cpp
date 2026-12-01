@@ -22,6 +22,7 @@ int main() {
         CHECK(f.gaze_x > 0.3f);
         CHECK(deg(f.yaw) > m.yaw.neck && m.yaw.neck > 0);
         CHECK(f.pitch < 0);   // 顔は下が正、首は上が正
+        CHECK(f.yaw > 0 && motion_servo_yaw(m) < 0);   // 顔は向かい合って見た右、サーボは自分の右が正。同じ側を向くなら符号は逆
         run(m, 5);
         f = motion_face(m);
         CHECK(fabsf(m.yaw.neck - 30) < 0.5f && fabsf(m.pitch.neck - 20) < 0.5f);

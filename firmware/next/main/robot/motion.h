@@ -33,3 +33,5 @@ void motion_aim(Motion &m, float yaw, float pitch);
 void motion_stop(Motion &m);
 // 今の顔（首の角度は m.yaw.neck と m.pitch.neck）
 FaceInput motion_face(const Motion &m);
+// サーボに送る左右の角度。サーボは、スタックちゃん自身の右（向かい合って見ると左）が正
+static inline float motion_servo_yaw(const Motion &m) { return -m.yaw.neck; }
