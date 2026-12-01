@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# PC 上のテスト: Quint のトレースを作り、C の sc_core で再生する。
+#   bash firmware/test/host/run.sh            # シナリオのテスト（stackchan_test.qnt）のトレース
+#   SIM=200 bash firmware/test/host/run.sh    # それに加えて、ランダムなトレースを 200 本
+# 必要なもの: quint, python, zig（zig cc を C コンパイラーとして使う）
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+spec="$here/../../spec"
+core="$here/../../components/sc_core"
+console="$here/../../components/sc_console"
+out="$here/build"
+
+# 過剰設計・過剰実装の検査（budget.json）。ここで落ちたら、テストより先に直す
+python "$here/../../tools/harness/check.py"
+rm -rf "$out"; mkdir -p "$out/traces"
+
+exe="$out/sc_replay"
+case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) exe="$exe.exe" ;; esac
+jobs="${JOBS:-$(nproc 2>/dev/null || echo 4)}"
+log="$out/logs"; mkdir -p "$log"
+pids=()
+# Windows の quint（と Volta の node）は cmd を通るので、--match の正規表現の | が cmd に食われる。
+# あれば本物の node.exe で quint の本体を直に呼ぶ
+qcli="$(dirname "$(command -v quint)")/node_modules/@informalsystems/quint/dist/src/cli.js"
+qnode="$(node -e 'process.stdout.write(process.execPath)' 2>/dev/null || true)"
+q() { if [ -f "$qcli" ] && [ -n "$qnode" ]; then "$qnode" "$qcli" "$@"; else quint "$@"; fi; }
+
+# 1) C のビルド、2) 仕様のテスト（名前で jobs 個に分ける）、3) ランダムなトレース（種を変えて jobs 個に分ける）は
+#    互いに独立なので、全部同時に走らせる。どれかが落ちたら、その出力を見せて止まる
+zig cc -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-trap=undefined \
+  -I"$core/include" -I"$console/include" "$core/sc_core.c" "$core/kbd.c" "$console/sc_console.c" "$here/sc_replay.c" \
+  -o "$exe" >"$log/build.txt" 2>&1 &
+pids+=("$!:build")
+
+# 顔と首の動き（ESP-IDF に依存しない部分）。仕様のトレースとは別に試す
+next="$here/../../next"
+(zig c++ -std=c++17 -O1 -g -Wall -Wextra -Werror -I"$next/main/robot" -I"$next/components/face3d/include"   "$next/main/robot/motion.cpp" "$here/motion_test.cpp" -o "$out/motion_test.exe" && "$out/motion_test.exe") >"$log/motion.txt" 2>&1 &
+pids+=("$!:motion")
+
+mapfile -t names < <(sed -n 's/^  run \([A-Za-z0-9_]*Test\) *=.*/\1/p' "$spec/stackchan_test.qnt")
+for ((j = 0; j < jobs; j++)); do
+  pick=()
+  for ((i = j; i < ${#names[@]}; i += jobs)); do pick+=("${names[i]}"); done
+  [ ${#pick[@]} -eq 0 ] && continue
+  re="^($(IFS='|'; echo "${pick[*]}"))\$"
+  (cd "$spec" && q test stackchan_test.qnt --match="$re" \
+     --out-itf="$out/traces/test_{test}_{seq}.itf.json") >"$log/test_$j.txt" 2>&1 &
+  pids+=("$!:test_$j")
+done
+
+if [ -n "${SIM:-}" ]; then
+  for ((j = 0; j < jobs; j++)); do
+    n=$(( (SIM + jobs - 1 - j) / jobs )); [ "$n" -eq 0 ] && continue
+    (cd "$spec" && q run stackchan.qnt --max-steps=40 --n-traces="$n" --max-samples="$n" --seed="$(( RANDOM * 32768 + RANDOM ))" \
+       --out-itf="$out/traces/sim_${j}_{seq}.itf.json") >"$log/sim_$j.txt" 2>&1 &
+    pids+=("$!:sim_$j")
+  done
+fi
+
+bad=0
+for pj in "${pids[@]}"; do
+  if ! wait "${pj%%:*}"; then
+    bad=1; echo "== ${pj#*:} が失敗した（先に直す） =="; grep -v '^ *ok ' "$log/${pj#*:}.txt" | tail -30
+  fi
+done
+[ "$bad" -eq 0 ] || exit 1
+echo "spec tests: $(cat "$log"/test_*.txt | grep -c '^ *ok ') passing / ${#names[@]}"
+
+python "$here/replay.py" "$exe" "$out"/traces/*.itf.json

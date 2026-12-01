@@ -49,6 +49,11 @@ components/*
 # person-tracking build breaks on a fresh clone.
 !components/uhd_detect/
 !components/uhd_detect/**
+# 新しいファーム（next/）の中心部。仕様 spec/stackchan.qnt を写したもの
+!components/sc_core/
+!components/sc_core/**
+!components/sc_console/
+!components/sc_console/**
 managed_components/*
 
 # PlatformIO

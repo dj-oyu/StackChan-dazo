@@ -1,0 +1,140 @@
+{
+  "_doc": "過剰設計を止めるための上限。増やすときは、このファイルを直し、理由を reasons に 1 行足す（レビューで見る）。check.py が読む。",
+  "spec_variants": {
+    "_doc": "仕様の状態の数。ここが増えるのは「とりうる状態が増える」こと。数は stackchan.qnt の型の選択肢の数とぴったり一致させる",
+    "Screen": 7,
+    "Mode": 4,
+    "TalkPhase": 4,
+    "Phase": 5,
+    "ToolKind": 6,
+    "ToolOutcome": 7,
+    "FailReason": 6,
+    "ReqSrc": 6,
+    "Channel": 3
+  },
+  "spec_max_events": 66,
+  "files": {
+    "_doc": "ファイルごとの行数の上限（空行・コメントも数える）",
+    "firmware/spec/stackchan.qnt": 1000,
+    "firmware/components/sc_core/sc_core.c": 600,
+    "firmware/components/sc_core/include/sc_core.h": 220,
+    "firmware/next/components/face3d/face3d_data.cpp": 2020
+  },
+  "default_max_lines_c": 400,
+  "areas": {
+    "_doc": "置き場所ごとの行数とファイル数の上限。§15.5 の新規コードの見込み（5,000〜5,500 行）をここで割り振る。まだない置き場所は 0 から始め、作るときに増やす",
+    "firmware/components/sc_core": {
+      "max_lines": 1250,
+      "max_files": 5
+    },
+    "firmware/test/host": {
+      "max_lines": 500,
+      "max_files": 4
+    },
+    "firmware/tools/harness": {
+      "max_lines": 400,
+      "max_files": 3
+    },
+    "firmware/components/sc_console": {
+      "max_lines": 320,
+      "max_files": 2
+    },
+    "firmware/next/main": {
+      "max_lines": 1620,
+      "max_files": 21
+    },
+    "firmware/next/components/face3d": {
+      "max_lines": 2650,
+      "max_files": 6
+    },
+    "firmware/next/components/ui_font": {
+      "max_lines": 80,
+      "max_files": 2
+    },
+    "firmware/test/qemu": {
+      "max_lines": 300,
+      "max_files": 3
+    }
+  },
+  "forbidden": {
+    "_doc": "置き場所ごとに禁止する書き方（正規表現）。中心部は入出力・動的メモリ・汎用の仕組みを持たない",
+    "firmware/components/sc_core": [
+      [
+        "\\b(malloc|calloc|realloc|free)\\s*\\(",
+        "中心部で動的メモリを使わない"
+      ],
+      [
+        "#include\\s*[<\"](freertos|esp_|driver/|lvgl)",
+        "中心部は ESP-IDF に依存しない"
+      ],
+      [
+        "\\(\\s*\\*\\s*\\w+\\s*\\)\\s*\\(",
+        "関数ポインター（差し替えの仕組み）を作らない"
+      ],
+      [
+        "\\b\\w*(Manager|Registry|Bus|Arbiter|Factory|Dispatcher|Broker|Abstract)\\w*\\b",
+        "汎用の仕組みの名前を使わない（§15.3）"
+      ],
+      [
+        "\\bprintf\\s*\\(|\\bESP_LOG",
+        "中心部でログを出さない（ログは外側で出す）"
+      ]
+    ],
+    "firmware/next/main": [
+      [
+        "\\b(EventBus|ActivityManager|ResourceArbiter|ToolRegistry|DisplayService)\\b",
+        "§15.3 でなくすと決めたもの"
+      ],
+      [
+        "#include\\s*[<\"](lvgl|esp_lvgl_port)|\\blv_(obj|label|display|indev|timer|init|tick|qrcode|screen|draw)\\w*\\s*\\(",
+        "LVGL を使わない（画面は apps/ が帯ごとに描き、devices/ が送る）"
+      ]
+    ]
+  },
+  "layers": {
+    "_doc": "§15.2 の依存の向き。左の置き場所のファイルは、右に挙げた置き場所の include しか使えない（標準ライブラリ・ESP-IDF・外部部品は自由）。置き場所がまだなければ飛ばす",
+    "firmware/components/sc_core": [],
+    "firmware/next/main/devices": [],
+    "firmware/next/main/robot": [
+      "devices"
+    ],
+    "firmware/next/main/voice": [
+      "devices"
+    ],
+    "firmware/next/main/brain": [
+      "sc_core"
+    ],
+    "firmware/next/main/mode": [
+      "sc_core",
+      "devices",
+      "robot",
+      "voice"
+    ],
+    "firmware/next/main/apps": [
+      "sc_core",
+      "mode"
+    ],
+    "firmware/next/main/net": [
+      "devices",
+      "sc_core"
+    ]
+  },
+  "reasons": [
+    "2026-11-30: 初期値。仕様 stackchan.qnt（画面 7・モード 3・遷移 53）と sc_core の最初の実装に合わせた",
+    "2026-11-30: 新しいファーム next/（QEMU で動かす段階、資源と首・LED・表情の切り替えまで）と、PC・QEMU で共通の入出力 sc_console、QEMU のテスト test/qemu を足した。依存の向きと禁止の対象を next/main に移した",
+    "2026-11-30: 初期設定の入力待ちの間、本体の画面に Telegram の準備の手順を出す（ユーザーの希望）。ページを送る・戻す遷移 guideNext / guidePrev の 2 つ",
+    "2026-11-30: 本体で文字を打つ（4×4 のフリック + SKK。Wi-Fi などの設定の項目と、エージェントへの頼みごと。ユーザーの希望）。キーボードを開く 2 つ（kbdSetting / kbdAsk）と、閉じる kbdCancel、決める kbdSubmit の 4 つ",
+    "2026-11-30: 本体の画面（apps/ui、LVGL と QEMU の仮想液晶）を足した。手順の文面は ui.cpp に入れて 1 組にした。画面の字がフォントにあるかの検査 test/qemu/check_glyphs.py を足した",
+    "2026-11-30: キーボードの見えない状態（押しているキー・向き・長押しの段階・選択・▽の読み・変換・モード）を仕様に書き下した（ユーザーの指摘）。kbdSubmit をやめ、指の出来事 kbDown / kbMove / kbHold / kbSlide / kbUp の 5 つに（差し引き +4）",
+    "2026-11-30: sc_core にキーボードの中身 kbd.c（約 330 行）と、sc_core.c だけが使う kbd.h を足した。表（かな・英字・数字・゛小）が多くを占める",
+    "2026-11-30: キーボードの見えない状態（押しているキー・向き・長押しの段階・選択・▽の読み・変換・モード）を仕様に書き下した（ユーザーの指摘）。kbdSubmit をやめ、指の出来事 kbDown / kbMove / kbHold / kbSlide / kbUp の 5 つに（差し引き +4）",
+    "2026-11-30: sc_core にキーボードの中身 kbd.c と、sc_core.c だけが使う kbd.h を足した。表（かな・英字・数字・゛小）が多くを占める",
+    "2026-11-30: sc_console にキーボードの中身と、画面に見えるもの（マス・押したキーの中・光る所・選択・押す前の小さな字）の JSON を足した。\" と \\ は仕様と同じ <dq> <bs> で出す",
+    "2026-11-30: セントリーモード（ユーザーの要望: スマホのブラウザから 3D プリンターを見張る）。Mode に Sentry を足し、遷移 sentryStart / sentryStop / sentryFrame の 3 つを足した。資源の表とモードの決まりでウェイクワード・追跡・消灯・通知の読み上げが自然に止まるので、別の画面にはしない",
+    "2026-11-30: 実機（CoreS3 + 胴体）のドライバー devices/cores3.cpp（電源・液晶・タッチ・カメラ・サーボ）と、通信 net/（Wi-Fi・設定・セントリーモードのページと MJPEG・Telegram の写真）を足した（ユーザーの要望: 実機で 3D プリンターを見張れるところまで完成させる）。QEMU 用の板は devices/qemu.cpp に分けた",
+    "2026-11-30: Tailscale（microlink）の参加と、つながったかの確認 net/tailnet.cpp を足した（ユーザーの希望）。状態と遷移は増やしていない。上限は変えていない",
+    "2026-12-01: LVGL を外した（ユーザーの希望）。代わりに、字を描く apps/text.cpp・text.h と、フォントのデータの形 ui_font（jp_font の .c を LVGL なしで読む）を足した。next/main で LVGL を使うことを禁止した。next/main の上限は +20 行・+1 ファイル。状態と遷移は増やしていない",
+    "2026-12-01: 3D の顔（ユーザーの希望）。描画の部品 next/components/face3d を足した。手書きは約 610 行で、face3d_data.cpp は tools/face3d/export_face.py が書き出すデータなので、ファイルの上限を別に決めた。next/main の上限は、Avatar 画面に顔を出す処理（main）と待機中の動き（robot）の分で +80 行。ファイルの数、状態、遷移は増やしていない",
+    "2026-12-01: 顔のアニメと首のモーターを 1 つの定義から動かす robot/motion.cpp・motion.h と、PC のテスト test/host/motion_test.cpp を足した（ユーザーの希望）。next/main の上限は +120 行・+2 ファイル。首と表情の持ち主は仕様のまま。状態と遷移は増やしていない"
+  ]
+}
