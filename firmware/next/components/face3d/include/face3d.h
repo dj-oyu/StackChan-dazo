@@ -4,7 +4,7 @@
 #include <stdint.h>
 
 static constexpr int kFaceW = 320, kFaceH = 240;
-static constexpr int kFaceBandRows = 20;   // 一度に描ける行数の上限（z バッファの大きさ）
+static constexpr int kFaceBandRows = 10;   // 一度に描ける行数の上限（z バッファの大きさ）
 
 // face3d_data.cpp の kPoses と同じ並び。名前の L / R は画面の左右（口のずれる向き）
 enum FaceEmotion { FACE_NEUTRAL, FACE_HAPPY, FACE_ANGRY, FACE_SAD, FACE_DOUBT, FACE_SLEEPY,

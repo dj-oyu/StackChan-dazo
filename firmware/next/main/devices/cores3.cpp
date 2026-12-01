@@ -97,11 +97,11 @@ static void body_init() {
     wait(200);
 }
 
-// ---------- 液晶（帯は 1 枚。送り終わるのを待って、次を描く。2D は変わったときに描くだけなので、2 枚目は要らない） ----------
+// ---------- 液晶（帯は 2 枚で、交互に使う。送っている間に、もう 1 枚を描く） ----------
 static constexpr size_t kBandBytes = kW * kBandRows * 2;
 static esp_lcd_panel_io_handle_t s_lcd;
-static SemaphoreHandle_t s_free;   // 帯が空いている（送り終わった）
-static uint16_t *s_band;
+static SemaphoreHandle_t s_free;   // 空いている帯の数（送り終わると増える）
+static uint16_t *s_band[2];
 
 static bool on_band_sent(esp_lcd_panel_io_handle_t, esp_lcd_panel_io_event_data_t *, void *) {
     BaseType_t woken = pdFALSE;
@@ -110,8 +110,9 @@ static bool on_band_sent(esp_lcd_panel_io_handle_t, esp_lcd_panel_io_event_data_
     return false;
 }
 uint16_t *devices_band() {
-    xSemaphoreTake(s_free, portMAX_DELAY);
-    return s_band;
+    static int next;
+    xSemaphoreTake(s_free, portMAX_DELAY);   // 帯は送った順に空くので、交互に使えばいつも空いている方になる
+    return s_band[next ^= 1];
 }
 void devices_send_band(int y, uint16_t *px) {
     uint32_t *p = (uint32_t *)px;   // SPI は上位バイトから送る。2 画素ずつ入れ替える
@@ -126,9 +127,9 @@ void devices_send_band(int y, uint16_t *px) {
 }
 
 static void lcd_init() {
-    s_free = xSemaphoreCreateCounting(1, 1);
-    s_band = (uint16_t *)heap_caps_malloc(kBandBytes, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
-    assert(s_band);
+    s_free = xSemaphoreCreateCounting(2, 2);
+    for (uint16_t *&b : s_band) b = (uint16_t *)heap_caps_malloc(kBandBytes, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+    assert(s_band[0] && s_band[1]);
     spi_bus_config_t bus = {};
     bus.mosi_io_num = 37;
     bus.miso_io_num = -1;
