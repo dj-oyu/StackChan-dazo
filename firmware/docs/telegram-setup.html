@@ -1,0 +1,334 @@
+<title>StackChan の Telegram 準備</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=BIZ+UDPGothic:wght@400;700&family=M+PLUS+1:wght@600;800&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+/* 縦 1 列の手順書。各段は「左に説明、右にその場面の画面の絵」。狭い画面では絵が説明の下に回る */
+:root {
+  --bg: #f4f6f9;
+  --panel: #ffffff;
+  --fg: #182131;
+  --muted: #5a6577;
+  --line: #d9dee7;
+  --accent: #2463c9;
+  --accent-soft: #e2ecfb;
+  --bubble-me: #d7e7fb;
+  --bubble-bot: #ffffff;
+  --phone: #e9edf3;
+  --code-bg: #eef1f6;
+  --mark: #fff1b8;
+  --warn: #b3461f;
+  --warn-soft: #fbe9e1;
+  --ok: #1f7a4d;
+  --display: "M PLUS 1", "Hiragino Sans", "Yu Gothic", sans-serif;
+  --body: "BIZ UDPGothic", "Hiragino Sans", "Yu Gothic", "Meiryo", sans-serif;
+  --mono: "JetBrains Mono", "Cascadia Mono", Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #11161f; --panel: #19202c; --fg: #e5eaf2; --muted: #9aa5b6; --line: #2c3545;
+  --accent: #7aa8f5; --accent-soft: #1f2d45; --bubble-me: #24406a; --bubble-bot: #222b39;
+  --phone: #0c1017; --code-bg: #212938; --mark: #5a4b12; --warn: #f0936d; --warn-soft: #3a2219; --ok: #6fd3a0;
+  color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #11161f; --panel: #19202c; --fg: #e5eaf2; --muted: #9aa5b6; --line: #2c3545;
+  --accent: #7aa8f5; --accent-soft: #1f2d45; --bubble-me: #24406a; --bubble-bot: #222b39;
+  --phone: #0c1017; --code-bg: #212938; --mark: #5a4b12; --warn: #f0936d; --warn-soft: #3a2219; --ok: #6fd3a0;
+  color-scheme: dark }
+
+body { background: var(--bg); color: var(--fg); font-family: var(--body); font-size: 15px; line-height: 1.8; }
+.wrap { max-width: 980px; margin: 0 auto; padding-block: 2.5rem 4rem;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  display: grid; gap: 2.5rem; }
+h1, h2, h3 { font-family: var(--display); text-wrap: balance; line-height: 1.35; margin: 0; }
+h1 { font-size: clamp(1.7rem, 4vw, 2.3rem); font-weight: 800; }
+h2 { font-size: 1.35rem; font-weight: 800; }
+h3 { font-size: 1rem; font-weight: 600; }
+p { margin: 0; }
+a { color: var(--accent); }
+a:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+code, .mono { font-family: var(--mono); font-size: .88em; }
+code { background: var(--code-bg); padding: .1em .35em; border-radius: 4px; overflow-wrap: anywhere; }
+.lead { color: var(--muted); max-width: 62ch; }
+header { display: grid; gap: .8rem; }
+.eyebrow { font-family: var(--mono); font-size: .75rem; letter-spacing: .08em; color: var(--muted); text-transform: uppercase; }
+
+/* 用意するもの 2 つ */
+.need { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 1rem; }
+.need div { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 1rem 1.2rem; display: grid; gap: .3rem; min-width: 0; }
+.need .ex { font-family: var(--mono); font-size: .85rem; color: var(--muted); overflow-wrap: anywhere; }
+
+.flow { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 1rem; overflow-x: auto; }
+.flow svg { display: block; min-width: 640px; width: 100%; height: auto; }
+
+/* 手順 */
+.step { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 340px); gap: 1.5rem 2rem; align-items: start;
+  border-top: 1px solid var(--line); padding-top: 2rem; }
+.step > .text { display: grid; gap: .9rem; min-width: 0; }
+.num { font-family: var(--mono); font-weight: 600; color: var(--accent); font-size: .85rem; letter-spacing: .05em; }
+.step ul { margin: 0; padding-left: 1.2rem; display: grid; gap: .3rem; }
+@media (max-width: 760px) { .step { grid-template-columns: minmax(0, 1fr); } }
+
+.note { background: var(--accent-soft); border-radius: 8px; padding: .7rem .9rem; font-size: .92rem; }
+.warn { background: var(--warn-soft); color: var(--fg); border-left: 3px solid var(--warn); border-radius: 0 8px 8px 0; padding: .7rem .9rem; font-size: .92rem; }
+.warn strong { color: var(--warn); }
+
+/* スマホの画面の絵 */
+.phone { background: var(--phone); border: 1px solid var(--line); border-radius: 22px; padding: .8rem .8rem 1rem; display: grid; gap: .55rem; font-size: .86rem; line-height: 1.55; }
+.phone .bar { display: flex; align-items: center; gap: .5rem; padding: .2rem .3rem .6rem; border-bottom: 1px solid var(--line); }
+.phone .avatar { width: 26px; height: 26px; border-radius: 50%; background: var(--accent); color: var(--bg); display: grid; place-items: center; font-family: var(--display); font-size: .75rem; }
+.phone .who { font-weight: 700; }
+.phone .who small { display: block; font-weight: 400; color: var(--muted); font-size: .72rem; }
+.b { max-width: 88%; padding: .45rem .7rem; border-radius: 12px; overflow-wrap: anywhere; }
+.b.me { justify-self: end; background: var(--bubble-me); border-bottom-right-radius: 4px; }
+.b.bot { justify-self: start; background: var(--bubble-bot); border: 1px solid var(--line); border-bottom-left-radius: 4px; }
+.b .mono { font-size: .8rem; }
+.hl { background: var(--mark); border-radius: 3px; padding: 0 .15em; }
+.tap { justify-self: stretch; text-align: center; background: var(--accent); color: var(--bg); border-radius: 10px; padding: .5rem; font-weight: 700; }
+.caption { font-size: .78rem; color: var(--muted); text-align: center; }
+
+/* ブラウザの絵 */
+.browser { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; font-size: .82rem; }
+.browser .url { background: var(--code-bg); padding: .5rem .7rem; font-family: var(--mono); font-size: .75rem; overflow-wrap: anywhere; border-bottom: 1px solid var(--line); }
+.browser pre { margin: 0; padding: .8rem; font-family: var(--mono); font-size: .76rem; line-height: 1.6; overflow-x: auto; white-space: pre; }
+
+/* コマンド */
+.cmd { position: relative; background: var(--code-bg); border-radius: 8px; padding: .75rem 4.8rem .75rem .9rem; font-family: var(--mono); font-size: .82rem; line-height: 1.6; overflow-x: auto; white-space: pre; }
+.cmd button { position: absolute; top: .45rem; right: .45rem; font: inherit; font-size: .75rem; background: var(--panel); color: var(--fg); border: 1px solid var(--line); border-radius: 6px; padding: .2rem .55rem; cursor: pointer; }
+
+table { border-collapse: collapse; width: 100%; font-size: .92rem; }
+th, td { text-align: left; vertical-align: top; padding: .6rem .7rem; border-bottom: 1px solid var(--line); }
+th { font-family: var(--display); font-weight: 600; font-size: .85rem; color: var(--muted); }
+.tablebox { overflow-x: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
+.tablebox table { min-width: 560px; }
+.status { display: inline-block; font-size: .75rem; font-family: var(--mono); padding: .05rem .45rem; border-radius: 999px; border: 1px solid currentColor; }
+.status.todo { color: var(--warn); }
+.status.done { color: var(--ok); }
+.sources { font-size: .85rem; color: var(--muted); display: grid; gap: .4rem; }
+.sources ul { margin: 0; padding-left: 1.2rem; }
+</style>
+
+<div class="wrap">
+  <header>
+    <span class="eyebrow">StackChan（zclaw 版）／ 準備</span>
+    <h1>Telegram の準備</h1>
+    <p class="lead">StackChan に Telegram で話しかけるには、Telegram 側で自分専用のボットを作り、そのボットの<strong>トークン</strong>と、あなたとボットの会話の <strong>chat ID</strong> を StackChan に渡します。作業はスマホの Telegram と、PC のブラウザか PowerShell だけでできます。10 分ほどです。</p>
+    <p class="lead">同じ流れを縮めたものが、初期設定のときに StackChan の画面にも 7 ページで出ます（画面の右をタッチで次へ、左で前へ）。</p>
+  </header>
+
+  <section class="need" aria-label="用意するもの">
+    <div>
+      <h3>1. ボットのトークン</h3>
+      <p>StackChan がボットとして発言・受信するための鍵です。パスワードと同じ扱いにします。</p>
+      <span class="ex">形の例: 110201543:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw（公式ドキュメントの例）</span>
+    </div>
+    <div>
+      <h3>2. 自分の chat ID</h3>
+      <p>あなたとボットの会話の番号です。StackChan はこの番号から来た話しかけにだけ返事をします。</p>
+      <span class="ex">形の例: 987654321（数字だけ）</span>
+    </div>
+  </section>
+
+  <div class="flow" role="img" aria-label="流れの図。あなたが BotFather でボットを作るとトークンが出る。自分のボットに Start を押して話しかけ、getUpdates で chat ID を読む。トークンと chat ID を StackChan に入れる。">
+    <svg viewBox="0 0 900 190" xmlns="http://www.w3.org/2000/svg" font-family="BIZ UDPGothic, sans-serif">
+      <defs>
+        <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M0,0 L10,5 L0,10 z" fill="var(--muted)"/>
+        </marker>
+      </defs>
+      <g font-size="15">
+        <rect x="10" y="30" width="170" height="74" rx="10" fill="var(--accent-soft)" stroke="var(--accent)"/>
+        <text x="95" y="62" text-anchor="middle" fill="var(--fg)" font-weight="700">① @BotFather</text>
+        <text x="95" y="86" text-anchor="middle" fill="var(--muted)" font-size="13">/newbot でボットを作る</text>
+
+        <rect x="245" y="30" width="170" height="74" rx="10" fill="var(--panel)" stroke="var(--line)"/>
+        <text x="330" y="62" text-anchor="middle" fill="var(--fg)" font-weight="700">② トークンをしまう</text>
+        <text x="330" y="86" text-anchor="middle" fill="var(--muted)" font-size="13">パスワード管理へ</text>
+
+        <rect x="480" y="30" width="170" height="74" rx="10" fill="var(--accent-soft)" stroke="var(--accent)"/>
+        <text x="565" y="62" text-anchor="middle" fill="var(--fg)" font-weight="700">③ 自分のボット</text>
+        <text x="565" y="86" text-anchor="middle" fill="var(--muted)" font-size="13">Start を押して話しかける</text>
+
+        <rect x="715" y="30" width="170" height="74" rx="10" fill="var(--panel)" stroke="var(--line)"/>
+        <text x="800" y="62" text-anchor="middle" fill="var(--fg)" font-weight="700">④ chat ID を読む</text>
+        <text x="800" y="86" text-anchor="middle" fill="var(--muted)" font-size="13">getUpdates の chat.id</text>
+
+        <line x1="182" y1="67" x2="241" y2="67" stroke="var(--muted)" stroke-width="1.5" marker-end="url(#ar)"/>
+        <line x1="417" y1="67" x2="476" y2="67" stroke="var(--muted)" stroke-width="1.5" marker-end="url(#ar)"/>
+        <line x1="652" y1="67" x2="711" y2="67" stroke="var(--muted)" stroke-width="1.5" marker-end="url(#ar)"/>
+
+        <path d="M330,106 L330,150 L560,150" fill="none" stroke="var(--muted)" stroke-width="1.5" stroke-dasharray="4 4"/>
+        <path d="M800,106 L800,150 L640,150" fill="none" stroke="var(--muted)" stroke-width="1.5" stroke-dasharray="4 4" marker-end="url(#ar)"/>
+        <rect x="560" y="132" width="80" height="36" rx="8" fill="var(--fg)"/>
+        <text x="600" y="155" text-anchor="middle" fill="var(--bg)" font-size="13" font-weight="700">⑤ StackChan</text>
+        <text x="445" y="144" text-anchor="middle" fill="var(--muted)" font-size="12">トークン</text>
+        <text x="720" y="144" text-anchor="middle" fill="var(--muted)" font-size="12">chat ID</text>
+      </g>
+    </svg>
+  </div>
+
+  <!-- 1 -->
+  <section class="step">
+    <div class="text">
+      <span class="num">STEP 1 ／ スマホの Telegram</span>
+      <h2>@BotFather でボットを作る</h2>
+      <p>Telegram で <code>@BotFather</code> を検索して開き（名前の横に公式の印があるもの）、<code>/newbot</code> を送ります。2 つ聞かれます。</p>
+      <ul>
+        <li><strong>名前（name）</strong>：会話の相手として表示される名前。あとで <code>/setname</code> で変えられます。例：<code>スタックチャン</code></li>
+        <li><strong>ユーザー名（username）</strong>：<code>t.me/〜</code> になる名前。5〜32 文字、英字・数字・<code>_</code> だけ、最後は <code>bot</code> で終わる（大文字と小文字は区別しない）。<strong>あとから変えられません。</strong>例：<code>dazo_stackchan_bot</code></li>
+      </ul>
+      <p>通ると、トークンの入ったメッセージが届きます。</p>
+      <p class="note">ボタンで操作したいときは、BotFather の Mini App（<a href="https://t.me/botfather?startapp" target="_blank" rel="noopener">t.me/botfather?startapp</a>）でも同じことができます。</p>
+    </div>
+    <div class="phone" aria-label="BotFather との会話の絵">
+      <div class="bar"><span class="avatar">B</span><span class="who">BotFather<small>bot</small></span></div>
+      <div class="b me">/newbot</div>
+      <div class="b bot">Alright, a new bot. How are we going to call it? Please choose a name for your bot.</div>
+      <div class="b me">スタックチャン</div>
+      <div class="b bot">Good. Now let's choose a username for your bot. It must end in `bot`.</div>
+      <div class="b me">dazo_stackchan_bot</div>
+      <div class="b bot">Done! … Use this token to access the HTTP API:<br><span class="mono hl">1234567890:AAH…（ここがトークン）</span><br>Keep your token secure …</div>
+      <span class="caption">文面は目安です。実際の文面は BotFather の返事を見てください</span>
+    </div>
+  </section>
+
+  <!-- 2 -->
+  <section class="step">
+    <div class="text">
+      <span class="num">STEP 2 ／ どこでも</span>
+      <h2>トークンをしまう</h2>
+      <p>トークンを長押ししてコピーし、パスワード管理アプリに保存します。公式ドキュメントも、トークンはパスワードと同じに扱い、誰にも見せないように書いています。トークンがあれば、誰でもこのボットを操れるからです。</p>
+      <p class="warn"><strong>リポジトリに入れない。</strong><code>sdkconfig</code>・<code>sdkconfig.defaults</code>・ソースに書いてコミットしないこと。漏れたかもしれないときは、BotFather に <code>/token</code> を送ってボットを選ぶと、新しいトークンが出ます。</p>
+    </div>
+    <div class="phone" aria-label="トークンを作り直すときの会話の絵">
+      <div class="bar"><span class="avatar">B</span><span class="who">BotFather<small>漏れたときだけ</small></span></div>
+      <div class="b me">/token</div>
+      <div class="b bot">Choose a bot to generate a new token.</div>
+      <div class="b me">@dazo_stackchan_bot</div>
+      <div class="b bot">… new token is: <span class="mono hl">1234567890:AAG…</span></div>
+      <span class="caption">新しいトークンを StackChan に入れ直す</span>
+    </div>
+  </section>
+
+  <!-- 3 -->
+  <section class="step">
+    <div class="text">
+      <span class="num">STEP 3 ／ スマホの Telegram</span>
+      <h2>自分のボットに話しかける</h2>
+      <p><code>t.me/&lt;ユーザー名&gt;</code> を開くか、Telegram でボットのユーザー名を検索して開き、下の <strong>Start（開始）</strong> を押します。続けて「こんにちは」など何か 1 通送ります。</p>
+      <p>公式ドキュメントのとおり、<strong>ボットは、相手のほうから先に話しかけられていないと送れません。</strong>この 1 通が、次の STEP で chat ID を読む材料にもなります。</p>
+    </div>
+    <div class="phone" aria-label="自分のボットとの会話の絵">
+      <div class="bar"><span class="avatar">ス</span><span class="who">スタックチャン<small>@dazo_stackchan_bot</small></span></div>
+      <div class="caption">はじめて開いたとき</div>
+      <div class="tap">Start</div>
+      <div class="b me">/start</div>
+      <div class="b me">こんにちは</div>
+      <span class="caption">まだ StackChan はつながっていないので、返事はなくてよい</span>
+    </div>
+  </section>
+
+  <!-- 4 -->
+  <section class="step">
+    <div class="text">
+      <span class="num">STEP 4 ／ PC</span>
+      <h2>chat ID を読む</h2>
+      <p>ボットに届いたメッセージを、Telegram の <code>getUpdates</code> で取り出します。PowerShell 7（<code>pwsh</code>）なら、次を実行してトークンを貼り付けます（トークンは画面にも履歴にも残りません）。</p>
+      <div class="cmd" id="cmd-chat"><button type="button" data-copy="cmd-chat">コピー</button>$t = Read-Host "token" -MaskInput; (Invoke-RestMethod "https://api.telegram.org/bot$t/getUpdates").result.message.chat | Select-Object id, type, first_name</div>
+      <p>出てきた <code>id</code> が chat ID です（<code>type</code> が <code>private</code> の行）。ブラウザで <code>https://api.telegram.org/bot&lt;トークン&gt;/getUpdates</code> を開いても同じものが見えます。その場合は、ブラウザの履歴にトークンが残ります。</p>
+      <p>トークンが正しいかだけを確かめるなら、<code>getUpdates</code> の代わりに <code>getMe</code> を使うと、ボットの情報が返ります。</p>
+    </div>
+    <div class="browser" aria-label="getUpdates の結果の絵">
+      <div class="url">https://api.telegram.org/bot&lt;トークン&gt;/getUpdates</div>
+<pre>{
+  "ok": true,
+  "result": [{
+    "update_id": 800000001,
+    "message": {
+      "message_id": 2,
+      "from": { "id": 987654321, "is_bot": false, … },
+      "chat": {
+        <span class="hl">"id": 987654321</span>,
+        "type": "private",
+        "first_name": "…"
+      },
+      "text": "こんにちは"
+    }
+  }]
+}</pre>
+    </div>
+  </section>
+
+  <!-- 5 -->
+  <section class="step">
+    <div class="text">
+      <span class="num">STEP 5 ／ StackChan</span>
+      <h2>StackChan に入れる</h2>
+      <p>トークンと chat ID の 2 つを StackChan に入れます。StackChan は chat ID に入れた会話から来た話しかけにだけ答え、ほかの会話からのものは黙って捨てます。</p>
+      <div class="tablebox">
+        <table>
+          <thead><tr><th>入れ方</th><th>状態</th><th>説明</th></tr></thead>
+          <tbody>
+            <tr><td>初期設定の画面（SoftAP のページ）</td><td><span class="status todo">予定</span></td><td>Wi-Fi・Anthropic の鍵と一緒に入れる（仕様 <code>stackchan.qnt</code> の初期設定）。<code>firmware/next/</code> にはまだ保存の仕組み（NVS）がありません</td></tr>
+            <tr><td>Kconfig の初期値</td><td><span class="status todo">予定</span></td><td>設計書 D8。開発中だけの入れ方。<code>sdkconfig</code> はコミットしない</td></tr>
+            <tr><td>zclaw 本家の <code>provision.sh</code></td><td><span class="status done">参考</span></td><td><code>--tg-token &lt;トークン&gt; --tg-chat-id &lt;ID1,ID2&gt;</code>。chat ID は最大 4 つ、カンマ区切り</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="note">StackChan は <code>getUpdates</code> で受信します（zclaw と同じ長いポーリング）。StackChan が動いている間に STEP 4 を実行すると、メッセージを取り合います。chat ID を調べるときは StackChan を止めておきます。</p>
+    </div>
+    <div class="phone" aria-label="つながったあとの会話の絵">
+      <div class="bar"><span class="avatar">ス</span><span class="who">スタックチャン<small>つながったあと</small></span></div>
+      <div class="b bot">I'm back online. What can I help you with?</div>
+      <div class="b me">右を向いて</div>
+      <div class="b bot">右を向きました。</div>
+      <span class="caption">起動したときのあいさつは zclaw 本家の文面</span>
+    </div>
+  </section>
+
+  <section class="step" style="grid-template-columns: minmax(0,1fr);">
+    <div class="text">
+      <span class="num">困ったとき</span>
+      <h2>うまくいかないとき</h2>
+      <div class="tablebox">
+        <table>
+          <thead><tr><th>こうなった</th><th>見るところ</th></tr></thead>
+          <tbody>
+            <tr><td><code>getUpdates</code> の <code>result</code> が空 <code>[]</code></td><td>ボットにもう 1 通送ってから、もう一度実行する。届いたメッセージは受け取られるまでサーバーに残りますが、24 時間を過ぎると消えます。StackChan など、ほかに受信しているものがあれば止める</td></tr>
+            <tr><td><code>getUpdates</code> がエラーになり、webhook のことを言われる</td><td>このボットに webhook が設定されていると、<code>getUpdates</code> は使えません（両方は同時に使えない）。<code>https://api.telegram.org/bot&lt;トークン&gt;/deleteWebhook</code> で外す。<code>getWebhookInfo</code> の <code>url</code> が空なら外れています</td></tr>
+            <tr><td><code>401 Unauthorized</code></td><td>トークンの写し間違い。<code>bot</code> とトークンの間に空白や <code>:</code> の抜けがないか見る。<code>getMe</code> で確かめる</td></tr>
+            <tr><td>ユーザー名が通らない</td><td>5〜32 文字、英字・数字・<code>_</code> だけ、最後が <code>bot</code>。ほかの人が使っている名前は使えない</td></tr>
+            <tr><td>トークンを人に見せてしまった</td><td>BotFather に <code>/token</code> を送って作り直し、StackChan に入れ直す。古いトークンは使えなくなる</td></tr>
+            <tr><td>グループに入れたら、普通の発言に反応しない</td><td>ボットはグループでは初めから「プライバシーモード」で、自分宛てのコマンドや返信しか受け取りません。全部受け取らせるなら BotFather の <code>/setprivacy</code> で切り替え、ボットをグループに入れ直す。StackChan は 1 対 1 で使う前提です</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <footer class="sources">
+    <p>2026-11-30 に次の公式ドキュメントと zclaw のソースで確かめました。Telegram 側の画面や文面は変わることがあります。違っていたら公式ドキュメントのほうを正とします。</p>
+    <ul>
+      <li><a href="https://core.telegram.org/bots/tutorial" target="_blank" rel="noopener">From BotFather to 'Hello World'</a>（ボットの作り方、トークンの扱い、先に話しかけられている必要）</li>
+      <li><a href="https://core.telegram.org/bots/features#botfather" target="_blank" rel="noopener">Bot Features — BotFather</a>（<code>/newbot</code>・ユーザー名の決まり・<code>/token</code>・Mini App）</li>
+      <li><a href="https://core.telegram.org/bots/features#privacy-mode" target="_blank" rel="noopener">Bot Features — Privacy Mode</a></li>
+      <li><a href="https://core.telegram.org/bots/api#getupdates" target="_blank" rel="noopener">Bot API — getUpdates</a>・<a href="https://core.telegram.org/bots/api#deletewebhook" target="_blank" rel="noopener">deleteWebhook</a>・<a href="https://core.telegram.org/bots/api#making-requests" target="_blank" rel="noopener">Making requests</a></li>
+      <li><a href="https://github.com/tnm/zclaw" target="_blank" rel="noopener">tnm/zclaw</a>（<code>scripts/provision.sh</code> の <code>--tg-token</code> / <code>--tg-chat-id</code>、<code>main/telegram.c</code> の chat ID の許可リスト）</li>
+    </ul>
+  </footer>
+</div>
+
+<script>
+document.querySelectorAll("button[data-copy]").forEach(function (btn) {
+  btn.addEventListener("click", function () {
+    var box = document.getElementById(btn.dataset.copy);
+    var text = box.textContent.replace(btn.textContent, "").trim();
+    var done = function () { btn.textContent = "コピーした"; setTimeout(function () { btn.textContent = "コピー"; }, 1500); };
+    var fallback = function () {
+      var r = document.createRange(); r.selectNodeContents(box);
+      var s = window.getSelection(); s.removeAllRanges(); s.addRange(r);
+      btn.textContent = "選択した";
+    };
+    try { navigator.clipboard.writeText(text).then(done, fallback); } catch (e) { fallback(); }
+  });
+});
+</script>
