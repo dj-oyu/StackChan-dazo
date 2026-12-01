@@ -4,6 +4,10 @@ Font: Noto Sans CJK JP (subset distribution: hiz8 "Noto-Sans-CJK-JP.min" 3.1.0,
 Regular weight). Noto Sans CJK is licensed under the SIL Open Font License,
 Version 1.1.
 
+font_noto_jp_20_4_extra.c (U+0020, U+0022, U+00A0, U+3000 only) is generated from
+Noto Sans JP Regular (notofonts/noto-cjk, Sans/SubsetOTF/JP/NotoSansJP-Regular.otf),
+also licensed under the SIL Open Font License, Version 1.1.
+
 Copyright 2014-2021 Adobe (https://www.adobe.com/), with Reserved Font Name
 "Source". Noto is a trademark of Google LLC.
 

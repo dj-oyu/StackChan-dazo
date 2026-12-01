@@ -1,7 +1,7 @@
 /*******************************************************************************
  * Size: 20 px
  * Bpp: 4
- * Opts: --font C:\Users\power\AppData\Local\Temp\notofont\extracted\NotoSansCJKjp-Regular.min.ttf --size 20 --bpp 4 --no-compress --format lvgl -o C:\Users\power\AppData\Local\Temp\notofont\font_noto_jp_20_4.c --range 0x20-0xFFFF
+ * Opts: --font NotoSansCJKjp-Regular.min.ttf --size 20 --bpp 4 --no-compress --format lvgl -o font_noto_jp_20_4.c --range 0x20-0xFFFF
  ******************************************************************************/
 
 #ifdef LV_LVGL_H_INCLUDE_SIMPLE
@@ -104297,6 +104297,12 @@ static lv_font_fmt_txt_dsc_t font_dsc = {
  *  PUBLIC FONT
  *----------------*/
 
+/* 手で足したもの: 元にした NotoSansCJKjp-Regular.min.ttf にない字（半角スペース・" ・U+00A0・全角スペース）を
+ * font_noto_jp_20_4_extra.c で補う。生成し直したら、この宣言と下の .fallback を入れ直すこと（CMakeLists.txt 参照） */
+#if LVGL_VERSION_MAJOR >= 8
+extern const lv_font_t font_noto_jp_20_4_extra;
+#endif
+
 /*Initialize a public general font descriptor*/
 #if LVGL_VERSION_MAJOR >= 8
 const lv_font_t font_noto_jp_20_4 = {
@@ -104316,7 +104322,7 @@ lv_font_t font_noto_jp_20_4 = {
 #endif
     .dsc = &font_dsc,          /*The custom font data. Will be accessed by `get_glyph_bitmap/dsc` */
 #if LV_VERSION_CHECK(8, 2, 0) || LVGL_VERSION_MAJOR >= 9
-    .fallback = NULL,
+    .fallback = &font_noto_jp_20_4_extra,  /* 手で足した。上の説明を参照 */
 #endif
     .user_data = NULL,
 };
