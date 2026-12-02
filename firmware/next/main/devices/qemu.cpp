@@ -24,8 +24,8 @@ void devices_init() {
 void devices_display(bool on) { ESP_LOGI(TAG, "display=%d", on); }
 void devices_camera(bool on) { ESP_LOGI(TAG, "camera=%d", on); }
 // QEMU にはカメラ・サーボ・タッチがない
-bool devices_camera_jpeg(uint8_t **, size_t *) { return false; }
+size_t devices_camera_jpeg(uint8_t *) { return 0; }
 bool devices_camera_gray(uint8_t *) { return false; }
 void devices_servo(int, int, int) {}
 int devices_servo_zero(int id) { return id == 1 ? 460 : 620; }
-bool devices_poll_long_press() { return false; }
+bool devices_touch(TouchSample *) { return false; }

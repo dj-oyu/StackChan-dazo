@@ -1,4 +1,4 @@
-# 本体に設定（Wi-Fi・Telegram・Tailscale）を書く。値はここで本人が打つ（画面にもログにも出さない）。
+# 本体に設定（Wi-Fi・Telegram・Claude・Tailscale）を書く。値はここで本人が打つ（画面にもログにも出さない）。
 #   pwsh -File firmware/next/provision.ps1 -Port COM9
 # 空のまま Enter を押した項目は変えない。Wi-Fi は、元のファームで設定してあればそれを使うので省いてよい。
 # 書いたあと本体を再起動すると効く（このスクリプトの最後に再起動する）。
@@ -7,11 +7,14 @@ $ErrorActionPreference = "Stop"
 . C:\Espressif\tools\Microsoft.v6.0.1.PowerShell_profile.ps1 *> $null
 
 function Read-Plain([string]$prompt, [switch]$Secret) {
-    if ($Secret) {
-        $s = Read-Host $prompt -AsSecureString
-        return [Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.InteropServices.Marshal]::SecureStringToBSTR($s))
+    while ($true) {
+        if ($Secret) {
+            $s = Read-Host $prompt -AsSecureString
+            $v = [Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.InteropServices.Marshal]::SecureStringToBSTR($s))
+        } else { $v = Read-Host $prompt }
+        if ($v -notmatch '[\x00-\x1f\x7f]') { return $v }
+        Write-Host "見えない文字が入った（Ctrl+V では貼り付けられないことがある）。右クリックで貼り付けて、もう一度入れる"
     }
-    return Read-Host $prompt
 }
 
 $items = [ordered]@{}
@@ -19,6 +22,7 @@ $items["wifi_ssid"] = Read-Plain "Wi-Fi の名前（SSID）"
 $items["wifi_pass"] = Read-Plain "Wi-Fi のパスワード" -Secret
 $items["tg_token"] = Read-Plain "Telegram のボットのトークン" -Secret
 $items["tg_chat"] = Read-Plain "Telegram の chat ID"
+$items["llm_key"] = Read-Plain "Claude の API キー" -Secret
 $items["ts_key"] = Read-Plain "Tailscale の auth key" -Secret
 
 $lines = @()

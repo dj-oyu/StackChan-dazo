@@ -1,6 +1,7 @@
 import os
 import subprocess
 import json
+import sys
 
 
 def clone_or_update_repo(
@@ -40,7 +41,7 @@ def clone_or_update_repo(
             print(f"Patch {patch_path} cannot be applied cleanly to {path}, skipped.")
 
 
-def fetch_dependencies():
+def fetch_dependencies(only):  # only: repos.json の path。空なら全部
     script_dir = os.path.dirname(os.path.abspath(__file__))
     config_path = os.path.join(script_dir, "repos.json")
 
@@ -48,6 +49,8 @@ def fetch_dependencies():
         repos = json.load(f)
 
     for repo in repos:
+        if only and repo["path"] not in only:
+            continue
         repo_path = os.path.join(script_dir, repo["path"])
         branch = repo.get("branch")
         with_submodules = repo.get("with_submodules", False)
@@ -58,4 +61,4 @@ def fetch_dependencies():
 
 
 if __name__ == "__main__":
-    fetch_dependencies()
+    fetch_dependencies(sys.argv[1:])

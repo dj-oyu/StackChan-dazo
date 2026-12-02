@@ -3,9 +3,10 @@
 //
 // 画面に見えないまま持っている状態を、全部ここに書き出す:
 //   押しているキーと、なぞっている向き / 長押しの段階（風船がふくらみ中か、覆い終わったか）/
-//   選択の起点 / ▽の読み・送りがな・変換中か / かな・英字・数字のどれか
+//   選択の起点 / ▽の読み・送りがなの始まり・変換中か・何番目の候補か / かな・英字・数字のどれか
 // 指の座標から向き・何字ぶん動いたかを決めるのは C（sc_kbd）の純粋な関数で、ここでは出来事の引数になる。
-// SKK の辞書引きは skk_core の仕事なので、ここでは「候補を確定すると CAND（漢字の 2 字）が 1 字ずつの字として入る」と見る。
+// SKK の辞書引きは skk_core の仕事なので、ここでは小さな代わりの辞書（DICT）を引く。PC と QEMU のテストでは C も同じものを引く
+// （sc_console_dict）。本物の辞書引きは next/main/dict.cpp にあり、test/host/dict_test.cpp で確かめる。
 module kbd {
   type Dir = DC | DL | DU | DR | DD                    // 中央（動いていない）・左・上・右・下
   type KeyT = KChars(int) | KBs | KSpace | KEnter | KMark | KMode
@@ -18,11 +19,13 @@ module kbd {
   type Kb = {
     mode: Layer,
     text: List[str], cur: int,                         // 確定した文字と、カーソル（字と字の間。0〜長さ）
-    pre: List[str], okuri: bool, conv: bool,           // ▽の読み / 送りがなが始まったか / ▼変換中か
+    pre: List[str], okuri: int, conv: bool, sel: int,  // ▽の読み / その何字目からが送りがなか（0 はなし）/ ▼変換中か / 何番目の候補か
     press: Press,
   }
 
-  pure val CAND = ["漢", "字"]                         // 変換して確定した候補（の代わり）。C では kb.cand に入っている
+  // 代わりの辞書: 1 字の読みは載っていない。送りがながあるときと、ないときで、違う 2 つの候補
+  pure def dict(stem: List[str], okuri: bool): List[List[str]] =
+    if (stem.length() < 2) [] else if (okuri) [["書"], ["欠"]] else [["漢", "字"], ["感", "じ"]]
   pure val KB_TEXT_MAX = 128                           // 1 つの欄に打てる字数（C の配列の大きさ）
   pure val KB_PRE_MAX = 16                             // ▽の読みの字数（skk_core の SKK_READING_MAX に収まる）
 
@@ -79,7 +82,7 @@ module kbd {
     "y" -> "Y", "Y" -> "y", "z" -> "Z", "Z" -> "z",
   )
 
-  pure def kbStart(m: Layer): Kb = { mode: m, text: [], cur: 0, pre: [], okuri: false, conv: false, press: PNone }
+  pure def kbStart(m: Layer): Kb = { mode: m, text: [], cur: 0, pre: [], okuri: 0, conv: false, sel: 0, press: PNone }
 
   pure def dirIndex(d: Dir): int = match d { | DC => 0 | DL => 1 | DU => 2 | DR => 3 | DD => 4 }
   pure def table(m: Layer): List[List[str]] = match m { | MKana => KANA | MAlpha => ALPHA | MDigit => DIGIT }
@@ -97,44 +100,56 @@ module kbd {
   pure def clamp(x: int, lo: int, hi: int): int = if (x < lo) lo else if (x > hi) hi else x
   pure def setLast(l: List[str], c: str): List[str] = l.replaceAt(l.length() - 1, c)
 
+  // ---------- 変換の候補 ----------
+  // 辞書の候補のうしろに、読みのままのものを必ず 1 つ足す（辞書にない読みも、辞書がないときも、かなで入る）
+  pure def cands(kb: Kb): List[List[str]] = {
+    val n = if (kb.okuri > 0) kb.okuri else kb.pre.length()
+    val stem = kb.pre.slice(0, n)
+    val rest = kb.pre.slice(n, kb.pre.length())
+    dict(stem, rest != []).append(stem).foldl([], (l, c) => l.append(c.concat(rest)))
+  }
+  pure def cand(kb: Kb): List[str] = if (kb.conv) cands(kb)[kb.sel] else []   // 今見えている候補（変換中でなければ空）
+
   // ---------- 文字を打つ ----------
   // かなは ▽の読みに足す（スマホと同じに、打った字は最初から読み）。英字・数字はカーソルの位置に入れる
   pure def typeChar(kb: Kb, c: str): Kb =
     if (c == "") kb
     else if (kb.mode != MKana) (if (kb.text.length() >= KB_TEXT_MAX) kb else { ...kb, text: insertAt(kb.text, kb.cur, [c]), cur: kb.cur + 1 })
-    else if (kb.conv and kb.text.length() + CAND.length() > KB_TEXT_MAX) kb   // 確定できない（あふれる）ので打たない
+    else if (kb.conv and kb.text.length() + cand(kb).length() > KB_TEXT_MAX) kb   // 確定できない（あふれる）ので打たない
     else if (kb.conv) { ...commit(kb), pre: [c] }                     // 変換中に打つと、候補を確定してから次の読み
     else if (kb.pre.length() >= KB_PRE_MAX) kb
-    else { ...kb, pre: kb.pre.append(c), conv: kb.okuri }            // 送りがなの 1 字目で変換が始まる
+    else { ...kb, pre: kb.pre.append(c), conv: kb.okuri > 0 }        // 送りがなの 1 字目で変換が始まる
 
   // ▽の読み（変換中なら候補）をカーソルの位置に確定する。あふれるときは確定しない（読みは残る）
   pure def commit(kb: Kb): Kb = {
-    val add = if (kb.conv) CAND else kb.pre
-    if (kb.text.length() + add.length() > KB_TEXT_MAX) kb else { ...kb, text: insertAt(kb.text, kb.cur, add), cur: kb.cur + add.length(), pre: [], okuri: false, conv: false }
+    val add = if (kb.conv) cand(kb) else kb.pre
+    if (kb.text.length() + add.length() > KB_TEXT_MAX) kb else { ...kb, text: insertAt(kb.text, kb.cur, add), cur: kb.cur + add.length(), pre: [], okuri: 0, conv: false, sel: 0 }
   }
 
   // ⌫ のタップ: 変換中なら変換をやめて読みに戻す / 読みの最後の 1 字 / カーソルの前の 1 字
   pure def backspace(kb: Kb): Kb =
-    if (kb.conv) { ...kb, conv: false, okuri: false }
-    else if (reading(kb)) { ...kb, pre: kb.pre.slice(0, kb.pre.length() - 1), okuri: false }
+    if (kb.conv) { ...kb, conv: false, okuri: 0, sel: 0 }
+    else if (reading(kb)) { ...kb, pre: kb.pre.slice(0, kb.pre.length() - 1), okuri: 0 }
     else if (kb.cur > 0) { ...kb, text: removeRange(kb.text, kb.cur - 1, kb.cur), cur: kb.cur - 1 }
     else kb
 
-  // ゛小: 読みの最後の字か、カーソルの前の字を変える（変えられない字はそのまま）
+  // ゛小: 読みの最後の字か、カーソルの前の字を変える（変えられない字はそのまま）。
+  // 変換中は送りがなだけを変え（か→が、つ→っ）、最初の候補に戻す
   pure def mark(kb: Kb): Kb =
-    if (kb.conv) kb
+    if (kb.conv and kb.okuri == 0) kb
     else if (reading(kb)) {
       val c = kb.pre[kb.pre.length() - 1]
-      if (MARK.keys().contains(c)) { ...kb, pre: setLast(kb.pre, MARK.get(c)) } else kb
+      if (MARK.keys().contains(c)) { ...kb, pre: setLast(kb.pre, MARK.get(c)), sel: 0 } else kb
     } else if (kb.cur > 0) {
       val c = kb.text[kb.cur - 1]
       if (MARK.keys().contains(c)) { ...kb, text: kb.text.replaceAt(kb.cur - 1, MARK.get(c)) } else kb
     } else kb
 
-  // 空白のキー（読みがあるとき）: そのまま離すと変換（次の候補）、上へなぞって離すと送りがなの始まり
+  // 空白のキー（読みがあるとき）: そのまま離すと変換（変換中なら次の候補。最後の次は最初）、上へなぞって離すと送りがなの始まり
   pure def spaceKey(kb: Kb, d: Dir): Kb =
-    if (d == DU and not(kb.conv)) { ...kb, okuri: true }
-    else if (d == DC) { ...kb, conv: true }
+    if (d == DU and not(kb.conv)) { ...kb, okuri: kb.pre.length() }
+    else if (d == DC and kb.conv) { ...kb, sel: (kb.sel + 1) % cands(kb).length() }
+    else if (d == DC) { ...kb, conv: true, okuri: 0 }            // 送りがなを打たずに変換したら、送りがななし
     else kb
 
   // ---------- 指の出来事 ----------
@@ -262,7 +277,9 @@ module kbd {
     kb.cur >= 0, kb.cur <= kb.text.length(),
     kb.text.length() <= KB_TEXT_MAX, kb.pre.length() <= KB_PRE_MAX,
     kb.conv implies reading(kb),
-    kb.okuri implies reading(kb),
+    if (kb.conv) kb.okuri == 0 or kb.okuri == kb.pre.length() - 1   // 送りがなは変換が始まった 1 字だけ
+    else kb.okuri == 0 or kb.okuri == kb.pre.length(),
+    kb.okuri >= 0, kb.sel >= 0, if (kb.conv) kb.sel < cands(kb).length() else kb.sel == 0,
     kb.mode != MKana implies not(reading(kb)),
     match kb.press {
       | PNone => true

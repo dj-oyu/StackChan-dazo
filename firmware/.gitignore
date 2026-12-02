@@ -82,3 +82,10 @@ sdkconfig.old
 
 !xiaozhi-esp32/
 !xiaozhi-esp32/**
+
+# zclaw（fetch_repos.py が取ってくる）
+next/zclaw/
+# かな漢字変換: 辞書引き（MIT）、辞書を作る道具（GPL、PC だけで使う）、作った辞書（GPL）
+next/skk/
+next/skk_prep/
+next/dict/

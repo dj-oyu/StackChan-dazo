@@ -37,6 +37,30 @@ next="$here/../../next"
 (zig c++ -std=c++17 -O1 -g -Wall -Wextra -Werror -I"$next/main/robot" -I"$next/components/face3d/include"   "$next/main/robot/motion.cpp" "$here/motion_test.cpp" -o "$out/motion_test.exe" && "$out/motion_test.exe") >"$log/motion.txt" 2>&1 &
 pids+=("$!:motion")
 
+# Claude との会話の組み立て。cJSON は、next を 1 回ビルドすると managed_components に入る
+cjson="$next/managed_components/espressif__cjson/cJSON"
+[ -f "$cjson/cJSON.c" ] || { echo "cJSON がない。先に next を idf.py でビルドする"; exit 1; }
+(zig cc -O1 -I"$cjson" -c "$cjson/cJSON.c" -o "$out/cjson.o" &&
+ zig c++ -std=c++17 -O1 -g -Wall -Wextra -Werror -I"$next/main/brain" -I"$core/include" -I"$cjson"    "$next/main/brain/chat.cpp" "$here/chat_test.cpp" "$out/cjson.o" -o "$out/chat_test.exe" && "$out/chat_test.exe") >"$log/chat.txt" 2>&1 &
+pids+=("$!:chat")
+
+# 指の動きからイベントを決める処理（キーボード・設定画面）
+(zig cc -std=c11 -O1 -I"$core/include" -c "$core/sc_core.c" -o "$out/t_core.o" && zig cc -std=c11 -O1 -I"$core/include" -c "$core/kbd.c" -o "$out/t_kbd.o" &&
+ zig c++ -std=c++17 -O1 -g -Wall -Wextra -Werror -I"$next/main" -I"$core/include" "$next/main/apps/touch.cpp" "$here/touch_test.cpp" "$out/t_core.o" "$out/t_kbd.o" -o "$out/touch_test.exe" && "$out/touch_test.exe") >"$log/touch.txt" 2>&1 &
+pids+=("$!:touch")
+
+# ログ画面の行をためる処理（鍵を伏せることも）
+(zig c++ -std=c++17 -O1 -g -Wall -Wextra -Werror -I"$next/main" "$next/main/apps/log.cpp" "$here/log_test.cpp" -o "$out/log_test.exe" && "$out/log_test.exe") >"$log/log.txt" 2>&1 &
+pids+=("$!:log")
+
+# かな漢字変換の辞書引き。小さなテスト用の辞書を skk_prep.py で作って引く
+skk="$next/skk/components/skk_core"
+[ -f "$skk/skk_dict.c" ] && [ -f "$next/skk_prep/tools/skk_prep.py" ] || { echo "skk がない。firmware で python fetch_repos.py next/skk next/skk_prep を実行する"; exit 1; }
+(python "$next/skk_prep/tools/skk_prep.py" build "$here/test_dict.txt" --encoding utf-8 -q -o "$out/test_dict.bin" &&
+ for c in "$core/sc_core.c" "$core/kbd.c" "$skk/skk_dict.c" "$skk/skk_kana.c"; do zig cc -std=c11 -O1 -I"$core/include" -I"$skk/include" -c "$c" -o "$out/d_$(basename "$c").o" || exit 1; done &&
+ zig c++ -std=c++17 -O1 -g -Wall -Wextra -Werror -I"$next/main" -I"$core/include" -I"$skk/include" "$next/main/dict.cpp" "$here/dict_test.cpp" "$out"/d_*.o -o "$out/dict_test.exe" && "$out/dict_test.exe" "$out/test_dict.bin") >"$log/dict.txt" 2>&1 &
+pids+=("$!:dict")
+
 mapfile -t names < <(sed -n 's/^  run \([A-Za-z0-9_]*Test\) *=.*/\1/p' "$spec/stackchan_test.qnt")
 for ((j = 0; j < jobs; j++)); do
   pick=()

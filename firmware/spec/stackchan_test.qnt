@@ -243,6 +243,37 @@ module stackchan_test {
     homeOnline.then(tgArrive(Chat)).then(settingsOpen).then(otaStart)
       .expect(not(canAgentStart(w)))
 
+  // ================= エージェントの様子を顔に出す =================
+
+  // 考えている間（送り直しを待つ間・ツールの間も）→ 返事ができた → いつもどおり
+  run moodFollowsTurnTest =
+    homeOnline.expect(obs.mood == Calm)
+      .then(tgArrive(Chat)).expect(obs.mood == Calm)
+      .then(agentStart).expect(obs.mood == Thinking)
+      .then(llm(ErrRetryable)).expect(obs.mood == Thinking)
+      .then(backoffElapsed).then(llm(RTools([Motion]))).expect(obs.mood == Thinking)
+      .then(runTool(TOk, true)).expect(obs.mood == Thinking and ownerOf(w.req, Face) == Owner(Tool))
+      .then(llm(RText)).expect(obs.mood == Replying)
+      .then(finish).expect(obs.mood == Calm)
+
+  // 失敗で終わったら、しょんぼりする
+  run moodSorryOnFailureTest =
+    tgTurn.then(llm(ErrFatal)).expect(obs.mood == Sorry)
+      .then(finish).expect(obs.mood == Calm)
+
+  // 様子が変わっても、首・LED・表情の持ち主は変わらない
+  run moodKeepsOwnersTest =
+    homeOnline.then(tailnetUp).then(remoteConnect).then(remoteCmd).then(tgArrive(Chat)).then(agentStart)
+      .expect(obs.mood == Thinking and ownerOf(w.req, Face) == Owner(Remote))
+
+  // 会話の履歴がたまったら、次のターンの始めに全部忘れる（途中だけを消すと、残りの thinking が使えなくなる）
+  run historyForgetsTest =
+    homeOnline
+      .then(12.reps(_ => tgArrive(Chat).then(agentStart).then(llm(RText)).then(finish)))
+      .expect(w.ag.history.length() == MAX_HISTORY)
+      .then(tgArrive(Chat)).then(agentStart)
+      .expect(w.ag.history == [EUser] and w.ag.turnStart == 0)
+
   // ================= 音声会話の中のツール =================
 
   // 会話中の写真は撮れる（追跡タスクが撮る）。確認パネルが出る
@@ -362,7 +393,7 @@ module stackchan_test {
 
   // 音声に見せるツールの一覧（Realtime の session.update に載せるもの）
   run voiceToolsTest =
-    initWith(true).expect(obs.voiceTools == Set(Motion, Photo, Memory, CronSet))
+    initWith(true).expect(obs.voiceTools == Set(Motion, Photo, Memory, CronSet, WearBare, WearHacker))
 
   // 初期設定の入力待ちの間、本体の画面に Telegram の準備の手順を 1 ページずつ出す。タッチで前後に送る
   run guidePagesTest =
@@ -395,29 +426,52 @@ module stackchan_test {
 
   // 初期設定の項目（Wi-Fi・鍵・token）を本体で打てる。打っている間は送信も手順のページ送りもしない
   run kbdSettingInOnboardingTest =
-    initWith(false).then(bootDone).then(kbdSetting)
+    initWith(false).then(bootDone).then(kbdSetting(0))
       .expect(w.kbd == KSetting and not(canOnboardSubmit(w)) and not(canGuideNext(w)) and not(canOnboardSkip(w)))
       .then(enter).expect(w.kbd == KOff and canOnboardSubmit(w))
 
   // 設定画面でも打てる。打っている間は閉じない・更新しない
   run kbdSettingInSettingsTest =
-    homeOnline.then(settingsOpen).then(kbdSetting)
+    homeOnline.then(settingsOpen).then(kbdSetting(0))
       .expect(w.kbd == KSetting and not(canSettingsClose(w)) and not(canOtaStart(w)))
       .then(kbdCancel).expect(w.kbd == KOff and canSettingsClose(w))
 
+  // どの項目を打っているかを覚えている。1 字でも打って確定すると、その項目を 1 回だけ保存する
+  run kbdSettingSaveTest =
+    homeOnline.then(settingsOpen).then(kbdSetting(4)).then(tap(1))
+      .expect(w.kbdItem == 4 and w.n.saves == 0)
+      .then(enter).expect(w.kbd == KOff and w.kbdItem == 4 and w.n.saves == 1 and w.kb.text == [])
+      .then(kbdSetting(5)).expect(w.kbdItem == 5 and w.kb.text == [])
+
+  // 取り消したとき・空のまま確定したときは保存しない（前の値が残る）。電池が切れても保存しない
+  run kbdSettingNoSaveTest =
+    homeOnline.then(settingsOpen).then(kbdSetting(5)).then(tap(1)).then(kbdCancel)
+      .expect(w.kbd == KOff and w.n.saves == 0)
+      .then(kbdSetting(5)).then(enter).expect(w.kbd == KOff and w.n.saves == 0)
+      .then(kbdSetting(5)).then(tap(1)).then(batteryTo(BCritical))
+      .expect(w.kb.text == [] and w.n.saves == 0)
+
+  // 項目は 6 つ（Wi-Fi の名前とパスワード、token、chat ID、Tailscale の鍵、Claude の鍵）。ほかの番号では開かない
+  run kbdSettingItemRangeTest =
+    homeOnline.then(settingsOpen).expect(canKbdSetting(w, 5) and not(canKbdSetting(w, 6)) and not(canKbdSetting(w, -1)))
+
+  // 頼みごとを送っても、設定は保存しない
+  run kbdAskDoesNotSaveTest =
+    homeOnline.then(touch).then(kbdAsk).then(tap(0)).then(enter).then(enter).expect(w.kbd == KOff and w.n.saves == 0)
+
   // 空の頼みごとは送らない（確定を押してもキーボードは開いたまま）
   run kbAskEmptyStaysTest =
-    homeOnline.then(kbdAsk).then(enter).expect(w.kbd == KAsk and w.ag.inbox == [])
+    homeOnline.then(touch).then(kbdAsk).then(enter).expect(w.kbd == KAsk and w.ag.inbox == [])
 
   // フリック: 左・上・右・下で い・う・え・お段。かなは ▽の読みに入り、確定で文字になる
   run kbFlickTest =
-    homeOnline.then(kbdAsk).then(flick(1, DU)).then(flick(5, DL)).then(tap(5))
+    homeOnline.then(touch).then(kbdAsk).then(flick(1, DU)).then(flick(5, DL)).then(tap(5))
       .expect(w.kb.pre == ["く", "に", "な"] and w.kb.text == [] and w.kb.press == PNone)
       .then(enter).expect(w.kb.pre == [] and w.kb.text == ["く", "に", "な"] and w.kb.cur == 3)
 
   // ナビ: 押したキーと上下左右のマスが行き先の字になり、ほかは空白。なぞった向きのマスが光る
   run kbNavTest =
-    homeOnline.then(kbdAsk).then(kbDown(5))
+    homeOnline.then(touch).then(kbdAsk).then(kbDown(5))
       .expect(obs.kbCells[5] == "な" and obs.kbCells[4] == "に" and obs.kbCells[1] == "ぬ"
               and obs.kbCells[6] == "ね" and obs.kbCells[9] == "の" and obs.kbCells[0] == "" and obs.kbCells[3] == ""
               and obs.kbLitCell == 5 and obs.kbInner == ["", "", "", "", ""])
@@ -426,24 +480,24 @@ module stackchan_test {
 
   // 端のキー: 隣のマスがない向きの字は、押したキーの中に書く（か の上の く、た の左の ち）
   run kbNavEdgeTest =
-    homeOnline.then(kbdAsk).then(kbDown(1)).expect(obs.kbInner == ["", "", "く", "", ""])
+    homeOnline.then(touch).then(kbdAsk).then(kbDown(1)).expect(obs.kbInner == ["", "", "く", "", ""])
       .then(kbMove(DU)).expect(obs.kbLitCell == -1 and obs.kbLitInner == 2)
       .then(kbUp).then(kbDown(4)).expect(obs.kbInner == ["", "ち", "", "", ""])
 
   // 空白のキーの字は、読みがあれば「変換」、変換中は「次候補」
   run kbSpaceLabelTest =
-    homeOnline.then(kbdAsk).expect(obs.kbCells[7] == "空白")
+    homeOnline.then(touch).then(kbdAsk).expect(obs.kbCells[7] == "空白")
       .then(tap(0)).expect(obs.kbCells[7] == "変換")
       .then(tap(7)).expect(obs.kbCells[7] == "次候補")
 
   // 英字のモード: 押す前のキーに中央の字と、行き先の字が小さく出る
   run kbAlphaHintsTest =
-    homeOnline.then(settingsOpen).then(kbdSetting)
+    homeOnline.then(settingsOpen).then(kbdSetting(0))
       .expect(obs.kbCells[1] == "a" and obs.kbHints[1] == ["b", "c", "", ""] and obs.kbHints[8] == ["q", "r", "s", ""])
 
   // 数字のモード: 記号 32 種類を打てる。押す前のキーにも行き先の記号が小さく出る（ナビの間は消える）
   run kbDigitSymbolsTest =
-    homeOnline.then(settingsOpen).then(kbdSetting).then(tap(15)).expect(w.kb.mode == MDigit)
+    homeOnline.then(settingsOpen).then(kbdSetting(0)).then(tap(15)).expect(w.kb.mode == MDigit)
       .expect(obs.kbHints[0] == ["", "", "!", "?"] and obs.kbHints[1] == ["#", "", "$", ";"] and obs.kbCells[0] == "1")
       .expect(obs.kbHints[13] == ["", "", "", ""] and obs.kbHints[14] == ["", "", "", ""])   // 下の段はフリックなし
       .then(flick(5, DU)).then(flick(8, DD)).then(flick(8, DR)).expect(w.kb.text == ["<dq>", "<bs>", "|"])
@@ -464,104 +518,230 @@ module stackchan_test {
     match LAYOUT[c] { | KChars(g) => (DIGIT[g][dirIndex(d)] != "") == (g < 9 and neighbor(c, d) != -1) | _ => true })))
   // かなのモードでは小さな字は出さない
   run kbNoHintsInKanaTest =
-    homeOnline.then(kbdAsk).expect(obs.kbHints[0] == ["", "", "", ""])
+    homeOnline.then(touch).then(kbdAsk).expect(obs.kbHints[0] == ["", "", "", ""])
 
   // 字がない向き（英字の a の右など）へ離しても何も入らない
   run kbEmptyDirTest =
-    homeOnline.then(settingsOpen).then(kbdSetting).then(flick(1, DR)).expect(w.kb.text == [])
+    homeOnline.then(settingsOpen).then(kbdSetting(0)).then(flick(1, DR)).expect(w.kb.text == [])
       .then(flick(1, DL)).expect(w.kb.text == ["b"])
 
   // ゛小: か→が、つ→っ→づ、英字は大文字と小文字
   run kbMarkTest =
-    homeOnline.then(kbdAsk).then(tap(1)).then(tap(12)).expect(w.kb.pre == ["が"])
+    homeOnline.then(touch).then(kbdAsk).then(tap(1)).then(tap(12)).expect(w.kb.pre == ["が"])
       .then(flick(4, DU)).then(tap(12)).then(tap(12)).expect(w.kb.pre == ["が", "づ"])
 
   // 変換: 空白で ▼、確定で候補が 1 つ入る。⌫ で読みに戻る
   run kbConvertTest =
-    homeOnline.then(kbdAsk).then(tap(1)).then(flick(4, DU)).then(tap(7)).expect(w.kb.conv)
+    homeOnline.then(touch).then(kbdAsk).then(tap(1)).then(flick(4, DU)).then(tap(7)).expect(w.kb.conv)
       .then(tap(3)).expect(not(w.kb.conv) and w.kb.pre == ["か", "つ"])
       .then(tap(7)).then(enter).expect(w.kb.text == ["漢", "字"] and w.kb.pre == [] and w.kb.cur == 2)
       .then(tap(3)).expect(w.kb.text == ["漢"])   // 確定した候補は 1 字ずつ消える
 
   // 送りがな: 空白を上へなぞると始まり、次のかなで変換が始まる
   run kbOkuriTest =
-    homeOnline.then(kbdAsk).then(flick(0, DU)).then(tap(1)).then(flick(7, DU)).expect(w.kb.okuri and not(w.kb.conv))
+    homeOnline.then(touch).then(kbdAsk).then(flick(0, DU)).then(tap(1)).then(flick(7, DU)).expect(w.kb.okuri == 2 and not(w.kb.conv))
       .then(flick(1, DU)).expect(w.kb.conv and w.kb.pre == ["う", "か", "く"])
+      .expect(obs.kbCand == ["書", "く"]).then(enter).expect(w.kb.text == ["書", "く"] and w.kb.okuri == 0)
+
+  // 次候補: 辞書の候補を順に見せ、最後は読みのまま。その次は最初に戻る。見えている候補が確定する
+  run kbNextCandTest =
+    homeOnline.then(touch).then(kbdAsk).then(tap(1)).then(flick(4, DU)).expect(obs.kbCand == [])
+      .then(tap(7)).expect(obs.kbCand == ["漢", "字"])
+      .then(tap(7)).expect(obs.kbCand == ["感", "じ"])
+      .then(tap(7)).expect(obs.kbCand == ["か", "つ"])
+      .then(tap(7)).expect(obs.kbCand == ["漢", "字"])
+      .then(tap(7)).then(enter).expect(w.kb.text == ["感", "じ"] and w.kb.sel == 0)
+
+  // 次の読みを打っても、見えている候補が確定する。変換をやめると、次の変換は最初の候補から
+  run kbCandTypeTest =
+    homeOnline.then(touch).then(kbdAsk).then(tap(1)).then(tap(0)).then(tap(7)).then(tap(7)).then(tap(3))
+      .expect(w.kb.sel == 0 and obs.kbCand == []).then(tap(7)).expect(obs.kbCand == ["漢", "字"])
+      .then(tap(7)).then(tap(2)).expect(w.kb.text == ["感", "じ"] and w.kb.pre == ["さ"] and w.kb.sel == 0)
+
+  // 辞書に載っていない読み（代わりの辞書では 1 字の読み）は、読みのまま確定できる
+  run kbNoCandTest =
+    homeOnline.then(touch).then(kbdAsk).then(tap(1)).then(tap(7)).expect(obs.kbCand == ["か"])
+      .then(tap(7)).expect(obs.kbCand == ["か"]).then(enter).expect(w.kb.text == ["か"])
+
+  // 送りがなの濁点・小さい字: 変換が始まってから ゛小 で直せる。候補は最初に戻る。送りがなのない変換では何も起きない
+  run kbOkuriMarkTest =
+    homeOnline.then(touch).then(kbdAsk).then(flick(0, DU)).then(tap(1)).then(flick(7, DU)).then(tap(1))
+      .then(tap(7)).expect(obs.kbCand == ["欠", "か"])
+      .then(tap(12)).expect(w.kb.pre == ["う", "か", "が"] and w.kb.conv and obs.kbCand == ["書", "が"])
+      .then(tap(7)).then(tap(7)).expect(obs.kbCand == ["う", "か", "が"])
+      .then(enter).then(tap(1)).then(tap(0)).then(tap(7)).then(tap(12)).expect(w.kb.pre == ["か", "あ"] and obs.kbCand == ["漢", "字"])
+
+  // 送りがなを打たずに変換すると、送りがなのない変換になる
+  run kbOkuriNoneTest =
+    homeOnline.then(touch).then(kbdAsk).then(tap(1)).then(tap(0)).then(flick(7, DU)).then(tap(7))
+      .expect(w.kb.okuri == 0 and obs.kbCand == ["漢", "字"])
+
+  // 候補が入りきらないときは、確定も次の読みもできず、変換中のまま残る
+  pure val KB_FULL = { ...kbStart(MKana), text: 1.to(127).fold([], (l, _) => l.append("あ")), cur: 127, pre: ["か", "あ"], conv: true }
+  run kbCandOverflowTest = assert(commit(KB_FULL) == KB_FULL and typeChar(KB_FULL, "さ") == KB_FULL)
 
   // ⌫ の長押し: 覆ったあと左へなぞると、そこからカーソルまでを選ぶ。離すと消える
   run kbBsSelectDeleteTest =
-    homeOnline.then(kbdAsk).then(tap(0)).then(tap(1)).then(tap(2)).then(enter)
+    homeOnline.then(touch).then(kbdAsk).then(tap(0)).then(tap(1)).then(tap(2)).then(enter)
       .then(kbDown(3)).expect(w.kb.press != PNone and selection(w.kb) == (0, 0))
       .then(kbHold).then(kbSlide(-2)).expect(selection(w.kb) == (1, 3) and w.kb.cur == 1)
       .then(kbUp).expect(w.kb.text == ["あ"] and w.kb.cur == 1)
 
   // 覆う前に離した ⌫ は、ふつうの 1 字消し
   run kbBsTapTest =
-    homeOnline.then(kbdAsk).then(tap(0)).then(tap(1)).then(enter).then(tap(3)).expect(w.kb.text == ["あ"])
+    homeOnline.then(touch).then(kbdAsk).then(tap(0)).then(tap(1)).then(enter).then(tap(3)).expect(w.kb.text == ["あ"])
 
   // 空白の長押し: カーソルだけ動き、何も消さない。端より先には行かない。その位置に字が入る
   run kbSpaceCursorTest =
-    homeOnline.then(kbdAsk).then(tap(0)).then(tap(1)).then(enter)
+    homeOnline.then(touch).then(kbdAsk).then(tap(0)).then(tap(1)).then(enter)
       .then(kbDown(7)).then(kbHold).then(kbSlide(-3)).then(kbUp).expect(w.kb.cur == 0 and w.kb.text == ["あ", "か"])
       .then(tap(2)).then(enter).expect(w.kb.text == ["さ", "あ", "か"] and w.kb.cur == 1)
 
   // ▽の読みの間は長押しにならない（カーソルを読みの外に出さない）
   run kbNoHoldWhileReadingTest =
-    homeOnline.then(kbdAsk).then(tap(0)).then(kbDown(7)).expect(not(canKbHold(w)))
+    homeOnline.then(touch).then(kbdAsk).then(tap(0)).then(kbDown(7)).expect(not(canKbHold(w)))
       .then(kbUp).expect(w.kb.conv)
 
-  // 押している途中で閉じたら、何も起きずに捨てる（落ちたときも同じ）
+  // 押している途中で閉じたら、その操作だけを捨てる（打った字は下書きに残る）
   run kbCloseMidPressTest =
-    homeOnline.then(kbdAsk).then(tap(0)).then(enter).then(kbDown(3)).then(kbHold).then(kbSlide(-1))
+    homeOnline.then(touch).then(kbdAsk).then(tap(0)).then(enter).then(kbDown(3)).then(kbHold).then(kbSlide(-1))
       .then(kbdCancel).expect(w.kb == KB_CLOSED and w.kbd == KOff)
-      .then(kbdAsk).expect(w.kb.text == [] and w.kb.press == PNone)
+      .then(kbdAsk).expect(w.kb.text == ["あ"] and w.kb.cur == 0 and w.kb.press == PNone)
 
   // モードのキー: かな → 英字 → 数字 → かな。読みの間は変えない
   run kbModeTest =
-    homeOnline.then(kbdAsk).then(tap(15)).expect(w.kb.mode == MAlpha)
+    homeOnline.then(touch).then(kbdAsk).then(tap(15)).expect(w.kb.mode == MAlpha)
       .then(tap(15)).then(tap(0)).expect(w.kb.mode == MDigit and w.kb.text == ["1"])
       .then(tap(15)).then(tap(0)).then(tap(15)).expect(w.kb.mode == MKana)
 
 
   // ホームではエージェントへの頼みごとを打てる。設定の項目は打てない
   run kbdAskOnlyOnHomeTest =
-    homeOnline.expect(not(canKbdSetting(w)) and canKbdAsk(w))
-      .then(kbdAsk).expect(w.kbd == KAsk and not(canKbdSetting(w)))
+    homeOnline.expect(not(canKbdSetting(w, 0)) and not(canKbdAsk(w)))
+      .then(touch).then(kbdAsk).expect(w.kbd == KAsk and not(canKbdSetting(w, 0)))
+
+  // 顔にさわると入力欄が出る。もう一度さわっても変わらない。使わなければ消え、またさわると出る
+  run fieldShowHideTest =
+    homeOnline.expect(not(canKbdCancel(w)))
+      .then(touch).expect(w.field and w.kbd == KOff and w.res.idleMotion and canWake(w) and not(canTouch(w)))
+      .then(kbdCancel).expect(not(w.field) and w.res.idleMotion and canTouch(w))
+
+  // 設定が済んでいなければ、入力欄は出ない
+  run fieldNeedsConfigTest =
+    initWith(false).then(bootDone).then(onboardSkip).expect(w.screen == Avatar and not(canTouch(w)))
+
+  // 会話・消灯・設定画面に移ると、入力欄は消える。画面をつけるときのタッチでは出ない
+  run fieldClosesOnLeaveTest =
+    homeOnline.then(touch).then(sleep).expect(not(w.field))
+      .then(touch).expect(not(w.asleep) and not(w.field))
+      .then(touch).then(settingsOpen).expect(not(w.field))
+      .then(settingsClose).then(touch).then(wake).expect(not(w.field) and not(canTouch(w)))
+
+  // 頼みごとを閉じると、下書きつきの入力欄に戻る。読みと変換の途中も残り、続きから打てる
+  run draftKeptTest =
+    homeOnline.then(touch).then(kbdAsk).then(tap(0)).then(enter).then(tap(1)).then(tap(0)).then(tap(7)).then(tap(7))
+      .then(kbdCancel)
+      .expect(w.kbd == KOff and w.kb == KB_CLOSED and w.field and w.draft.text == ["あ"] and w.draft.conv and w.draft.sel == 1)
+      .then(kbdCancel).then(touch).then(kbdAsk)
+      .expect(w.draft == KB_CLOSED and w.kb.conv and obs.kbCand == ["感", "じ"])
+      .then(enter).expect(w.kb.text == ["あ", "感", "じ"])
+
+  // 設定を打っても、頼みごとの下書きは残る。設定の下書きは残さない
+  run settingLeavesNoDraftTest =
+    homeOnline.then(touch).then(kbdAsk).then(tap(0)).then(enter).then(kbdCancel)
+      .then(settingsOpen).then(kbdSetting(5)).then(tap(1)).then(kbdCancel)
+      .expect(w.kb == KB_CLOSED and w.draft.text == ["あ"] and not(w.field))
+      .then(kbdSetting(5)).expect(w.kb.text == [])
+
+  // 送ると下書きは消える。落ちても消える
+  run draftClearedTest =
+    homeOnline.then(touch).then(kbdAsk).then(tap(0)).then(enter).then(enter)
+      .expect(w.draft == KB_CLOSED and not(w.field))
+      .then(touch).then(kbdAsk).then(tap(0)).then(kbdCancel).then(crash).expect(w.draft == KB_CLOSED and not(w.field))
+
+  // ログはホームで開く。最初は要点。全部に替えると、いちばん新しい所に戻る
+  run logOpenSwitchTest =
+    homeOnline.then(touch).then(logOpen)
+      .expect(w.log == LBrief and w.logBack == 0 and not(w.field) and w.res.idleMotion and not(canTouch(w)) and not(canLogOpen(w)))
+      .then(logScroll(1)).then(logScroll(1)).expect(w.logBack == 2)
+      .then(logSwitch).expect(w.log == LAll and w.logBack == 0 and not(canLogScroll(w, -1)) and not(canLogScroll(w, 2)))
+      .then(logSwitch).expect(w.log == LBrief)
+      .then(logScroll(1)).then(logClose).expect(w.log == LOff and w.logBack == 0 and canTouch(w) and not(canLogSwitch(w)))
+
+  // つながらないときこそ見たいので、設定が済んでいなくても、ホームなら開ける。打っている間・設定画面・会話中・消灯中は開けない
+  run logOnlyHomeTest =
+    initWith(false).then(bootDone).expect(not(canLogOpen(w)))
+      .then(onboardSkip).expect(canLogOpen(w))
+      .then(sleep).expect(not(canLogOpen(w)))
+      .then(touch).then(settingsOpen).expect(not(canLogOpen(w)))
+  run logNotWhileBusyTest =
+    homeOnline.then(touch).then(kbdAsk).expect(not(canLogOpen(w)))
+      .then(kbdCancel).then(wake).expect(not(canLogOpen(w)))
+
+  // ログを見ている間も、エージェントは進む。会話や消灯になったら閉じる
+  run logKeepsAgentTest =
+    homeOnline.then(tgArrive(Chat)).then(logOpen).then(agentStart).then(llm(RText)).then(finish)
+      .expect(w.log == LBrief and w.ag.phase == Ready)
+      .then(wake).expect(w.log == LOff and w.logBack == 0)
+  run logClosesOnLeaveTest =
+    homeOnline.then(logOpen).then(sleep).expect(w.log == LOff)
+      .then(touch).then(logOpen).then(crash).expect(w.log == LOff)
+
+  // 返事の吹き出し。さわるたびに次のページに進み、最後のページで閉じる。出ている間は入力欄は出ない
+  run bubblePagesTest =
+    homeOnline.expect(not(canBubbleShow(w, 0)) and not(canBubbleShow(w, BUBBLE_MAX + 1)))
+      .then(touch).then(bubbleShow(2)).expect(w.bubble == 2 and not(w.field) and not(canKbdAsk(w)))
+      .then(touch).expect(w.bubble == 1 and not(w.field))
+      .then(touch).expect(w.bubble == 0 and not(w.field))
+      .then(touch).expect(w.field)
+
+  // 見えないうちに届いた返事は、ホームに戻るまで残る。点けるためのタッチでは進まない。新しい返事は前のものと入れ替わる
+  run bubbleWaitsTest =
+    homeOnline.then(touch).then(kbdAsk).then(tap(0)).then(bubbleShow(3)).expect(w.kbd == KAsk and w.bubble == 3)
+      .then(kbdCancel).expect(w.bubble == 3 and not(w.field) and w.draft.pre == ["あ"])
+      .then(logOpen).then(logClose).then(settingsOpen).expect(w.bubble == 3 and not(canTouch(w)))
+      .then(bubbleShow(1)).then(settingsClose).then(sleep).then(touch).expect(w.bubble == 1 and not(w.asleep))
+      .then(touch).expect(w.bubble == 0)
+
+  // 落ちると吹き出しは消える。設定が済んでいなければ出ない
+  run bubbleClearedTest =
+    homeOnline.then(bubbleShow(1)).then(crash).expect(w.bubble == 0)
+      .expect(not(canBubbleShow(w, 1)))
 
   // 打っている間は首を止める（待機の動き・追跡・ビート・ウェイクワードを止め、画面だけ）
   run kbdHeadStillTest =
-    homeOnline.then(personFound).then(kbdAsk)
+    homeOnline.then(personFound).then(touch).then(kbdAsk)
       .expect(w.res == RES_SCREEN_ONLY and not(w.person) and ownerOf(w.req, Head) == NoOwner and not(canWake(w)))
       .then(kbdCancel).expect(w.res.idleMotion and w.res.wakenet and canWake(w))
 
   // 打ち終わったら受信キューに入る。返事の宛先は本体（FromDevice）
   run kbdAskQueuesTurnTest =
-    homeOnline.then(kbdAsk).then(tap(0)).then(enter).then(enter)
+    homeOnline.then(touch).then(kbdAsk).then(tap(0)).then(enter).then(enter)
       .expect(w.kbd == KOff and w.ag.inbox == [FromDevice] and w.kb == KB_CLOSED)
       .then(agentStart).expect(w.ag.phase == AwaitLlm and w.ag.source == FromDevice)
 
   // 受信キューがいっぱい・止められている間は送れない（打った文字は残したまま）
   run kbdAskBlockedWhenFullTest =
-    homeOnline.then(kbdAsk)
+    homeOnline.then(touch).then(kbdAsk)
       .then(tgArrive(Chat)).then(tgArrive(Chat)).then(tgArrive(Chat)).then(tgArrive(Chat))
       .expect(w.kbd == KAsk and not(canKbdSubmit(w)))
   run kbdAskBlockedWhenPausedTest =
-    homeOnline.then(tgArrive(CmdStop)).then(kbdAsk).expect(not(canKbdSubmit(w)))
+    homeOnline.then(tgArrive(CmdStop)).then(touch).then(kbdAsk).expect(not(canKbdSubmit(w)))
 
   // 打っている間に届いた通知は読み上げずに積む。打ち終わってから読み上げる
   run kbdNoticeWaitsTest =
-    homeOnline.then(kbdAsk).then(tgArrive(Chat)).then(agentStart).then(llm(RTools([Speak]))).then(runTool(TOk, true))
+    homeOnline.then(touch).then(kbdAsk).then(tgArrive(Chat)).then(agentStart).then(llm(RTools([Speak]))).then(runTool(TOk, true))
       .expect(w.mode == Idle and w.kbd == KAsk and w.queue == 1 and not(canDrainQueue(w)))
       .then(kbdCancel).then(drainQueue(true)).expect(w.mode == Announce)
 
   // 打っている間はツールでも首を動かさない
   run kbdBlocksMotionTest =
-    homeOnline.then(kbdAsk).then(tgArrive(Chat)).then(agentStart).then(llm(RTools([Motion]))).then(runTool(TOk, true))
+    homeOnline.then(touch).then(kbdAsk).then(tgArrive(Chat)).then(agentStart).then(llm(RTools([Motion]))).then(runTool(TOk, true))
       .expect(w.execs[0].outcome == TBusy and ownerOf(w.req, Head) == NoOwner)
 
   // 打っている間は画面を消さない。落ちたら入力も消える
   run kbdNoSleepTest =
-    homeOnline.then(kbdAsk).expect(not(canSleep(w)))
+    homeOnline.then(touch).then(kbdAsk).expect(not(canSleep(w)))
       .then(crash).expect(w.kbd == KOff)
 
   // ================= セントリーモード（スマホのブラウザから見張る。3D プリンターの監視など） =================
@@ -639,4 +819,48 @@ module stackchan_test {
   // 落ちたら見張りも消える（RAM の状態）
   run sentryCrashTest =
     sentryOn.then(moving).then(crash).expect(w.mode == Idle and w.still == 0 and not(w.sawMotion))
+
+  // ---------- 服装 ----------
+  // 設定画面で替える。はじめは普段の姿で、押すたびに次の服になり、最後の次は普段に戻る
+  run outfitSettingsTest =
+    homeOnline.expect(w.outfit == Bare and not(canOutfitNext(w)))
+      .then(settingsOpen).then(outfitNext).expect(w.outfit == Hacker and w.screen == Settings)
+      .then(outfitNext).expect(w.outfit == Bare)
+      .then(outfitNext).then(settingsClose).expect(w.outfit == Hacker and w.screen == Avatar)
+
+  // 設定の項目を打っている間は替えられない
+  run outfitNotWhileTypingTest =
+    homeOnline.then(settingsOpen).then(kbdSetting(0)).expect(not(canOutfitNext(w)))
+      .then(kbdCancel).expect(canOutfitNext(w))
+
+  // 選んだ服は、再起動・異常終了・電池切れのあとも残る。初期化すると普段の姿に戻る
+  run outfitKeptTest =
+    initWorn(true, Hacker).expect(w.outfit == Hacker)
+      .then(bootDone).then(settingsOpen).then(settingsReboot).expect(w.outfit == Hacker)
+      .then(crash).expect(w.outfit == Hacker)
+      .then(batteryTo(BCritical)).expect(w.outfit == Hacker)
+      .then(powerOn).then(bootDone).then(settingsOpen).expect(w.outfit == Hacker)
+      .then(factoryReset).expect(w.outfit == Bare)
+
+  // エージェントに頼むと着替える。首と顔の持ち主は変わらない。もう着ている服を頼んでも成功
+  run outfitToolTest =
+    tgTurn.then(llm(RTools([WearHacker, WearHacker]))).then(runTool(TOk, true))
+      .expect(w.outfit == Hacker and w.req.forall(r => r._2 != Tool))
+      .then(runTool(TOk, true))
+      .expect(w.outfit == Hacker and w.ag.history[4] == EToolResult({ id: 1, outcome: TOk, isError: false }))
+      .then(llm(RTools([WearBare]))).then(runTool(TOk, true)).expect(w.outfit == Bare)
+
+  // 引数がおかしいときは着替えない
+  run outfitToolBadArgsTest =
+    tgTurn.then(llm(RTools([WearHacker]))).then(runTool(TBadArgs, true))
+      .expect(w.outfit == Bare and w.ag.history[2] == EToolResult({ id: 0, outcome: TBadArgs, isError: true }))
+
+  // 設定画面を開いていても、見張りの間でも、頼めば着替える（顔の画面に戻ると見える）
+  run outfitToolInSettingsTest =
+    homeOnline.then(tgArrive(Chat)).then(settingsOpen).then(agentStart)
+      .then(llm(RTools([WearHacker]))).then(runTool(TOk, true))
+      .expect(w.outfit == Hacker and w.screen == Settings)
+  run outfitToolInSentryTest =
+    sentryOn.then(tgArrive(Chat)).then(agentStart).then(llm(RTools([WearHacker]))).then(runTool(TOk, true))
+      .expect(w.outfit == Hacker and w.mode == Sentry)
 }

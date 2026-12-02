@@ -15,8 +15,41 @@ static const Key kIdle[] = {
     {4, 0, 4, 0.5f, FACE_NEUTRAL},
     {6, 0, 0, 0.5f, FACE_HAPPY},
 };
-struct Clip { const Key *keys; int n; };   // 最後まで行ったら、最初に戻る
-static const Clip kClips[] = {{kStill, 1}, {kIdle, sizeof kIdle / sizeof *kIdle}};   // MotionClip の順
+static const Key kThink[] = {      // 考えている間、右上と左上をゆっくり見る
+    {3, 16, 12, 0.4f, FACE_DOUBT},
+    {1.5f, 6, 4, 0.4f, FACE_NEUTRAL},
+    {3, -14, 12, 0.4f, FACE_DOUBT},
+    {1.5f, -4, 4, 0.4f, FACE_NEUTRAL},
+};
+// 首は下の端（kPitchMin）より下へ行けない。下を向くのは顔だけにし、うなずくときは首を上げてから戻す
+static const Key kReply[] = {{0.5f, 0, 14, 0.6f, FACE_HAPPY}, {0.5f, 0, -8, 0, FACE_HAPPY}, {2, 0, 8, 0.5f, FACE_HAPPY}};
+static const Key kSorry[] = {{0.8f, 0, -12, 0, FACE_SAD}, {0.7f, -12, -12, 0.3f, FACE_SAD}, {0.7f, 12, -12, 0.3f, FACE_SAD}, {1, 0, -12, 0, FACE_SAD}};
+static const Key kNod[] = {{0.5f, 0, 14, 0.7f, FACE_NEUTRAL}, {0.5f, 0, -12, 0, FACE_NEUTRAL}, {0.5f, 0, 14, 0.7f, FACE_HAPPY}, {0.6f, 0, -12, 0, FACE_HAPPY}};
+static const Key kShake[] = {{0.5f, -20, 0, 0.5f, FACE_NEUTRAL}, {0.6f, 20, 0, 0.5f, FACE_NEUTRAL}, {0.6f, -20, 0, 0.5f, FACE_NEUTRAL}, {0.5f, 12, 0, 0.5f, FACE_NEUTRAL}};
+static const Key kLeft[] = {{2.5f, -40, 2, 0.6f, FACE_NEUTRAL}};
+static const Key kRight[] = {{2.5f, 40, 2, 0.6f, FACE_NEUTRAL}};
+static const Key kUp[] = {{2.5f, 0, 26, 0.6f, FACE_NEUTRAL}};
+static const Key kHappy[] = {{0.5f, -12, 12, 0.5f, FACE_HAPPY}, {0.5f, 12, 12, 0.5f, FACE_HAPPY}, {0.5f, -12, 12, 0.5f, FACE_GRIN_L}, {1.5f, 0, 8, 0.5f, FACE_GRIN_L}};
+static const Key kAngry[] = {{0.6f, -14, 0, 0.5f, FACE_ANGRY}, {0.6f, 14, 0, 0.5f, FACE_ANGRY}, {1.8f, 0, 4, 0.3f, FACE_ANGRY}};
+static const Key kDoubt[] = {{3, 18, 10, 0.5f, FACE_DOUBT}};
+static const Key kSleepy[] = {{1.5f, 0, -10, 0, FACE_SLEEPY}, {0.4f, 0, 8, 0.4f, FACE_SLEEPY}, {1.8f, 0, -12, 0, FACE_SLEEPY}};
+
+struct Clip { const char *name; const Key *keys; int n; };   // 名前は、頼める動きだけにある
+#define CLIP(name, keys) {name, keys, sizeof keys / sizeof *keys}
+static const Clip kClips[] = {   // MotionClip の順
+    CLIP(nullptr, kStill), CLIP(nullptr, kIdle), CLIP(nullptr, kThink), CLIP(nullptr, kReply), CLIP(nullptr, kSorry),
+    CLIP("nod", kNod), CLIP("shake", kShake), CLIP("look_left", kLeft), CLIP("look_right", kRight), CLIP("look_up", kUp),
+    CLIP("happy", kHappy), CLIP("sad", kSorry), CLIP("angry", kAngry), CLIP("doubt", kDoubt), CLIP("sleepy", kSleepy),
+};
+static constexpr int kClipCount = sizeof kClips / sizeof *kClips;
+
+static bool once(const Motion &m) { return m.clip >= MOTION_REPLY; }   // 1 回だけの動きか（ほかは、最後まで行ったら最初に戻る）
+static void start(Motion &m, int clip) {
+    m.clip = clip;
+    m.t = 0;
+}
+// 1 回だけの動きをしていないときの動き
+static int base(const Motion &m) { return !m.idle ? MOTION_STILL : m.mood == MOOD_THINKING ? MOTION_THINK : MOTION_IDLE; }
 
 // ---------- 1 つの狙いを、目・頭・首に分ける ----------
 static constexpr float kBlinkEvery = 4, kBlinkSec = 0.3f;
@@ -34,7 +67,8 @@ static void follow(MotionAxis &a, float rate, float max_speed, float dt) {
 
 static void axis(const Motion &m, MotionAxis &a, float look, float share, float lo, float hi, float dt) {
     if (m.neck_on) a.goal = clampf(a.aim + look * share, lo, hi);
-    if (m.neck_on) follow(a, 3, 30, dt);   // 待機の動きはゆっくり。急に動かすと電流が増え、電源が落ちることがある
+    if (m.neck_on && once(m)) follow(a, 6, 45, dt);
+    else if (m.neck_on) follow(a, 3, 30, dt);   // 待機の動きはゆっくり。急に動かすと電流が増え、電源が落ちることがある
     else follow(a, 8, 60, dt);             // スマホからの操作には早めに応える
     // 首がまだ届いていない分は、顔が先に向いておく。顔の受け持ちは、それに足す
     float face = clampf(a.goal - a.neck + (m.face_on ? look * (1 - share) : 0), -kFaceMax, kFaceMax);
@@ -43,10 +77,12 @@ static void axis(const Motion &m, MotionAxis &a, float look, float share, float 
 }
 
 void motion_step(Motion &m, float dt) {
-    const Clip &c = kClips[m.clip];
     float total = 0;
-    for (int i = 0; i < c.n; i++) total += c.keys[i].sec;
-    m.t = fmodf(m.t + dt, total);
+    for (int i = 0; i < kClips[m.clip].n; i++) total += kClips[m.clip].keys[i].sec;
+    m.t += dt;
+    if (m.t >= total && once(m)) start(m, base(m));
+    else m.t = fmodf(m.t, total);
+    const Clip &c = kClips[m.clip];
     const Key *k = c.keys;
     for (float end = k->sec; m.t >= end && k < c.keys + c.n - 1; end += k->sec) k++;
     axis(m, m.yaw, k->yaw, k->neck, -kYawMax, kYawMax, dt);
@@ -54,6 +90,24 @@ void motion_step(Motion &m, float dt) {
     m.emotion = m.face_on ? k->emotion : FACE_NEUTRAL;   // ほかの持ち主の感情の指定は、まだない
     m.blink_t = fmodf(m.blink_t + dt, kBlinkEvery);
 }
+
+void motion_idle(Motion &m, bool on) {
+    m.idle = on;
+    if (!motion_acting(m)) start(m, base(m));
+}
+
+void motion_mood(Motion &m, MotionMood mood) {
+    if (mood == m.mood) return;
+    m.mood = mood;
+    if (motion_acting(m)) return;
+    if (m.idle && mood == MOOD_REPLYING) start(m, MOTION_REPLY);
+    else if (m.idle && mood == MOOD_SORRY) start(m, MOTION_SORRY);
+    else if (!once(m) && m.clip != base(m)) start(m, base(m));
+}
+
+void motion_play(Motion &m, int i) { start(m, MOTION_TOOLS + i); }
+bool motion_acting(const Motion &m) { return m.clip >= MOTION_TOOLS; }
+const char *motion_name(int i) { return MOTION_TOOLS + i < kClipCount ? kClips[MOTION_TOOLS + i].name : nullptr; }
 
 void motion_aim(Motion &m, float yaw, float pitch) {
     m.yaw.aim = m.yaw.goal = clampf(yaw, -kYawMax, kYawMax);
@@ -73,6 +127,7 @@ FaceInput motion_face(const Motion &m) {
     in.pitch = -m.pitch.head * kRad;   // 顔は下が正
     in.gaze_x = m.yaw.eye * kGaze;
     in.gaze_y = -m.pitch.eye * kGaze;
+    in.hood = m.hood;
     in.battery = 1;   // 残量はまだ読んでいない
     if (m.blink_t < kBlinkSec) in.blink = sinf(3.14159265f * m.blink_t / kBlinkSec);
     return in;

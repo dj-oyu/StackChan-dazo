@@ -5,7 +5,7 @@
     python replay.py <sc_replay 実行ファイル> <trace.itf.json>...
 
 各トレースについて:
-  1. 最初の状態の w.configured で sc_init() する
+  1. 最初の状態の w.configured と w.outfit で sc_init() する
   2. 2 番目以降の状態の ev（遷移の名前と引数）を、1 行のイベントとして実行ファイルに渡す
   3. 実行ファイルが出す状態（JSON）と、トレースの w を比べる。最初に食い違った場所を表示して止まる
 """
@@ -82,7 +82,7 @@ def load(path):
     trace = json.load(open(path, encoding="utf-8"))
     states = [{k: canon(v) for k, v in s.items() if not k.startswith("#") and not k.startswith("mbt::")}
               for s in trace["states"]]
-    lines = ["init " + ("1" if states[0]["w"]["configured"] else "0")]
+    lines = ["init " + ("1 " if states[0]["w"]["configured"] else "0 ") + states[0]["w"]["outfit"]]
     lines += [event_line(s["ev"]) for s in states[1:]]
     return states, lines
 
@@ -117,6 +117,42 @@ def replay(runner, path):
     return compare(states, lines, [json.loads(l) for l in out.stdout.splitlines() if l.strip()])
 
 
+def long_run(runner, turns=100):
+    """ツールを使うターンを続けても断られないこと。仕様は実行の記録を全部残し、C は新しい 64 件だけを残す。"""
+    turn = ["tgArrive", "agentStart", "llm 0 BOk EndDone Chat Motion TOk RTools 0 1 Motion", "runTool", "llm", "finish"]
+    lines = ["init 1", "bootDone", "wifiUp", "internetUp"] + turn * turns
+    out = subprocess.run([runner], input="\n".join(lines) + "\n", capture_output=True, text=True)
+    got = [json.loads(l) for l in out.stdout.splitlines()]
+    bad = next((f"step {i} ({lines[i]}): {g['error']}" for i, g in enumerate(got) if "error" in g), None)
+    if out.returncode or bad or len(got) != len(lines):
+        return bad or f"出力が足りない (code {out.returncode}): {out.stderr.strip()}"
+    ids = [x["id"] for x in got[-1]["w"]["execs"]]
+    return None if ids == list(range(turns - 64, turns)) else f"残った記録の id が違う: {ids}"
+
+
+def secret_hidden(runner):
+    """実機の出力から、打った秘密が分からないこと。違う字・違う字数・違う打ち方でも、出力が 1 バイトも変わらない。"""
+    def keys(*cells):
+        return [f"{ev} 0 BOk EndDone Chat Motion TOk RText {c}" for c in cells for ev in ("kbDown", "kbUp")]
+    flick = ["kbDown 0 BOk EndDone Chat Motion TOk RText 1", "kbMove 0 BOk EndDone Chat Motion TOk RText 1", "kbUp"]
+    hold = ["kbDown 0 BOk EndDone Chat Motion TOk RText 3", "kbHold", "kbSlide 0 BOk EndDone Chat Motion TOk RText -1", "kbUp"]
+    typed = [keys(1), keys(15, 2, 5, 12), keys(2, 12) + flick + hold + keys(9, 3, 9),
+             keys(15, 15, 1, 2, 7, 7, 11),             # かなで打って変換し、次の候補に決める
+             keys(1) + ["kbMove", "kbUp", "kbdAsk"]]   # 最後は、断られる操作
+    for end in (["kbdCancel"], keys(11)):
+        outs = []
+        for t in typed:
+            lines = ["init 1", "bootDone", "wifiUp", "settingsOpen", "kbdSetting 0 BOk EndDone Chat Motion TOk RText 5"]
+            lines += t + ["wifiDown"] + end + ["settingsClose"]
+            out = subprocess.run([runner, "device"], input="\n".join(lines) + "\n", capture_output=True, text=True)
+            if out.returncode:
+                return f"異常終了 (code {out.returncode}): {out.stderr.strip()}"
+            outs.append(out.stdout)
+        if len(set(outs)) != 1 or len(outs[0].splitlines()) != 5:   # init・bootDone・wifiUp・settingsOpen・settingsClose の分だけ
+            return f"{end[0]}: 出力から打った内容が分かる（行数 {[len(o.splitlines()) for o in outs]}）"
+    return None
+
+
 def main():
     runner, files = sys.argv[1], sys.argv[2:]
     failed = skipped = 0
@@ -132,6 +168,12 @@ def main():
             print(f"  FAIL {name}\n    {err}")
         else:
             print(f"  ok   {name}")
+    for check in (long_run, secret_hidden):
+        err = check(runner)
+        if err:
+            failed += 1
+        print(f"  FAIL {check.__name__}\n    {err}" if err else f"  ok   {check.__name__}")
+        files.append(check.__name__)
     print(f"{len(files) - failed - skipped} passed, {failed} failed, {skipped} skipped (no state)")
     sys.exit(1 if failed else 0)
 

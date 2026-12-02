@@ -14,7 +14,12 @@ struct Band {
 constexpr uint16_t rgb565(uint32_t rgb) {
     return (uint16_t)(((rgb >> 8) & 0xF800) | ((rgb >> 5) & 0x07E0) | ((rgb >> 3) & 0x001F));
 }
+// 画面の外にはみ出した分は描かない
 void fill_rect(const Band &b, int x, int y, int w, int h, uint16_t color);
 int text_width(const char *utf8);   // 1 行の幅
-// (x, y) を左上にして描く。\n か、幅 w を超える所で改行する
-void draw_text(const Band &b, int x, int y, int w, uint16_t color, const char *utf8);
+bool text_drawable(const char *utf8, int bytes);   // どの字もフォントにあるか
+// (x, y) を左上にして描く。\n か、幅 w を超える所で改行する。end があれば、その手前まで
+void draw_text(const Band &b, int x, int y, int w, uint16_t color, const char *utf8, const char *end = nullptr);
+const char *text_row_end(const char *utf8, int w);   // draw_text と同じ決まりで改行したときの、次の行の先頭
+// 1 字を、縦横半分の大きさで描く（高さ kLineH / 2、幅 text_width() / 2）
+void draw_half(const Band &b, int x, int y, uint16_t color, const char *utf8);

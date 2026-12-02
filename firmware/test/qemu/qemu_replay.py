@@ -9,7 +9,8 @@ PC の再生（test/host/replay.py）と同じ比べ方をしたうえで、も�
   ファームは切り替えるたびに "dev: <名前>=<値>" をログに出す。それを積み上げた結果が、
   直後に出た状態の w.res と obs（持ち主）にいつも一致していなければならない。
   画面も同じで、"ui: guide=<ページ>" が、初期設定の入力待ちのときは w.guide、それ以外は none でなければならない。
-  3D の顔は、Avatar 画面で、起きていて、セントリーモードではないときだけ "ui: avatar=1" になる。
+  エージェントの様子は、"dev: mood=<様子>" が obs.mood と、服装は "dev: outfit=<服>" が w.outfit と一致しなければならない。
+  3D の顔は、Avatar 画面で、起きていて、セントリーモードでもなく、キーボードもログも開いていないときだけ "ui: avatar=1" になる。
 """
 import json
 import os
@@ -51,7 +52,7 @@ class Uart:
         self.monitor = socket.create_connection(("127.0.0.1", port + 1), timeout=30)
         self.buf = b""
         self.log = []                      # 起きなかったときに見せるため
-        self.dev = {k: "0" for k in RES} | {k: "NoOwner" for k in OWNERS} | {"guide": "none", "avatar": "0"}
+        self.dev = {k: "0" for k in RES} | {k: "NoOwner" for k in OWNERS} | {"guide": "none", "avatar": "0", "mood": "Calm", "outfit": "Bare"}
 
     def readline(self):
         while b"\n" not in self.buf:
@@ -113,7 +114,9 @@ def check_devices(dev, got):
     w = got["w"]
     want = {k: "1" if w["res"][k] else "0" for k in RES} | {k: owner(got["obs"][k]) for k in OWNERS}
     want["guide"] = str(w["guide"]) if (w["screen"] == "Onboarding" and w["onboard"] == "OForm") else "none"
-    want["avatar"] = "1" if w["screen"] == "Avatar" and w["mode"] != "Sentry" and not w["asleep"] else "0"
+    want["mood"] = got["obs"]["mood"]
+    want["outfit"] = w["outfit"]
+    want["avatar"] = "1" if w["screen"] == "Avatar" and w["mode"] != "Sentry" and not w["asleep"] and w["kbd"] == "KOff" and w["log"] == "LOff" else "0"
     bad = {k: (want[k], dev[k]) for k in want if dev[k] != want[k]}
     return None if not bad else "ファームの切り替えが状態と違う（状態, 実際）: " + json.dumps(bad, ensure_ascii=False)
 
@@ -145,16 +148,41 @@ def main():
             else:
                 print(f"  ok   {name}")
         print(f"qemu: {len(files) - failed} passed, {failed} failed")
-        shots = os.environ.get("QEMU_SHOTS")   # 目で確かめる用に、初期設定の手順の各ページを撮る
+        shots = os.environ.get("QEMU_SHOTS")   # 目で確かめる用に、初期設定の手順の各ページと、設定・キーボードの画面を撮る
         if shots:
             out = pathlib.Path(shots)
             out.mkdir(parents=True, exist_ok=True)
             uart.send("init 0")
             uart.send("bootDone")
             for page in range(1, 8):
-                time.sleep(1.5)                # 描き終わるのを待つ（描くのはファームの手すきの時間）
+                time.sleep(2.5)                # 描き終わるのを待つ（描くのは、イベントが 1 秒届かなくなってから）
                 uart.screenshot(out / f"guide_{page}.png")
                 uart.send("guideNext")
+            arg = " 0 BOk EndDone Chat Motion TOk RText "
+            keys = [f"{ev}{arg}{c}" for c in (1, 2, 12, 3, 4, 15, 4, 5) for ev in ("kbDown", "kbUp")]
+            for name, lines in [
+                ("settings", ["init 1", "bootDone", "settingsOpen"]),
+                ("secret", ["kbdSetting" + arg + "5"] + keys),
+                ("plain", ["kbdCancel", "kbdSetting" + arg + "0"] + keys + ["kbDown" + arg + "3", "kbHold", "kbSlide" + arg + "-2"]),
+                ("field", ["kbUp", "kbdCancel", "settingsClose", "touch"]),
+                ("ask", ["kbdAsk"] + keys[:4] + ["kbDown" + arg + "0", "kbMove" + arg + "1"]),
+                ("conv", ["kbUp"] + ["kbDown" + arg + "7", "kbUp"] * 2),
+                ("okuri", ["kbDown" + arg + "3", "kbUp", "kbDown" + arg + "7", "kbMove" + arg + "2", "kbUp"]),
+                ("draft", ["kbdCancel"]),
+                ("mark", ["kbdCancel"]),
+                ("bubble", ["bubbleShow" + arg + "2"]),
+                ("bubble_last", ["touch"]),
+                ("log", ["touch", "logOpen"]),
+                ("log_all", ["logSwitch"]),
+                ("log_back", ["logScroll" + arg + "1"]),
+                ("outfit", ["logClose", "settingsOpen", "outfitNext"]),
+                ("hacker", ["settingsClose"]),
+            ]:
+                for line in lines:
+                    if "error" in uart.send(line):
+                        raise SystemExit(f"画面を撮る途中で断られた: {line}")
+                time.sleep(4)                  # 秘密の最後の 1 字が隠れるのも待つ
+                uart.screenshot(out / f"{name}.png")
             print(f"画面: {out}")
     finally:
         uart.close()

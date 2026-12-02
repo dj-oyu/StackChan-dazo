@@ -14,19 +14,23 @@ static const char *CHANNEL[] = {"Head", "Led", "Face"};
 static const char *REQSRC[] = {"Remote", "Tool", "Status", "Tracker", "IdleAnim", "Beat"};
 static const char *SOURCE[] = {"FromTelegram", "FromCron", "FromVoice", "FromDevice"};
 static const char *KBD[] = {"KOff", "KSetting", "KAsk"};
+static const char *LOGVIEW[] = {"LOff", "LBrief", "LAll"};
+static const char *OUTFIT[] = {"Bare", "Hacker"};
 static const char *LAYER[] = {"MKana", "MAlpha", "MDigit"};
 static const char *DIR[] = {"DC", "DL", "DU", "DR", "DD"};
 static const char *MSG[] = {"Chat", "CmdStop", "CmdResume"};
-static const char *KIND[] = {"Motion", "Photo", "Sound", "Speak", "CronSet", "Memory"};
+static const char *KIND[] = {"Motion", "Photo", "Sound", "Speak", "CronSet", "Memory", "WearBare", "WearHacker"};
 static const char *OUTCOME[] = {"TOk", "TBadArgs", "TUnknown", "TDenied", "TBusy", "TFail", "TTimeout"};
 static const char *LLM[] = {"RText", "RTools", "RTruncated", "ErrRetryable", "ErrFatal", "ErrParse", "RRateLimited"};
 static const char *PHASE[] = {"Ready", "AwaitLlm", "Backoff", "RunTool", "Done"};
 static const char *FAIL[] = {"FTruncated", "FRejected", "FBadResponse", "FRateLimited", "FUnreachable", "FMaxRounds"};
+static const char *MOOD[] = {"Calm", "Thinking", "Replying", "Sorry"};
 static const char *EVENT[] = {
     "powerOn", "bootDone", "markHealthy", "crash",
     "onboardSubmit", "onboardResult", "onboardRetry", "onboardSkip",
     "guideNext", "guidePrev",
-    "safeRetry", "factoryReset", "settingsOpen", "settingsClose", "settingsReboot",
+    "safeRetry", "factoryReset", "settingsOpen", "settingsClose", "settingsReboot", "outfitNext",
+    "logOpen", "logSwitch", "logScroll", "logClose", "bubbleShow",
     "otaStart", "otaDone", "batteryTo", "sleep", "touch",
     "kbdSetting", "kbdAsk", "kbdCancel",
     "kbDown", "kbMove", "kbHold", "kbSlide", "kbUp",
@@ -83,6 +87,16 @@ static void put_str(const char *s, int n) {
 }
 static void put_cstr(const char *s) { put_str(s, (int)strlen(s)); }
 
+// UTF-8 の文字列を、1 字ずつの JSON の文字列の列にする（仕様の List[str] と同じ形）
+static void dump_chars(const char *s) {
+    printf("[");
+    for (int o = 0; s[o]; o += sc_kb_utf8_len(s[o])) {
+        if (o) putchar(',');
+        put_str(s + o, sc_kb_utf8_len(s[o]));
+    }
+    printf("]");
+}
+
 // 仕様の observe(w) と同じもの
 static void dump_obs(const sc_world_t *w) {
     printf(",\"obs\":{");
@@ -91,7 +105,7 @@ static void dump_obs(const sc_world_t *w) {
     dump_owner("led", sc_owner_of(w->req, SC_CH_LED));
     printf(",");
     dump_owner("face", sc_owner_of(w->req, SC_CH_FACE));
-    printf(",\"voiceTools\":[");
+    printf(",\"mood\":\"%s\",\"voiceTools\":[", MOOD[sc_mood(&w->ag)]);
     bool first = true;
     for (int k = 0; k < N(KIND); k++)
         if (sc_voice_ok((sc_tool_kind_t)k)) { printf("%s\"%s\"", first ? "" : ",", KIND[k]); first = false; }
@@ -116,27 +130,19 @@ static void dump_obs(const sc_world_t *w) {
     }
     int32_t from, to;
     sc_kb_selection(&w->kb, &from, &to);
-    printf("],\"kbLitCell\":%d,\"kbLitInner\":%d,\"kbSel\":[%d,%d]}}\n", (int)sc_kb_lit_cell(&w->kb),
+    printf("],\"kbLitCell\":%d,\"kbLitInner\":%d,\"kbSel\":[%d,%d],\"kbCand\":", (int)sc_kb_lit_cell(&w->kb),
            (int)sc_kb_lit_inner(&w->kb), (int)from, (int)to);
-}
-
-// UTF-8 の文字列を、1 字ずつの JSON の文字列の列にする（仕様の List[str] と同じ形）
-static void dump_chars(const char *s) {
-    printf("[");
-    for (int o = 0; s[o]; o += sc_kb_utf8_len(s[o])) {
-        if (o) putchar(',');
-        put_str(s + o, sc_kb_utf8_len(s[o]));
-    }
-    printf("]");
+    dump_chars(w->kb.cand);
+    printf("}}\n");
 }
 
 // 仕様の kb（spec/kbd.qnt の Kb）と同じ形
-static void dump_kb(const sc_kb_t *kb) {
-    printf("\"kb\":{\"mode\":\"%s\",\"text\":", LAYER[kb->mode]);
+static void dump_kb(const char *name, const sc_kb_t *kb) {
+    printf("\"%s\":{\"mode\":\"%s\",\"text\":", name, LAYER[kb->mode]);
     dump_chars(kb->text);
     printf(",\"cur\":%d,\"pre\":", (int)kb->cur);
     dump_chars(kb->pre);
-    printf(",\"okuri\":%s,\"conv\":%s,\"press\":", b(kb->okuri), b(kb->conv));
+    printf(",\"okuri\":%d,\"conv\":%s,\"sel\":%d,\"press\":", (int)kb->okuri, b(kb->conv), (int)kb->sel);
     const sc_press_t *p = &kb->press;
     if (p->kind == SC_PNONE) printf("\"PNone\"");
     else if (p->kind == SC_PKEY) printf("{\"PKey\":{\"cell\":%d,\"dir\":\"%s\"}}", (int)p->cell, DIR[p->dir]);
@@ -149,7 +155,11 @@ static void dump_kb(const sc_kb_t *kb) {
 void sc_console_dump(const sc_world_t *w) {
     printf("{\"w\":{\"screen\":\"%s\",\"onboard\":\"%s\",\"asleep\":%s,\"overlay\":%s,\"guide\":%d,\"kbd\":\"%s\",",
            SCREEN[w->screen], ONBOARD[w->onboard], b(w->asleep), b(w->overlay), (int)w->guide, KBD[w->kbd]);
-    dump_kb(&w->kb);
+    dump_kb("kb", &w->kb);
+    printf("\"kbdItem\":%d,\"field\":%s,", (int)w->kbd_item, b(w->field));
+    dump_kb("draft", &w->draft);
+    printf("\"log\":\"%s\",\"logBack\":%d,\"bubble\":%d,\"outfit\":\"%s\",", LOGVIEW[w->log], (int)w->log_back,
+           (int)w->bubble, OUTFIT[w->outfit]);
     printf("\"configured\":%s,\"healthy\":%s,\"bootFailures\":%d,\"otaPending\":%s,\"runningNew\":%s,",
            b(w->configured), b(w->healthy), (int)w->boot_failures, b(w->ota_pending), b(w->running_new));
     printf("\"battery\":\"%s\",\"timeSynced\":%s,\"cronCount\":%d,", BATTERY[w->battery], b(w->time_synced),
@@ -193,22 +203,40 @@ void sc_console_dump(const sc_world_t *w) {
     const sc_counters_t *n = &w->n;
     printf("],\"nextId\":%d,\"n\":{\"fired\":%d,\"spoken\":%d,\"interrupted\":%d,\"bannered\":%d,"
            "\"injected\":%d,\"dropped\":%d,\"inboxDropped\":%d,\"pausedDropped\":%d,\"lostTurns\":%d,"
-           "\"talkFailed\":%d,\"cancelledCalls\":%d,\"stallAlerts\":%d}}",
+           "\"talkFailed\":%d,\"cancelledCalls\":%d,\"stallAlerts\":%d,\"saves\":%d}}",
            (int)w->next_id, (int)n->fired, (int)n->spoken, (int)n->interrupted, (int)n->bannered,
            (int)n->injected, (int)n->dropped, (int)n->inbox_dropped, (int)n->paused_dropped,
-           (int)n->lost_turns, (int)n->talk_failed, (int)n->cancelled_calls, (int)n->stall_alerts);
+           (int)n->lost_turns, (int)n->talk_failed, (int)n->cancelled_calls, (int)n->stall_alerts, (int)n->saves);
     dump_obs(w);
 }
 
+void sc_console_dict(sc_kb_t *kb) {
+    static const char *const ARI[] = {"書", "欠"}, *const NASI[] = {"漢字", "感じ"};
+    int32_t stem = sc_kb_stem(kb), n = stem > sc_kb_utf8_len(kb->pre[0]) ? 2 : 0;
+    const char *word = kb->sel >= n ? "" : stem < kb->pre_bytes ? ARI[kb->sel] : NASI[kb->sel];
+    sc_kb_offer(kb, word, (int32_t)strlen(word), n);
+}
+
+// 実機では、設定を打っている間のことは何も出さない（押したキー・断ったこと・回数からも、打った字が分かるため）
+bool sc_console_report(const sc_world_t *w, sc_kbd_t was, bool ok, bool device) {
+    if (device && (was == SC_KSETTING || w->kbd == SC_KSETTING)) return false;
+    if (ok) sc_console_dump(w);
+    else printf("{\"error\":\"not_enabled\"}\n");
+    return ok;
+}
+
 // ---------- 入力 ----------
-sc_line_t sc_console_parse(char *line, sc_event_t *e, bool *configured) {
+sc_line_t sc_console_parse(char *line, sc_event_t *e, bool *configured, sc_outfit_t *outfit) {
     char *tok[16];
     int nt = 0;
     char *save = NULL;
     for (char *p = strtok_r(line, " \r\n", &save); p && nt < 16; p = strtok_r(NULL, " \r\n", &save)) tok[nt++] = p;
     if (nt == 0) return SC_LINE_EMPTY;
     if (strcmp(tok[0], "init") == 0) {
+        int o = nt > 2 ? lookup(OUTFIT, N(OUTFIT), tok[2]) : SC_BARE;
+        if (o < 0) return SC_LINE_BAD;
         *configured = nt > 1 && strcmp(tok[1], "1") == 0;
+        *outfit = (sc_outfit_t)o;
         return SC_LINE_INIT;
     }
     // 手で打つときのために、後ろの引数は省略できる（それぞれの表の最初の値になる）

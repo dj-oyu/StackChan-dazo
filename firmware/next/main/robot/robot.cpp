@@ -2,7 +2,6 @@
 #include <math.h>
 #include "devices/devices.h"
 #include "esp_log.h"
-#include "robot/motion.h"
 
 static const char *TAG = "dev";
 static const char *PART[] = {"head", "led", "face"};
@@ -13,19 +12,32 @@ static Motion s_motion;   // 顔と首の動き。ここから両方に伝える
 void robot_tracker(bool on) { ESP_LOGI(TAG, "tracker=%d", on); }
 void robot_idle_motion(bool on) {
     ESP_LOGI(TAG, "idleMotion=%d", on);
-    s_motion.clip = on ? MOTION_IDLE : MOTION_STILL;
-    s_motion.t = 0;
+    motion_idle(s_motion, on);
 }
 void robot_beat(bool on) { ESP_LOGI(TAG, "beat=%d", on); }
 void robot_give(RobotPart part, RobotDriver driver) {
     ESP_LOGI(TAG, "%s=%s", PART[part], DRIVER[driver]);
     if (part == ROBOT_HEAD) {
         s_head = driver;
-        s_motion.neck_on = driver == DRIVER_IDLE_ANIM;
+        s_motion.neck_on = driver == DRIVER_IDLE_ANIM || driver == DRIVER_TOOL;
         motion_stop(s_motion);   // 持ち主が替わったら、前の動きを続けない
     }
-    if (part == ROBOT_FACE) s_motion.face_on = driver == DRIVER_IDLE_ANIM;
+    if (part == ROBOT_FACE) s_motion.face_on = driver == DRIVER_IDLE_ANIM || driver == DRIVER_TOOL;
 }
+void robot_mood(MotionMood mood) {
+    static const char *MOOD[] = {"Calm", "Thinking", "Replying", "Sorry"};
+    ESP_LOGI(TAG, "mood=%s", MOOD[mood]);
+    motion_mood(s_motion, mood);
+}
+void robot_play(int i) {
+    ESP_LOGI(TAG, "play: %s", motion_name(i));
+    motion_play(s_motion, i);
+}
+void robot_wear(bool hood) {
+    ESP_LOGI(TAG, "outfit=%s", hood ? "Hacker" : "Bare");
+    s_motion.hood = hood;
+}
+bool robot_acting() { return motion_acting(s_motion); }
 
 void robot_head_nudge(int dir) {
     if (s_head != DRIVER_REMOTE) return;   // 首を持っているのが遠隔操作のときだけ動かす
@@ -58,7 +70,7 @@ void robot_tick(float dt) {
     since_put += dt;
     if (since_put < 0.04f) return;
     since_put = 0;
-    // 顔を描く間は送れない（1 枚 約 60 ms）ので、100 ms かけて動かし、次に送るまでの間もサーボが動き続けるようにする
+    // 顔を描く間は送れない（1 枚 約 42 ms）ので、100 ms かけて動かし、次に送るまでの間もサーボが動き続けるようにする
     put(1, motion_servo_yaw(s_motion), &last[0], starting ? 1000 : 100);
     put(2, s_motion.pitch.neck, &last[1], starting ? 1000 : 100);
 }

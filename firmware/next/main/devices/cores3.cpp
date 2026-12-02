@@ -19,10 +19,12 @@
 #include "esp_lcd_panel_io.h"
 #include "esp_lcd_panel_ops.h"
 #include "esp_log.h"
+#include "esp_partition.h"
 #include "esp_timer.h"
 #include "esp_video_device.h"
 #include "esp_video_init.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
 #include "freertos/semphr.h"
 #include "linux/videodev2.h"
 #include "nvs.h"
@@ -162,22 +164,31 @@ static void lcd_init() {
 
 }
 
-// ---------- タッチ（FT6336。割り込みはないので、主のループから読む） ----------
-bool devices_poll_long_press() {
-    static int64_t next_read, since = -1;   // since: 押し始めた時刻。-1 は離している、0 は長押しを知らせたあと
-    int64_t now = esp_timer_get_time();
-    if (now < next_read) return false;
-    next_read = now + 30 * 1000;
-    uint8_t reg = 0x02, points = 0;
-    bool down = i2c_master_transmit_receive(s_touch, &reg, 1, &points, 1, 20) == ESP_OK && (points & 0x0F) > 0;
-    if (!down) since = -1;
-    else if (since < 0) since = now;
-    else if (since > 0 && now - since > 1000 * 1000) {
-        since = 0;
-        return true;
-    }
-    return false;
+// ---------- タッチ（FT6336。割り込みはないので、10 ms ごとに読む） ----------
+// 画面を描いている間に触れてすぐ離しても見落とさないように、読むのは esp_timer、使うのは主のループ
+static QueueHandle_t s_touches;
+
+static void touch_poll(void *) {
+    static TouchSample last;   // 最後にキューに入れたもの。いっぱいで入らなければ、次に入れ直す
+    uint8_t reg = 0x02, d[5];
+    if (i2c_master_transmit_receive(s_touch, &reg, 1, d, sizeof d, 20) != ESP_OK) return;
+    TouchSample now = {(d[0] & 0x0F) > 0, (int16_t)((d[1] & 0x0F) << 8 | d[2]), (int16_t)((d[3] & 0x0F) << 8 | d[4]), esp_timer_get_time()};
+    if (now.down == last.down && (!now.down || (now.x == last.x && now.y == last.y))) return;
+    if (xQueueSend(s_touches, &now, 0) == pdTRUE) last = now;
 }
+
+static void touch_init() {
+    s_touches = xQueueCreate(16, sizeof(TouchSample));
+    esp_timer_create_args_t args = {};
+    args.callback = touch_poll;
+    args.name = "touch";
+    args.skip_unhandled_events = true;
+    esp_timer_handle_t timer;
+    ESP_ERROR_CHECK(esp_timer_create(&args, &timer));
+    ESP_ERROR_CHECK(esp_timer_start_periodic(timer, 10 * 1000));
+}
+
+bool devices_touch(TouchSample *out) { return xQueueReceive(s_touches, out, 0) == pdTRUE; }
 
 // ---------- サーボ（Feetech SCS: FF FF id len inst addr data… ~sum。16 ビットは上位から） ----------
 static constexpr uart_port_t kServoUart = UART_NUM_1;
@@ -229,6 +240,7 @@ static uint8_t *s_cam_buf;
 static size_t s_cam_len;
 static bool s_cam_on;
 static SemaphoreHandle_t s_cam_lock;
+static jpeg_enc_handle_t s_enc;   // 内蔵 RAM を約 6.4 KB 使う。1 枚ごとに開け閉めすると断片化の元になるので、開いたままにする（s_cam_lock の中で使う）
 static int64_t s_cam_returned;   // 前にバッファを返した時刻（写真・配信・動き検知で共通）
 
 static void camera_init() {
@@ -267,6 +279,13 @@ static void camera_init() {
     assert(((uintptr_t)s_cam_buf & 15) == 0);   // JPEG の符号器に直接渡すので、16 バイト境界が要る
     s_cam_len = b.length;
     if (ioctl(fd, VIDIOC_QBUF, &b) || ioctl(fd, VIDIOC_STREAMON, &type)) { ESP_LOGE(TAG, "camera: stream"); close(fd); return; }
+    jpeg_enc_config_t cfg = DEFAULT_JPEG_ENC_CONFIG();
+    cfg.width = kW;
+    cfg.height = kH;
+    cfg.src_type = JPEG_PIXEL_FORMAT_YCbYCr;
+    cfg.subsampling = JPEG_SUBSAMPLE_420;
+    cfg.quality = 60;
+    if (jpeg_enc_open(&cfg, &s_enc) != JPEG_ERR_OK) { ESP_LOGE(TAG, "camera: jpeg"); close(fd); return; }
     s_cam = fd;
     s_cam_lock = xSemaphoreCreateMutex();
     ESP_LOGI(TAG, "camera: ready (%u bytes)", (unsigned)s_cam_len);
@@ -293,25 +312,12 @@ template <typename F> static bool capture(F fn) {
     return ok;
 }
 
-bool devices_camera_jpeg(uint8_t **jpg, size_t *len) {
-    return capture([&](const uint8_t *px) {
-        jpeg_enc_config_t cfg = DEFAULT_JPEG_ENC_CONFIG();
-        cfg.width = kW;
-        cfg.height = kH;
-        cfg.src_type = JPEG_PIXEL_FORMAT_YCbYCr;
-        cfg.subsampling = JPEG_SUBSAMPLE_420;
-        cfg.quality = 60;
-        jpeg_enc_handle_t enc = nullptr;
-        int cap = 64 * 1024, out_len = 0;
-        uint8_t *out = (uint8_t *)heap_caps_malloc(cap, MALLOC_CAP_SPIRAM);
-        bool ok = out && jpeg_enc_open(&cfg, &enc) == JPEG_ERR_OK &&
-                  jpeg_enc_process(enc, px, kW * kH * 2, out, cap, &out_len) == JPEG_ERR_OK;
-        if (enc) jpeg_enc_close(enc);
-        if (!ok) { free(out); return false; }
-        *jpg = out;
-        *len = (size_t)out_len;
-        return true;
+size_t devices_camera_jpeg(uint8_t *out) {
+    int len = 0;
+    bool ok = capture([&](const uint8_t *px) {
+        return jpeg_enc_process(s_enc, px, kW * kH * 2, out, kJpegMax, &len) == JPEG_ERR_OK;
     });
+    return ok ? (size_t)len : 0;
 }
 
 bool devices_camera_gray(uint8_t *out) {
@@ -332,6 +338,15 @@ bool devices_camera_gray(uint8_t *out) {
 }
 
 // ---------- 入口 ----------
+const uint8_t *devices_dict(size_t *bytes) {
+    const esp_partition_t *p = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, "skk_dict");
+    const void *base;
+    static esp_partition_mmap_handle_t handle;
+    if (!p || esp_partition_mmap(p, 0, p->size, ESP_PARTITION_MMAP_DATA, &base, &handle) != ESP_OK) return nullptr;
+    *bytes = p->size;
+    return (const uint8_t *)base;
+}
+
 void devices_init() {
     i2c_master_bus_config_t bc = {};
     bc.i2c_port = I2C_NUM_1;
@@ -344,6 +359,7 @@ void devices_init() {
     s_axp = add(0x34, 400000);
     s_aw = add(0x58, 400000);
     s_touch = add(0x38, 400000);
+    touch_init();
     s_py32 = add(0x6F, 100000);
     power_init();
     lcd_init();

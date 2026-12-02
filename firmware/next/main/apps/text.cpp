@@ -53,21 +53,28 @@ static uint16_t mix(uint16_t fg, uint16_t bg, int a) {   // a = 0〜15
     return (uint16_t)(ch(11, 31) | ch(5, 63) | ch(0, 31));
 }
 
+static int alpha(const uint8_t *bits, const lv_font_fmt_txt_glyph_dsc_t *g, int c, int r) {
+    if (c >= g->box_w || r >= g->box_h) return 0;
+    int n = r * g->box_w + c;
+    return n & 1 ? bits[n >> 1] & 15 : bits[n >> 1] >> 4;
+}
+
 static void draw_glyph(const Band &b, int x, int y, uint16_t color, const lv_font_fmt_txt_dsc_t *d,
                        const lv_font_fmt_txt_glyph_dsc_t *g) {
     const uint8_t *bits = d->glyph_bitmap + g->bitmap_index;
     for (int r = std::max(0, b.y0 - y), end = std::min<int>(g->box_h, b.y0 + b.rows - y); r < end; r++) {
         uint16_t *row = b.px + (y + r - b.y0) * kScreenW;
         for (int c = 0; c < g->box_w; c++) {
-            int n = r * g->box_w + c, a = n & 1 ? bits[n >> 1] & 15 : bits[n >> 1] >> 4, px = x + c;
+            int a = alpha(bits, g, c, r), px = x + c;
             if (a && px >= 0 && px < kScreenW) row[px] = mix(color, row[px], a);
         }
     }
 }
 
 void fill_rect(const Band &b, int x, int y, int w, int h, uint16_t color) {
-    for (int r = std::max(y, b.y0); r < std::min(y + h, b.y0 + b.rows); r++)
-        std::fill_n(b.px + (r - b.y0) * kScreenW + x, w, color);
+    int x0 = std::max(x, 0), n = std::min(x + w, kScreenW) - x0;
+    for (int r = std::max(y, b.y0); n > 0 && r < std::min(y + h, b.y0 + b.rows); r++)
+        std::fill_n(b.px + (r - b.y0) * kScreenW + x0, n, color);
 }
 
 int text_width(const char *s) {
@@ -78,10 +85,46 @@ int text_width(const char *s) {
     return w;
 }
 
-void draw_text(const Band &b, int x, int y, int w, uint16_t color, const char *s) {
+bool text_drawable(const char *s, int bytes) {
+    const lv_font_fmt_txt_dsc_t *d;
+    for (const char *end = s + bytes; s < end;)
+        if (!find(next_char(s), &d)) return false;
+    return true;
+}
+
+void draw_half(const Band &b, int x, int y, uint16_t color, const char *s) {
+    const lv_font_fmt_txt_dsc_t *d;
+    auto *g = find(next_char(s), &d);
+    if (!g) return;
+    const uint8_t *bits = d->glyph_bitmap + g->bitmap_index;
+    x += g->ofs_x / 2;
+    y += (font_noto_jp_20_4.line_height - font_noto_jp_20_4.base_line - g->box_h - g->ofs_y) / 2;
+    for (int r = std::max(0, b.y0 - y), end = std::min((g->box_h + 1) / 2, b.y0 + b.rows - y); r < end; r++)
+        for (int c = 0; c < (g->box_w + 1) / 2; c++) {
+            int a = alpha(bits, g, 2 * c, 2 * r) + alpha(bits, g, 2 * c + 1, 2 * r) + alpha(bits, g, 2 * c, 2 * r + 1) +
+                    alpha(bits, g, 2 * c + 1, 2 * r + 1);
+            uint16_t *px = b.px + (y + r - b.y0) * kScreenW + x + c;
+            if (a && x + c >= 0 && x + c < kScreenW) *px = mix(color, *px, std::min(15, a * 2 / 5));   // 細い線が消えないよう、少し濃くする
+        }
+}
+
+const char *text_row_end(const char *s, int w) {
+    const lv_font_fmt_txt_dsc_t *d;
+    for (int x = 0; *s;) {
+        const char *at = s;
+        uint32_t cp = next_char(s);
+        if (cp == '\n') return s;
+        auto *g = find(cp, &d);
+        if (g && x > 0 && x + advance(g) > w) return at;
+        if (g) x += advance(g);
+    }
+    return s;
+}
+
+void draw_text(const Band &b, int x, int y, int w, uint16_t color, const char *s, const char *end) {
     const int base = font_noto_jp_20_4.line_height - font_noto_jp_20_4.base_line;
     int cx = x;
-    while (*s) {
+    while (*s && s != end) {
         uint32_t cp = next_char(s);
         if (cp == '\n') { cx = x; y += kLineH; continue; }
         const lv_font_fmt_txt_dsc_t *d;

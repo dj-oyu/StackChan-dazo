@@ -6,18 +6,20 @@
     "Mode": 4,
     "TalkPhase": 4,
     "Phase": 5,
-    "ToolKind": 6,
+    "ToolKind": 8,
+    "Outfit": 2,
     "ToolOutcome": 7,
     "FailReason": 6,
+    "Mood": 4,
     "ReqSrc": 6,
     "Channel": 3
   },
-  "spec_max_events": 66,
+  "spec_max_events": 72,
   "files": {
     "_doc": "ファイルごとの行数の上限（空行・コメントも数える）",
-    "firmware/spec/stackchan.qnt": 1000,
-    "firmware/components/sc_core/sc_core.c": 600,
-    "firmware/components/sc_core/include/sc_core.h": 220,
+    "firmware/spec/stackchan.qnt": 1060,
+    "firmware/components/sc_core/sc_core.c": 640,
+    "firmware/components/sc_core/include/sc_core.h": 225,
     "firmware/next/components/face3d/face3d_data.cpp": 2020
   },
   "default_max_lines_c": 400,
@@ -28,8 +30,8 @@
       "max_files": 5
     },
     "firmware/test/host": {
-      "max_lines": 500,
-      "max_files": 4
+      "max_lines": 1210,
+      "max_files": 8
     },
     "firmware/tools/harness": {
       "max_lines": 400,
@@ -40,8 +42,12 @@
       "max_files": 2
     },
     "firmware/next/main": {
-      "max_lines": 1620,
-      "max_files": 21
+      "max_lines": 3100,
+      "max_files": 32
+    },
+    "firmware/next/components/zclaw": {
+      "max_lines": 160,
+      "max_files": 2
     },
     "firmware/next/components/face3d": {
       "max_lines": 2650,
@@ -135,6 +141,14 @@
     "2026-11-30: Tailscale（microlink）の参加と、つながったかの確認 net/tailnet.cpp を足した（ユーザーの希望）。状態と遷移は増やしていない。上限は変えていない",
     "2026-12-01: LVGL を外した（ユーザーの希望）。代わりに、字を描く apps/text.cpp・text.h と、フォントのデータの形 ui_font（jp_font の .c を LVGL なしで読む）を足した。next/main で LVGL を使うことを禁止した。next/main の上限は +20 行・+1 ファイル。状態と遷移は増やしていない",
     "2026-12-01: 3D の顔（ユーザーの希望）。描画の部品 next/components/face3d を足した。手書きは約 610 行で、face3d_data.cpp は tools/face3d/export_face.py が書き出すデータなので、ファイルの上限を別に決めた。next/main の上限は、Avatar 画面に顔を出す処理（main）と待機中の動き（robot）の分で +80 行。ファイルの数、状態、遷移は増やしていない",
-    "2026-12-01: 顔のアニメと首のモーターを 1 つの定義から動かす robot/motion.cpp・motion.h と、PC のテスト test/host/motion_test.cpp を足した（ユーザーの希望）。next/main の上限は +120 行・+2 ファイル。首と表情の持ち主は仕様のまま。状態と遷移は増やしていない"
+    "2026-12-01: 顔のアニメと首のモーターを 1 つの定義から動かす robot/motion.cpp・motion.h と、PC のテスト test/host/motion_test.cpp を足した（ユーザーの希望）。next/main の上限は +120 行・+2 ファイル。首と表情の持ち主は仕様のまま。状態と遷移は増やしていない",
+    "2026-12-01: エージェント（zclaw）の様子を顔と首に出す（ユーザーの希望）。観測値 Mood（4 つ）を足した。今の状態から計算するだけで、遷移も持ち主も増やしていない。会話の履歴に上限 MAX_HISTORY を足し、C が容量で断る処理をなくした",
+    "2026-12-01: zclaw をつないだ。通信の口 next/components/zclaw（元のコードは next/zclaw に取ってきて patches/zclaw.patch を当てる。数えない）、会話の組み立て brain/chat（PC のテスト test/host/chat_test.cpp）、sc_core につなぐ brain/brain、動きの追加（robot）。next/main は +590 行・+4 ファイル、test/host は +120 行・+1 ファイル。状態と遷移は増やしていない",
+    "2026-12-01: 本体だけで設定（Wi-Fi・Telegram・Tailscale・Claude の鍵）を入れられるようにした（ユーザーの希望）。キーボードと設定画面の描画（apps/ui・text）、指の動きからイベントを決める apps/touch.cpp・touch.h、PC のテスト test/host/touch_test.cpp、秘密がシリアルに出ないことのテスト（replay.py の secret_hidden）を足した。next/main は +310 行・+2 ファイル、test/host は +220 行・+1 ファイル。仕様には打っている項目 kbdItem と保存した回数 saves を足した。遷移は増やしていない",
+    "2026-12-01: 仮だったかな漢字変換を、本物の SKK の辞書引きにつないだ（ユーザーの希望）。辞書を引く next/main/dict.cpp・dict.h（送りがなの行を決める表を含む）、Flash の辞書の割り当て、候補の数の表示、PC のテスト test/host/dict_test.cpp を足した。辞書引きそのもの（skk_core）は next/skk に取ってくる（数えない）。next/main は +120 行・+2 ファイル、test/host は +140 行・+1 ファイル。仕様には候補の番号 sel を足し、送りがな okuri を始まりの位置にした。遷移は増やしていない",
+    "2026-12-01: キーボードの出し方と消し方を決めた（ユーザーの選択: ▽ だけで閉じる・1 分で閉じる・顔をタップで入力欄を出す）。入力欄が出ているか（field）と頼みごとの下書き（draft）を、仕様と sc_core の状態に足した。設定の鍵を打っても混ざらないように、下書きは kb と別に持つ。遷移は増やさず、touch で入力欄を出し、kbdCancel でキーボードか入力欄を閉じる。時間を数えるのは apps/touch.cpp で、PC のテストで確かめる。仕様 1010 行、sc_core.c 620 行、test/host 1030 行、next/main 2670 行に上げた",
+    "2026-12-01: 本体の画面でログを見られるようにし、本体への返事を吹き出しに出した（ユーザーの希望と選択: 要点と全部を切り替える・会話の文は残さない）。見え方 LogView（3 つ）と、log・logBack・bubble、遷移 5 つ（logOpen / logSwitch / logScroll / logClose / bubbleShow）を足した。画面（Screen）は増やしていない。行をためて鍵を伏せる apps/log.cpp・log.h（PC のテスト test/host/log_test.cpp）と、描く apps/logview.cpp を足した",
+    "2026-12-02: TLS でつなぐたびに内蔵 RAM が漏れる不具合（ESP-IDF 6.0.1 の CROSS_SIGNED_VERIFY）を、net/net.cpp で止めた。next/main の上限を +20 行",
+    "2026-12-02: 3D の顔の服を着替えられるようにした（ユーザーの希望: 設定画面と会話から替え、再起動しても残す）。服装 Outfit（2 つ）、遷移 outfitNext、ツール WearBare / WearHacker の 2 つを足した。服を引数にせずツールを分けたのは、イベントと実行の記録の形を変えないため。上限は stackchan.qnt +10、sc_core.c +5、test/host +30、next/main +60 行"
   ]
 }

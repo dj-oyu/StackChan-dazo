@@ -5,10 +5,15 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <atomic>
+#include "apps/log.h"
+#include "apps/text.h"
+#include "apps/touch.h"
 #include "apps/ui.h"
 #include "devices/devices.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_system.h"
 #include "esp_timer.h"
 #include "face3d.h"
 #include "freertos/FreeRTOS.h"
@@ -21,11 +26,18 @@
 #include "driver/uart.h"
 #include "driver/uart_vfs.h"
 #else
+#include "brain/brain.h"
+#include "dict.h"
 #include "driver/usb_serial_jtag.h"
 #include "net/net.h"
 #endif
 
 static QueueHandle_t s_events;
+#if CONFIG_SC_BOARD_QEMU
+static constexpr bool kDevice = false;
+#else
+static constexpr bool kDevice = true;   // 設定を打っている間は、口にもログにも何も出さない（sc_console_report）
+#endif
 
 // 手で打って確かめるときに読む 1 行（テストは JSON の行だけを見る）
 static void log_summary(const sc_world_t *w) {
@@ -34,6 +46,52 @@ static void log_summary(const sc_world_t *w) {
     static const char *TALK[] = {"-", "connecting", "listening", "responding"};
     ESP_LOGI("mode", "%s %s talk=%s wifi=%d net=%d queue=%d%s", SCREEN[w->screen], MODE[w->mode], TALK[w->talk],
              w->wifi, w->internet, (int)w->queue, w->asleep ? " asleep" : "");
+}
+
+// ---------- ログ画面（apps/log） ----------
+static vprintf_like_t s_log_out = vprintf;   // もとの出し先（シリアル）。ログは、ここにも今までどおり出す
+static std::atomic<uint32_t> s_no_mem;       // 確保に失敗した回数。どのタスクでも起きるので、ここでは数えるだけ
+
+static int on_log(const char *fmt, va_list ap) {
+    va_list copy;
+    va_copy(copy, ap);
+    log_vprintf(fmt, copy);
+    va_end(copy);
+    return s_log_out(fmt, ap);
+}
+
+static void start_log() {
+    char *mem = (char *)heap_caps_malloc_prefer(kLogMem, 2, MALLOC_CAP_SPIRAM, MALLOC_CAP_DEFAULT);
+    if (!mem) { ESP_LOGE("main", "ログ画面のメモリがない"); return; }
+    log_init(mem);
+    s_log_out = esp_log_set_vprintf(on_log);
+    heap_caps_register_failed_alloc_callback([](size_t, uint32_t, const char *) { s_no_mem++; });
+    const char *why = "そのほか";
+    esp_log_level_t level = ESP_LOG_WARN;
+    switch (esp_reset_reason()) {
+    case ESP_RST_POWERON: case ESP_RST_USB: case ESP_RST_EXT: why = "電源か USB"; level = ESP_LOG_INFO; break;
+    case ESP_RST_SW: why = "自分で再起動"; level = ESP_LOG_INFO; break;
+    case ESP_RST_PANIC: why = "エラーで停止"; break;
+    case ESP_RST_INT_WDT: case ESP_RST_TASK_WDT: case ESP_RST_WDT: why = "止まったまま動かなくなった"; break;
+    case ESP_RST_BROWNOUT: why = "電圧が足りない"; break;
+    default: break;
+    }
+    ESP_LOG_LEVEL(level, LOG_NOTE, "起動した（%s）", why);
+}
+
+// つながった・切れた・メモリが足りないことを、要点に残す
+static void note_tick(const sc_world_t *w) {
+    static bool wifi, internet, tailnet;
+    static uint32_t no_mem;
+    if (w->wifi != wifi) ESP_LOGI(LOG_NOTE, "Wi-Fi %s", w->wifi ? "につながった" : "が切れた");
+    if (w->internet != internet) ESP_LOGI(LOG_NOTE, "インターネット%s", w->internet ? "につながった" : "が切れた");
+    if (w->tailnet != tailnet) ESP_LOGI(LOG_NOTE, "Tailscale %s", w->tailnet ? "につながった" : "が切れた");
+    wifi = w->wifi;
+    internet = w->internet;
+    tailnet = w->tailnet;
+    uint32_t n = s_no_mem;
+    if (n != no_mem) ESP_LOGW(LOG_NOTE, "メモリの確保に失敗した（%u 回）", (unsigned)(n - no_mem));
+    no_mem = n;
 }
 
 // 別のタスク（Wi-Fi・ページ）からのイベント。キューに積むだけ
@@ -73,37 +131,44 @@ static void sentry_tick(const sc_world_t *w) {
 
 // ---------- 画面: 顔か、2D の画面のどちらか ----------
 static_assert(kFaceW == kScreenW && kFaceH == kScreenH && kFaceBandRows >= kBandRows, "顔は画面と同じ大きさ");
-static bool s_face_on;
-static int64_t s_next_face;   // 次に顔を描く時刻
+static bool s_face_on, s_dirty;   // 顔を出すか / 2D の画面を描き直すか
+static int64_t s_next_draw;       // 次に描いてよい時刻
 static constexpr int64_t kFaceUs = 100 * 1000;   // 顔は 10 fps まで。実機で測ってから見直す
 
 static void draw_screen() {
     for (int y = 0; y < kScreenH; y += kBandRows) {
         uint16_t *px = devices_band();
-        if (s_face_on) face3d_band(y, kBandRows, px);
-        else ui_band({px, y, kBandRows});
+        if (s_face_on) {
+            face3d_band(y, kBandRows, px);
+            ui_home({px, y, kBandRows});
+        } else ui_band({px, y, kBandRows});
         devices_send_band(y, px);
     }
 }
 
 static void show() {
     const sc_world_t *w = mode_world();
-    bool face = w->screen == SC_AVATAR && w->mode != SC_SENTRY && !w->asleep;
+    bool face = w->screen == SC_AVATAR && w->mode != SC_SENTRY && !w->asleep && w->kbd == SC_KOFF && w->log == SC_LOFF;
     if (face != s_face_on) ESP_LOGI("ui", "avatar=%d", face);   // QEMU のテストが見る
     s_face_on = face;
-    if (!ui_show(w) || face) return;   // 顔は face_tick が描く
-    int64_t t = esp_timer_get_time();
-    draw_screen();
-    ESP_LOGI("main", "ui: drawn in %d ms", (int)((esp_timer_get_time() - t) / 1000));
+    s_dirty = ui_show(w) || s_dirty;
 }
 
-// 顔を 1 枚描く時刻なら描く
-static void face_tick() {
+// 描く時刻なら 1 枚描く。2D の画面は、たまったイベントを全部受けてから 1 回だけ描く
+static void draw_tick() {
     static int64_t last, busy, update;
     static int frames;
     int64_t t = esp_timer_get_time();
-    if (!s_face_on || t < s_next_face) return;
-    s_next_face = s_next_face + kFaceUs > t ? s_next_face + kFaceUs : t + kFaceUs;
+    s_dirty = ui_tick() || s_dirty;
+    if (t < s_next_draw || (!s_face_on && !s_dirty)) return;
+    s_dirty = false;
+    if (!s_face_on) {
+        draw_screen();
+        // ログを見ている間に出すと、その行でまた描き直すことになる
+        if (mode_world()->log == SC_LOFF && (!kDevice || mode_world()->kbd != SC_KSETTING)) ESP_LOGI("main", "ui: drawn in %d ms", (int)((esp_timer_get_time() - t) / 1000));
+        return;
+    }
+    s_next_draw = s_next_draw + kFaceUs > t ? s_next_draw + kFaceUs : t + kFaceUs;
     float dt = (float)(t - last) * 1e-6f;
     last = t;
     robot_face_update(dt < 0.2f ? dt : 0.2f);   // しばらく止まっていたときは、続きからゆっくり動かす
@@ -115,27 +180,68 @@ static void face_tick() {
     busy = update = frames = 0;
 }
 
+// 変換中なら、見せる候補を入れる。QEMU のテストでは、仕様と同じ代わりの辞書を引く。読みと候補はログに出さない
+static void offer_candidate() {
+    sc_kb_t *kb = mode_kb();
+    if (!kb->conv) return;
+#if CONFIG_SC_BOARD_QEMU
+    sc_console_dict(kb);
+#else
+    DictWord d = dict_find(kb->pre, sc_kb_stem(kb), kb->sel, text_drawable);
+    sc_kb_offer(kb, d.text, d.bytes, d.n);
+#endif
+}
+
 static void apply(const sc_event_t *e) {
-    int32_t alerts = mode_world()->n.stall_alerts;
-    sc_err_t err = mode_post(e);
-    if (err != SC_OK) {
-        printf("{\"error\":\"%s\"}\n", err == SC_ERR_CAPACITY ? "capacity" : "not_enabled");
+    const sc_world_t *w = mode_world();
+    int32_t alerts = w->n.stall_alerts, inbox = w->ag.inbox_len, saves = w->n.saves;
+    sc_kbd_t was = w->kbd;
+    sc_outfit_t outfit = w->outfit;
+    static char typed[sizeof w->kb.text];   // 決めると消えるので、先に写しておく
+    if (was != SC_KOFF) memcpy(typed, w->kb.text, sizeof typed);
+    if (mode_post(e) != SC_OK) {
+        sc_console_report(w, was, false, kDevice);
         return;
     }
-    const sc_world_t *w = mode_world();
+    offer_candidate();
     if (e->kind == SC_EV_REMOTE_CMD) { s_last_remote = esp_timer_get_time(); s_have_prev = false; }   // 首を動かしたら比べ直す
     if (e->kind == SC_EV_SENTRY_START) s_next_check = esp_timer_get_time() + 3 * 1000 * 1000;   // 首が決めた向きに戻るのを待つ
 #if !CONFIG_SC_BOARD_QEMU
     if (e->kind == SC_EV_WIFI_UP) ui_set_url(net_url());   // 見張りの画面の QR コード
     if (e->kind == SC_EV_INTERNET_UP) net_tailnet_start();
     if (w->n.stall_alerts > alerts) net_tg_send_photo("StackChan: 動きが止まりました（5 分間変化なし）");
+    if (w->ag.inbox_len > inbox && w->ag.inbox[inbox] == SC_FROM_DEVICE) brain_typed(typed);
+    if (w->n.saves > saves) ui_set_item(w->kbd_item, net_save_config(kConfigKeys[w->kbd_item], typed) ? ITEM_SAVED : ITEM_FAILED);
+    if (w->outfit != outfit) net_save_outfit(w->outfit);
+    if (e->kind == SC_EV_SETTINGS_REBOOT) esp_restart();   // 保存した設定は、起動するときに読む
 #else
     (void)alerts;
+    (void)inbox;
+    (void)saves;
+    (void)outfit;
 #endif
+    if (was != SC_KOFF) memset(typed, 0, sizeof typed);
     show();
-    log_summary(w);
-    sc_console_dump(w);
+    if (sc_console_report(w, was, true, kDevice)) log_summary(w);
     fflush(stdout);
+}
+
+#if !CONFIG_SC_BOARD_QEMU
+static void show_reply(const char *text) {   // 本体への返事を、吹き出しに出す
+    sc_event_t e = {};
+    e.kind = SC_EV_BUBBLE_SHOW;
+    e.arg = 1;
+    if (!sc_can(mode_world(), &e)) return;
+    e.arg = ui_set_reply(text);
+    if (e.arg > 0) apply(&e);
+}
+#endif
+
+static void touched(bool down, int x, int y, int64_t t) {
+    sc_event_t e;
+    if (!touch_event(mode_world(), down, x, y, t, &e)) return;
+    if (e.kind == SC_EV_LOG_SCROLL && e.arg > 0 && !logview_more()) return;   // もう古い行がない
+    apply(&e);
 }
 
 static void console_line(char *line) {
@@ -150,11 +256,12 @@ static void console_line(char *line) {
 #endif
     sc_event_t e;
     bool configured = false;
-    switch (sc_console_parse(line, &e, &configured)) {
+    sc_outfit_t outfit = SC_BARE;
+    switch (sc_console_parse(line, &e, &configured, &outfit)) {
     case SC_LINE_EMPTY: return;
     case SC_LINE_BAD: printf("{\"error\":\"bad_line\"}\n"); return;
     case SC_LINE_INIT:
-        mode_init(configured);
+        mode_init(configured, outfit);
         show();
         sc_console_dump(mode_world());
         fflush(stdout);
@@ -166,9 +273,10 @@ static void console_line(char *line) {
 static void state_json(char *buf, size_t n) {   // ページの /state（別のタスクから読むが、数を読むだけ）
     static const char *MODE[] = {"Idle", "Talk", "Announce", "Sentry"};
     const sc_world_t *w = mode_world();
-    snprintf(buf, n, "{\"mode\":\"%s\",\"still\":%d,\"alerts\":%d,\"remote\":%s,\"tailnet\":%s,\"heap\":%u,\"heap_min\":%u}", MODE[w->mode], (int)w->still,
+    snprintf(buf, n, "{\"mode\":\"%s\",\"still\":%d,\"alerts\":%d,\"remote\":%s,\"tailnet\":%s,\"heap\":%u,\"heap_block\":%u,\"heap_min\":%u}", MODE[w->mode], (int)w->still,
              (int)w->n.stall_alerts, w->remote ? "true" : "false", w->tailnet ? "true" : "false",
-             (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL));
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
+             (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL));
 }
 
 static int read_byte(uint8_t *c) {
@@ -180,27 +288,39 @@ static int read_byte(uint8_t *c) {
 }
 
 extern "C" void app_main(void) {
+    start_log();
     s_events = xQueueCreate(16, sizeof(sc_event_t));
     devices_init();
     face3d_init();
 #if CONFIG_SC_BOARD_QEMU
-    mode_init(false);  // QEMU では未設定として起動する
+    mode_init(false, SC_BARE);  // QEMU では未設定として起動する
+    ui_set_reply("見本です。長い返事は、3 行ずつに分けて出します。タップすると次に進みます。\n"
+                 "ここが最後のページです。タップすると閉じます。");
 #else
     static NetConfig cfg;
     bool configured = net_load_config(&cfg);
-    mode_init(configured);
+    mode_init(configured, net_load_outfit());
+    for (int i = 0; i < SC_SETTING_ITEMS; i++) ui_set_item(i, net_has_config(&cfg, i) ? ITEM_SET : ITEM_EMPTY);
+    size_t dict_bytes = 0;
+    int64_t t0 = esp_timer_get_time();
+    const uint8_t *dict = devices_dict(&dict_bytes);
+    if (dict && dict_open(dict, dict_bytes)) ESP_LOGI("main", "dict: 開いた（%d ms）", (int)((esp_timer_get_time() - t0) / 1000));
+    else ESP_LOGW("main", "dict: 辞書がないか壊れている。next/dict.ps1 で書き込む（かなのままなら打てる）");
 #endif
     sc_event_t boot = {};
     boot.kind = SC_EV_BOOT_DONE;
     mode_post(&boot);
     show();
+    draw_tick();
 #if CONFIG_SC_BOARD_QEMU
     uart_driver_install(UART_NUM_0, 1024, 0, 0, nullptr, 0);
     uart_vfs_dev_use_driver(UART_NUM_0);
 #else
     usb_serial_jtag_driver_config_t uc = USB_SERIAL_JTAG_DRIVER_CONFIG_DEFAULT();
     usb_serial_jtag_driver_install(&uc);
+    brain_init({apply, motion_name, robot_play, show_reply});   // ほかのタスクが cJSON を使い始める前に
     if (configured) {
+        net_tg_start();
         net_start(&cfg, post_async);
         net_web_start(post_async, state_json);
     } else {
@@ -216,13 +336,22 @@ extern "C" void app_main(void) {
     for (;;) {
         sc_event_t e;
         while (xQueueReceive(s_events, &e, 0) == pdTRUE) apply(&e);
-#if !CONFIG_SC_BOARD_QEMU   // QEMU のテストはトレースどおりのイベントだけを流すので、時間で起きることは止めておく
         const sc_world_t *w = mode_world();
+        note_tick(w);
+#if !CONFIG_SC_BOARD_QEMU   // QEMU のテストはトレースどおりのイベントだけを流すので、時間で起きることは止めておく
         sentry_tick(w);
         bool tailnet = net_tailnet_up();   // 通知の取りこぼしがないよう、状態どうしを見比べる
         if (w->internet && tailnet != w->tailnet) {
             sc_event_t t = {};
             t.kind = tailnet ? SC_EV_TAILNET_UP : SC_EV_TAILNET_DOWN;
+            apply(&t);
+        }
+        brain_tick(w);
+        bool tool_holds = false;
+        for (int ch = 0; ch < SC_CH_COUNT; ch++) tool_holds |= (w->req >> (ch * SC_SRC_COUNT + SC_SRC_TOOL)) & 1;
+        if (tool_holds && !robot_acting()) {   // 頼まれた動きが終わった
+            sc_event_t t = {};
+            t.kind = SC_EV_TOOL_LEASE_EXPIRE;
             apply(&t);
         }
         bool remote_holds = (w->req & (1u << ((int)SC_CH_HEAD * (int)SC_SRC_COUNT + (int)SC_SRC_REMOTE))) != 0;
@@ -231,21 +360,21 @@ extern "C" void app_main(void) {
             r.kind = SC_EV_REMOTE_RELEASE;
             apply(&r);
         }
-        if (devices_poll_long_press() && w->mode == SC_SENTRY) {   // 本体の画面の長押しで見張りを終える
-            sc_event_t s = {};
-            s.kind = SC_EV_SENTRY_STOP;
-            apply(&s);
-        }
+#endif
+        static TouchSample touch;
+        while (devices_touch(&touch)) touched(touch.down, touch.x, touch.y, touch.t);
+#if !CONFIG_SC_BOARD_QEMU
+        touched(touch.down, touch.x, touch.y, esp_timer_get_time());   // 動かない指の長押しと、さわらないと閉じるもの
 #endif
         int64_t now = esp_timer_get_time();
         float dt = (float)(now - last_tick) * 1e-6f;
         last_tick = now;
         robot_tick(dt < 0.5f ? dt : 0.5f);   // 首も顔も、同じ動きから動かす
-        face_tick();
+        draw_tick();
         uint8_t c;
         if (read_byte(&c) != 1) continue;
 #if CONFIG_SC_BOARD_QEMU   // 仮想液晶は 1 枚に約 350 ms かかる。イベントを待たせないように、1 秒届かなければ描く
-        s_next_face = esp_timer_get_time() + 1000 * 1000;
+        s_next_draw = esp_timer_get_time() + 1000 * 1000;
 #endif
         bool secret = n >= 4 && memcmp(line, "cfg ", 4) == 0 && c != '\n' && c != '\r';   // 設定の値は見せない
         if (!secret) putchar(c == '\r' ? '\n' : (char)c);   // 打った字を見せる

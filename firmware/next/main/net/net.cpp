@@ -1,14 +1,39 @@
 // 設定の読み出しと Wi-Fi・時刻合わせ。つながった・切れたを仕様のイベントにして渡す
 #include "net/net.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "esp_event.h"
 #include "esp_log.h"
 #include "esp_netif.h"
 #include "esp_netif_sntp.h"
 #include "esp_wifi.h"
+#include "mbedtls/ssl.h"
 #include "nvs.h"
 #include "nvs_flash.h"
+
+// ---------- TLS でつなぐたびにメモリが漏れるのを止める ----------
+// CERTIFICATE_BUNDLE_CROSS_SIGNED_VERIFY のとき、ESP-IDF 6.0.1 は認証局の名前を写して渡すが、mbedTLS は写しの中身を消さない。
+// 写しは child の issuer と同じで、child は確認が終わるまで残るので、写しを消して child の中を指す。
+// どの通信にも効くように、登録する関数を差し替える（CMakeLists.txt の --wrap）。確認のしかたは変えない
+static int ca_without_leak(void *find, const mbedtls_x509_crt *child, mbedtls_x509_crt **ca) {
+    int err = ((mbedtls_x509_crt_ca_cb_t)find)(nullptr, child, ca);   // ESP-IDF は ctx を使わない
+    if (err || !*ca) return err;
+    free((*ca)->subject_raw.p);
+    (*ca)->subject_raw = child->issuer_raw;
+    const mbedtls_x509_name *from = &child->issuer;
+    for (mbedtls_x509_name *n = &(*ca)->subject; n && from; n = n->next, from = from->next) {
+        free(n->oid.p);
+        free(n->val.p);
+        n->oid = from->oid;
+        n->val = from->val;
+    }
+    return 0;
+}
+extern "C" void __real_mbedtls_ssl_conf_ca_cb(mbedtls_ssl_config *conf, mbedtls_x509_crt_ca_cb_t find, void *ctx);
+extern "C" void __wrap_mbedtls_ssl_conf_ca_cb(mbedtls_ssl_config *conf, mbedtls_x509_crt_ca_cb_t find, void *) {
+    __real_mbedtls_ssl_conf_ca_cb(conf, ca_without_leak, (void *)find);
+}
 
 static const char *TAG = "net";
 static net_post_fn s_post;
@@ -45,7 +70,7 @@ bool net_load_config(NetConfig *c) {
     // Wi-Fi がまだなら、元のファーム（esp-wifi-connect）が保存した "wifi" の ssid / password を使う
     if (!c->wifi_ssid[0] && nvs_open("wifi", NVS_READONLY, &h) == ESP_OK) {
         read_str(h, "ssid", c->wifi_ssid, sizeof c->wifi_ssid);
-        read_str(h, "password", c->wifi_pass, sizeof c->wifi_pass);
+        if (!c->wifi_pass[0]) read_str(h, "password", c->wifi_pass, sizeof c->wifi_pass);   // パスワードだけを入れ直したとき
         nvs_close(h);
     }
     ESP_LOGI(TAG, "config: wifi=%s telegram=%s tailscale=%s", c->wifi_ssid[0] ? c->wifi_ssid : "(none)",
@@ -53,16 +78,51 @@ bool net_load_config(NetConfig *c) {
     return c->wifi_ssid[0] != '\0';
 }
 
+const char *const kConfigKeys[SC_SETTING_ITEMS] = {"wifi_ssid", "wifi_pass", "tg_token", "tg_chat", "ts_key", "llm_key"};
+
+bool net_has_config(const NetConfig *c, int item) {
+    const char *v[] = {c->wifi_ssid, c->wifi_pass, c->tg_token, c->tg_chat, c->ts_key};
+    if (item < 5) return v[item][0] != '\0';
+    size_t n = 0;   // Claude の鍵は zclaw が読むので、ここでは長さだけを見る
+    nvs_handle_t h;
+    if (nvs_open("sc", NVS_READONLY, &h) != ESP_OK) return false;
+    bool has = nvs_get_str(h, kConfigKeys[item], nullptr, &n) == ESP_OK && n > 1;
+    nvs_close(h);
+    return has;
+}
+
 bool net_save_config(const char *key, const char *value) {
-    static const char *KEYS[] = {"wifi_ssid", "wifi_pass", "tg_token", "tg_chat", "ts_key"};
+    static const size_t MAX[] = {sizeof(NetConfig::wifi_ssid), sizeof(NetConfig::wifi_pass), sizeof(NetConfig::tg_token),
+                                 sizeof(NetConfig::tg_chat), sizeof(NetConfig::ts_key), 512};   // 読む側の大きさ（Claude の鍵は zclaw の LLM_API_KEY_BUF_SIZE）
     bool known = false;
-    for (const char *k : KEYS) known = known || strcmp(k, key) == 0;
+    for (int i = 0; i < SC_SETTING_ITEMS; i++) known = known || (strcmp(kConfigKeys[i], key) == 0 && strlen(value) < MAX[i]);
+    for (const char *p = value; *p; p++) known = known && (unsigned char)*p >= ' ' && *p != 0x7f;   // 見えない字（貼り付けの失敗など）は書かない
     nvs_handle_t h;
     if (!known || nvs_open("sc", NVS_READWRITE, &h) != ESP_OK) return false;
     bool ok = nvs_set_str(h, key, value) == ESP_OK && nvs_commit(h) == ESP_OK;
     nvs_close(h);
-    ESP_LOGI(TAG, "config %s saved (%d chars)", key, (int)strlen(value));
+    ESP_LOGI("sc", "設定 %s を%s", key, ok ? "保存した" : "保存できない");   // ログ画面の要点に出る（apps/log.h）
     return ok;
+}
+
+sc_outfit_t net_load_outfit() {
+    uint8_t v = SC_BARE;
+    nvs_handle_t h;
+    if (nvs_open("sc", NVS_READONLY, &h) != ESP_OK) return SC_BARE;
+    nvs_get_u8(h, "outfit", &v);
+    nvs_close(h);
+    return v == SC_HACKER ? SC_HACKER : SC_BARE;
+}
+
+void net_save_outfit(sc_outfit_t outfit) {
+    nvs_handle_t h;
+    bool ok = nvs_open("sc", NVS_READWRITE, &h) == ESP_OK;
+    if (ok) {
+        ok = nvs_set_u8(h, "outfit", (uint8_t)outfit) == ESP_OK && nvs_commit(h) == ESP_OK;
+        nvs_close(h);
+    }
+    if (ok) ESP_LOGI("sc", "服装を保存した");
+    else ESP_LOGW("sc", "服装を保存できない（再起動すると前の服に戻る）");
 }
 
 static void on_event(void *, esp_event_base_t base, int32_t id, void *data) {

@@ -52,7 +52,13 @@ int sc_owner_of(uint32_t req, sc_channel_t ch) {
 }
 
 bool sc_voice_ok(sc_tool_kind_t k) {
-    return k == SC_K_MOTION || k == SC_K_PHOTO || k == SC_K_MEMORY || k == SC_K_CRONSET;
+    return k != SC_K_SOUND && k != SC_K_SPEAK;
+}
+
+sc_mood_t sc_mood(const sc_agent_t *a) {
+    if (a->phase == SC_READY) return SC_CALM;
+    if (a->phase != SC_DONE) return SC_THINKING;
+    return a->result.kind == SC_REPLIED ? SC_REPLYING : SC_SORRY;
 }
 
 #define ALLOW (-1)
@@ -93,11 +99,12 @@ static void agent0(sc_agent_t *a) {
     a->result.kind = SC_NO_RESULT;
 }
 
-void sc_init(sc_world_t *w, bool configured) {
+void sc_init(sc_world_t *w, bool configured, sc_outfit_t outfit) {
     memset(w, 0, sizeof *w);
     w->screen = SC_BOOT;
     w->onboard = SC_OFORM;
     w->configured = configured;
+    w->outfit = outfit;
     w->battery = SC_BOK;
     w->mode = SC_IDLE;
     w->res = want_res(SC_BOOT, SC_IDLE, false, SC_KOFF);
@@ -137,6 +144,9 @@ static void go_k(sc_world_t *w, sc_screen_t s, sc_mode_t m, bool asleep, sc_kbd_
     w->asleep = asleep;
     w->res = r;
     w->kbd = k;
+    w->field = false;
+    w->log = SC_LOFF;
+    w->log_back = 0;
     if (k == SC_KOFF) sc_kb_start(&w->kb, SC_MKANA);   // 閉じると、打った字も押している途中の操作も捨てる
 }
 // 画面やモードを変える go は、いつもキーボードを閉じる
@@ -148,12 +158,17 @@ static void reset_all(sc_world_t *w, sc_screen_t s) {
     w->n.lost_turns += w->ag.phase != SC_READY ? 1 : 0;
     w->n.inbox_dropped += w->ag.inbox_len;
     w->n.cancelled_calls += w->voice_call_len;
-    // 残すもの: configured, boot_failures, ota_pending, running_new, battery, cron_count, execs, next_id, n
+    // 残すもの: configured, outfit, boot_failures, ota_pending, running_new, battery, cron_count, execs, next_id, n
     w->screen = s;
     w->onboard = SC_OFORM;
     w->guide = 0;
     w->kbd = SC_KOFF;
+    w->kbd_item = 0;
+    w->field = false;
+    w->log = SC_LOFF;
+    w->log_back = w->bubble = 0;
     sc_kb_start(&w->kb, SC_MKANA);
+    sc_kb_start(&w->draft, SC_MKANA);
     w->asleep = false;
     w->overlay = false;
     w->healthy = false;
@@ -237,11 +252,15 @@ static void tool_effect(sc_world_t *w, sc_tool_kind_t k, sc_source_t src, sc_too
         break;
     case SC_K_SPEAK: notice_arrive(w, tts_ok); break;
     case SC_K_CRONSET: w->cron_count++; break;
+    case SC_K_WEAR_BARE: w->outfit = SC_BARE; break;
+    case SC_K_WEAR_HACKER: w->outfit = SC_HACKER; break;
     default: break;
     }
 }
 
 static void log_exec(sc_world_t *w, sc_call_t c, sc_tool_outcome_t o, sc_source_t src) {
+    if (w->execs_len == SC_EXECS_CAP)
+        for (w->execs_len = 0; w->execs_len < SC_EXECS_CAP - 1; w->execs_len++) w->execs[w->execs_len] = w->execs[w->execs_len + 1];
     sc_exec_t *x = &w->execs[w->execs_len++];
     x->id = c.id;
     x->kind = c.kind;
@@ -254,6 +273,8 @@ static void log_exec(sc_world_t *w, sc_call_t c, sc_tool_outcome_t o, sc_source_
 // ============================================================
 // エージェント
 // ============================================================
+// 1 ターンで増えるのは、頼みごと 1 + 往復ごとのツールの呼び出しと結果。最後の往復が返事なら、これより少ない
+_Static_assert(SC_MAX_HISTORY - 1 + 1 + SC_MAX_ROUNDS * SC_MAX_TOOLS_PER_RESP * 2 <= SC_HISTORY_CAP, "history must fit");
 static void history_push(sc_agent_t *a, sc_entry_t e) { a->history[a->history_len++] = e; }
 
 static void fail_turn(sc_agent_t *a, sc_fail_reason_t r) {
@@ -349,20 +370,29 @@ bool sc_can(const sc_world_t *w, const sc_event_t *e) {
     case SC_EV_FACTORY_RESET: return (w->screen == SC_SETTINGS || w->screen == SC_SAFEMODE) && w->kbd == SC_KOFF;
     case SC_EV_SETTINGS_OPEN: return w->screen == SC_AVATAR && w->mode == SC_IDLE && !w->asleep && w->kbd == SC_KOFF;
     case SC_EV_SETTINGS_CLOSE: return w->screen == SC_SETTINGS && w->kbd == SC_KOFF;
-    case SC_EV_SETTINGS_REBOOT: return w->screen == SC_SETTINGS && w->kbd == SC_KOFF;
+    case SC_EV_SETTINGS_REBOOT:
+    case SC_EV_OUTFIT_NEXT: return w->screen == SC_SETTINGS && w->kbd == SC_KOFF;
     case SC_EV_OTA_START:
         return w->screen == SC_SETTINGS && w->kbd == SC_KOFF && w->internet && w->battery == SC_BOK && a->phase == SC_READY && !w->ota_pending;
     case SC_EV_OTA_DONE: return w->screen == SC_UPDATING;
     case SC_EV_BATTERY_TO: return w->screen != SC_POWEROFF && e->battery != w->battery;
     case SC_EV_SLEEP: return w->screen == SC_AVATAR && w->mode == SC_IDLE && !w->asleep && w->kbd == SC_KOFF;
-    case SC_EV_TOUCH: return w->screen == SC_AVATAR && (w->asleep || w->overlay);
+    case SC_EV_TOUCH: return w->screen == SC_AVATAR &&
+               (w->asleep || w->overlay ||
+                (w->mode == SC_IDLE && w->kbd == SC_KOFF && w->log == SC_LOFF && w->configured && !w->field));
+    case SC_EV_LOG_OPEN:
+        return w->screen == SC_AVATAR && w->mode == SC_IDLE && !w->asleep && w->kbd == SC_KOFF && w->log == SC_LOFF;
+    case SC_EV_LOG_SWITCH:
+    case SC_EV_LOG_CLOSE: return w->log != SC_LOFF;
+    case SC_EV_LOG_SCROLL:
+        return w->log != SC_LOFF && (e->arg == 1 || e->arg == -1) && w->log_back + e->arg >= 0 &&
+               w->log_back + e->arg <= SC_LOG_BACK_MAX;
+    case SC_EV_BUBBLE_SHOW: return agent_active(w) && e->arg >= 1 && e->arg <= SC_BUBBLE_MAX;
     case SC_EV_KBD_SETTING:
-        return w->kbd == SC_KOFF &&
+        return e->arg >= 0 && e->arg < SC_SETTING_ITEMS && w->kbd == SC_KOFF &&
                ((w->screen == SC_ONBOARDING && w->onboard == SC_OFORM) || w->screen == SC_SETTINGS);
-    case SC_EV_KBD_ASK:
-        return w->kbd == SC_KOFF && w->configured && w->screen == SC_AVATAR && w->mode == SC_IDLE &&
-               !w->asleep && !w->overlay;
-    case SC_EV_KBD_CANCEL: return w->kbd != SC_KOFF;
+    case SC_EV_KBD_ASK: return w->field;
+    case SC_EV_KBD_CANCEL: return w->kbd != SC_KOFF || w->field;
     case SC_EV_KB_DOWN: return w->kbd != SC_KOFF && w->kb.press.kind == SC_PNONE && e->arg >= 0 && e->arg < SC_KB_CELLS;
     case SC_EV_KB_MOVE: return w->kbd != SC_KOFF && sc_kb_can_move(&w->kb) && e->arg >= SC_DC && e->arg <= SC_DD;
     case SC_EV_KB_HOLD: return w->kbd != SC_KOFF && sc_kb_can_hold(&w->kb);
@@ -420,22 +450,8 @@ bool sc_can(const sc_world_t *w, const sc_event_t *e) {
     }
 }
 
-// 遷移で増える列の長さが容量に入るか（入らなければ何も変えずに断る）
-static bool fits(const sc_world_t *w, const sc_event_t *e) {
-    int hist = 0, execs = 0;
-    switch (e->kind) {
-    case SC_EV_AGENT_START: hist = 1; break;
-    case SC_EV_LLM: hist = e->llm == SC_R_TEXT ? 1 : e->llm == SC_R_TOOLS ? e->tools_len : 0; break;
-    case SC_EV_RUN_TOOL: hist = 1; execs = 1; break;
-    case SC_EV_VOICE_TOOL_RUN: execs = 1; break;
-    default: break;
-    }
-    return w->ag.history_len + hist <= SC_HISTORY_CAP && w->execs_len + execs <= SC_EXECS_CAP;
-}
-
 sc_err_t sc_apply(sc_world_t *w, const sc_event_t *e) {
     if (!sc_can(w, e)) return SC_ERR_NOT_ENABLED;
-    if (!fits(w, e)) return SC_ERR_CAPACITY;
     sc_agent_t *a = &w->ag;
     switch (e->kind) {
     case SC_EV_POWER_ON: reset_all(w, SC_BOOT); w->battery = SC_BLOW; break;
@@ -454,6 +470,7 @@ sc_err_t sc_apply(sc_world_t *w, const sc_event_t *e) {
     case SC_EV_SAFE_RETRY: reset_all(w, SC_BOOT); w->boot_failures = 0; break;
     case SC_EV_FACTORY_RESET:
         w->configured = false;
+        w->outfit = SC_BARE;
         reset_all(w, SC_BOOT);
         w->boot_failures = 0;
         w->cron_count = 0;
@@ -466,6 +483,7 @@ sc_err_t sc_apply(sc_world_t *w, const sc_event_t *e) {
         w->boot_failures = bf;
         break;
     }
+    case SC_EV_OUTFIT_NEXT: w->outfit = w->outfit == SC_BARE ? SC_HACKER : SC_BARE; break;
     case SC_EV_OTA_START: go(w, SC_UPDATING, SC_IDLE, false); break;
     case SC_EV_OTA_DONE:
         if (e->ok) {
@@ -484,11 +502,30 @@ sc_err_t sc_apply(sc_world_t *w, const sc_event_t *e) {
     case SC_EV_SLEEP: go(w, SC_AVATAR, SC_IDLE, true); break;
     case SC_EV_TOUCH:
         if (w->asleep) go(w, SC_AVATAR, w->mode, false);
-        else w->overlay = false;
+        else if (w->overlay) w->overlay = false;
+        else if (w->bubble > 0) w->bubble--;
+        else w->field = true;
         break;
-    case SC_EV_KBD_SETTING: w->kbd = SC_KSETTING; sc_kb_start(&w->kb, SC_MALPHA); break;   // 鍵や token は英字から
-    case SC_EV_KBD_ASK: go_k(w, SC_AVATAR, SC_IDLE, false, SC_KASK); sc_kb_start(&w->kb, SC_MKANA); break;
-    case SC_EV_KBD_CANCEL: close_kbd(w); break;
+    case SC_EV_LOG_OPEN: w->log = SC_LBRIEF; w->field = false; break;
+    case SC_EV_LOG_SWITCH: w->log = w->log == SC_LBRIEF ? SC_LALL : SC_LBRIEF; w->log_back = 0; break;
+    case SC_EV_LOG_SCROLL: w->log_back += e->arg; break;
+    case SC_EV_LOG_CLOSE: w->log = SC_LOFF; w->log_back = 0; break;
+    case SC_EV_BUBBLE_SHOW: w->bubble = e->arg; w->field = false; break;
+    case SC_EV_KBD_SETTING: w->kbd = SC_KSETTING; w->kbd_item = e->arg; sc_kb_start(&w->kb, SC_MALPHA); break;   // 鍵や token は英字から
+    case SC_EV_KBD_ASK:   // 下書きの続きから
+        go_k(w, SC_AVATAR, SC_IDLE, false, SC_KASK);
+        w->kb = w->draft;
+        sc_kb_start(&w->draft, SC_MKANA);
+        break;
+    case SC_EV_KBD_CANCEL:   // 頼みごとは、押している途中の操作のほかを下書きに残して入力欄に戻る
+        if (w->kbd == SC_KASK) {
+            w->draft = w->kb;
+            w->draft.press = (sc_press_t){0};
+            close_kbd(w);
+            w->field = w->bubble == 0;
+        } else if (w->kbd == SC_KSETTING) close_kbd(w);
+        else w->field = false;
+        break;
     case SC_EV_KB_DOWN: sc_kb_down(&w->kb, e->arg); break;
     case SC_EV_KB_MOVE: sc_kb_move(&w->kb, (sc_dir_t)e->arg); break;
     case SC_EV_KB_HOLD: sc_kb_hold(&w->kb); break;
@@ -496,6 +533,7 @@ sc_err_t sc_apply(sc_world_t *w, const sc_event_t *e) {
     case SC_EV_KB_UP:   // 読みがないときに確定を離したら「決定」。決定できないときは何もしない（字は残る）
         if (sc_kb_is_submit(&w->kb) && can_kbd_submit(w)) {
             if (w->kbd == SC_KASK) a->inbox[a->inbox_len++] = SC_FROM_DEVICE;
+            else if (w->kb.text_len > 0) w->n.saves++;
             close_kbd(w);
         } else sc_kb_up(&w->kb);
         break;
@@ -584,6 +622,7 @@ sc_err_t sc_apply(sc_world_t *w, const sc_event_t *e) {
         a->round = 1;
         a->attempt = 1;
         a->pending_len = 0;
+        if (a->history_len >= SC_MAX_HISTORY) a->history_len = 0;
         a->turn_start = a->history_len;
         history_push(a, (sc_entry_t){.kind = SC_E_USER});
         a->replies = 0;

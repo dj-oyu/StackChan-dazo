@@ -2,6 +2,7 @@
 #include "motion.h"
 #include <math.h>
 #include <stdio.h>
+#include <string.h>
 
 static int s_bad;
 #define CHECK(c) do { if (!(c)) { printf("motion_test.cpp:%d: %s\n", __LINE__, #c); s_bad++; } } while (0)
@@ -10,6 +11,25 @@ static void run(Motion &m, float sec, float dt = 0.02f) {
     for (float t = 0; t < sec - dt / 2; t += dt) motion_step(m, dt);
 }
 static float deg(float rad) { return rad * 57.29578f; }
+
+static int find(const char *name) {
+    for (int i = 0; motion_name(i); i++)
+        if (strcmp(motion_name(i), name) == 0) return i;
+    return -1;
+}
+// 名前の動きで、首と頭を合わせて一番大きく向いた左右の角度
+static float turn(const char *name) {
+    Motion m = {};
+    m.neck_on = m.face_on = true;
+    motion_play(m, find(name));
+    float best = 0;
+    while (motion_acting(m)) {
+        motion_step(m, 0.02f);
+        float y = m.yaw.neck + m.yaw.head;
+        if (fabsf(y) > fabsf(best)) best = y;
+    }
+    return best;
+}
 
 int main() {
     // スマホで首を動かす: 目、頭、首の順に動きだし、最後は首だけが向く
@@ -103,6 +123,88 @@ int main() {
         motion_aim(m, 60, 20);
         for (int i = 0; i < 40; i++) { motion_step(m, 0.35f); CHECK(m.yaw.neck < 61); }
         CHECK(fabsf(m.yaw.neck - 60) < 0.5f);
+    }
+    // 頼まれた動き（robot_motion）: 名前はどれも違う。首の範囲と速さを守り、1 回で終わって元に戻り、見て分かる
+    for (int i = 0; motion_name(i); i++) {
+        for (int j = 0; j < i; j++) CHECK(strcmp(motion_name(i), motion_name(j)) != 0);
+        Motion m = {};
+        m.neck_on = m.face_on = true;
+        motion_play(m, i);
+        CHECK(motion_acting(m));
+        float fast = 0, seen = 0, sec = 0;
+        for (; motion_acting(m) && sec < 10; sec += 0.02f) {
+            float y = m.yaw.neck, p = m.pitch.neck;
+            motion_step(m, 0.02f);
+            fast = fmaxf(fast, fmaxf(fabsf(m.yaw.neck - y), fabsf(m.pitch.neck - p)) / 0.02f);
+            seen = fmaxf(seen, fabsf(m.yaw.neck + m.yaw.head) + fabsf(m.pitch.neck - kPitchMin + m.pitch.head));
+            if (m.emotion != FACE_NEUTRAL) seen = 90;
+            CHECK(m.pitch.neck >= kPitchMin - 0.01f && m.pitch.neck <= kPitchMax + 0.01f);
+        }
+        CHECK(sec > 1 && sec < 6 && fast < 60 && seen > 8);
+        run(m, 3);
+        CHECK(m.clip == MOTION_STILL && fabsf(m.yaw.neck) < 0.5f && fabsf(m.pitch.neck - kPitchMin) < 0.5f);
+    }
+    // 左右は向かい合って見た側。うなずくときも、首は下の端より下へは行かず、上げて戻す
+    {
+        float left = turn("look_left"), right = turn("look_right");
+        CHECK(left < -15 && right > 15);
+        Motion m = {};
+        m.neck_on = true;
+        motion_play(m, find("nod"));
+        float top = 0;
+        while (motion_acting(m)) { motion_step(m, 0.02f); top = fmaxf(top, m.pitch.neck); }
+        CHECK(top > kPitchMin + 3);
+        CHECK(find("backflip") < 0);
+    }
+    // エージェントの様子: 考えている間は首をかしげ続け、返事ができたら 1 回だけ喜ぶ。すぐ次の様子になっても、途中で切らない
+    {
+        Motion m = {};
+        m.neck_on = m.face_on = true;
+        motion_idle(m, true);
+        CHECK(m.clip == MOTION_IDLE);
+        motion_mood(m, MOOD_THINKING);
+        run(m, 30);
+        CHECK(m.clip == MOTION_THINK && !motion_acting(m));
+        motion_mood(m, MOOD_REPLYING);
+        motion_mood(m, MOOD_CALM);
+        run(m, 0.5f);
+        CHECK(m.clip == MOTION_REPLY && m.emotion == FACE_HAPPY);
+        run(m, 5);
+        CHECK(m.clip == MOTION_IDLE);
+        motion_mood(m, MOOD_THINKING);
+        motion_mood(m, MOOD_SORRY);
+        run(m, 0.5f);
+        CHECK(m.emotion == FACE_SAD);
+        motion_mood(m, MOOD_THINKING);   // 続けて次のターンが始まっても、しょんぼりしてから考える
+        CHECK(m.clip == MOTION_SORRY);
+        run(m, 5);
+        CHECK(m.clip == MOTION_THINK);
+        motion_mood(m, MOOD_REPLYING);
+        motion_idle(m, false);             // 眠る・設定・見張りなど。様子の動きは残さない
+        CHECK(m.clip == MOTION_STILL);
+    }
+    // 頼まれた動きは、様子が変わっても最後まで動き、そのときの様子に戻る
+    {
+        Motion m = {};
+        m.neck_on = m.face_on = true;
+        motion_idle(m, true);
+        motion_mood(m, MOOD_THINKING);
+        motion_play(m, find("shake"));
+        int shake = m.clip;
+        motion_mood(m, MOOD_REPLYING);
+        run(m, 0.5f);
+        CHECK(m.clip == shake && motion_acting(m));
+        run(m, 6);
+        CHECK(m.clip == MOTION_IDLE && !motion_acting(m));
+    }
+    // 服は、動きに関係なく、決めたものを着続ける
+    {
+        Motion m;
+        CHECK(!motion_face(m).hood);
+        m.hood = true;
+        motion_idle(m, true);
+        run(m, 20);
+        CHECK(motion_face(m).hood);
     }
     printf("motion: %s\n", s_bad ? "NG" : "ok");
     return s_bad != 0;

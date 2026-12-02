@@ -1,0 +1,279 @@
+#include "brain/brain.h"
+#include <atomic>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "cJSON.h"
+#include "brain/chat.h"
+#include "esp_heap_caps.h"
+#include "esp_log.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
+#include "freertos/task.h"
+#include "zclaw.h"
+
+static const char *TAG = "brain", *NOTE = "sc";   // NOTE の行は、ログ画面の要点に出る（apps/log.h）。会話の文は入れない
+static constexpr size_t kReplyMax = 64 * 1024, kTelegramMax = 4095, kUserMax = ZCLAW_TEXT_MAX + 64;
+static BrainPorts s_ports;
+static const sc_world_t *s_w;
+static Chat s_chat;
+
+static void *psram_alloc(size_t n) { return heap_caps_malloc_prefer(n, 2, MALLOC_CAP_SPIRAM, MALLOC_CAP_DEFAULT); }
+
+// ---------- 通信のタスク ----------
+struct Job {
+    enum { LISTEN, ASK, SEND } kind;
+    char *text;   // ASK は cJSON_free、SEND は free で消す
+};
+static QueueHandle_t s_jobs;
+static char *s_body;                     // ASK の返事。s_net が DONE の間だけ、主のタスクが読む
+static zclaw_result_t s_result;
+static int s_status;
+static std::atomic<int> s_net;           // NET_IDLE → （送る）NET_BUSY → （返事が来た）NET_DONE → NET_IDLE
+enum { NET_IDLE, NET_BUSY, NET_DONE };
+
+static void worker(void *) {
+    Job j;
+    for (;;) {
+        xQueueReceive(s_jobs, &j, portMAX_DELAY);
+        if (j.kind == Job::LISTEN) {
+            if (!zclaw_listen()) ESP_LOGW(TAG, "Telegram を受けられない（設定がないか、メモリが足りない）");
+        } else if (j.kind == Job::ASK) {
+            s_status = -1;
+            int64_t t0 = esp_timer_get_time();
+            s_result = zclaw_ask(j.text, s_body, kReplyMax, &s_status);
+            cJSON_free(j.text);
+            int ds = (int)((esp_timer_get_time() - t0) / 100000);   // 0.1 秒の数
+            if (s_result == ZCLAW_NO_REPLY) ESP_LOGW(NOTE, "Claude と通信できなかった（%d.%d 秒）", ds / 10, ds % 10);
+            else if (s_status > 0) ESP_LOG_LEVEL(s_status == 200 ? ESP_LOG_INFO : ESP_LOG_WARN, NOTE, "Claude から返事（HTTP %d、%d.%d 秒）", s_status, ds / 10, ds % 10);
+            s_net = NET_DONE;
+        } else {
+            for (char *p = j.text; *p;) {   // 長い返事は分けて送る
+                size_t n = chat_chunk(p, kTelegramMax);
+                char keep = p[n];
+                p[n] = '\0';
+                if (!zclaw_send(p)) ESP_LOGW(TAG, "Telegram に返事を送れなかった");
+                p[n] = keep;
+                p += n;
+            }
+            free(j.text);
+        }
+    }
+}
+
+static bool submit(const Job &j) { return xQueueSend(s_jobs, &j, 0) == pdTRUE; }
+
+// ---------- 返事を渡す ----------
+static void deliver(sc_source_t to, const char *text) {
+    if (to == SC_FROM_DEVICE) {
+        s_ports.show(text);
+        cJSON *o = cJSON_CreateObject();
+        cJSON_AddStringToObject(o, "reply", text);
+        char *s = cJSON_PrintUnformatted(o);
+        cJSON_Delete(o);
+        printf("%s\n", s ? s : "{\"reply\":\"\"}");
+        fflush(stdout);
+        cJSON_free(s);
+        return;
+    }
+    char *copy = (char *)psram_alloc(strlen(text) + 1);
+    if (!copy) return;
+    strcpy(copy, text);
+    if (submit({Job::SEND, copy})) return;
+    ESP_LOGW(TAG, "返事を送る順番待ちがいっぱい");
+    free(copy);
+}
+
+static const char *failure(sc_fail_reason_t why) {
+    static char http[96];
+    switch (why) {
+    case SC_F_TRUNCATED: return "返事が長くなりすぎて、途中で切れちゃった。短く聞いてみて。";
+    case SC_F_BAD_RESPONSE: return "返事をうまく読めなかった。もう一度話しかけてみて。";
+    case SC_F_RATE_LIMITED: return "たくさん話しすぎたみたい。少し時間をおいて、また話しかけて。";
+    case SC_F_UNREACHABLE: return "Claude につながらなかった。ネットにつながっているか確かめて、あとでもう一度話しかけて。";
+    case SC_F_MAX_ROUNDS: return "動きを何度も試したけど、終わらなかった。頼み方を変えてみて。";
+    case SC_F_REJECTED: break;
+    }
+    if (s_chat.refused) return "ごめんね、そのお願いには答えられないんだ。";
+    if (s_result == ZCLAW_NO_KEY) return "Claude の API キーがまだ入っていないよ。設定画面で入れてから、再起動してね。";
+    if (s_status == 401 || s_status == 403) return "Claude の API キーが使えなかった。キーを確かめてね。";
+    if (s_status == 402 || s_status == 429) return "Claude の利用上限か残高のせいで、使えないみたい。Claude Console で確かめてね。";
+    snprintf(http, sizeof http, "Claude に断られた（HTTP %d）。", s_status);
+    return http;
+}
+
+// ---------- 受け取った文。仕様の受信キュー（inbox）と同じ順番・同じ数 ----------
+static char (*s_text)[ZCLAW_TEXT_MAX];   // SC_MAX_INBOX 件
+static char *s_user;                     // 送る文（kUserMax バイト）
+static int s_texts;
+
+static void push_text(const char *text) {
+    if (s_texts == SC_MAX_INBOX) return;
+    size_t n = chat_chunk(text, ZCLAW_TEXT_MAX - 1);
+    memcpy(s_text[s_texts], text, n);
+    s_text[s_texts++][n] = '\0';
+}
+void brain_typed(const char *text) { push_text(text); }
+
+static void match_inbox() {   // 再起動や、口から打ったイベントで、数がずれることがある
+    if (s_texts > s_w->ag.inbox_len) s_texts = s_w->ag.inbox_len;
+    while (s_texts < s_w->ag.inbox_len) push_text("（文のないメッセージ）");
+}
+
+static void receive() {
+    static char *msg;
+    static bool have;
+    if (!msg) msg = (char *)psram_alloc(ZCLAW_TEXT_MAX);
+    if (!have) have = msg && zclaw_receive(msg);
+    if (!have) return;
+    sc_event_t e = {};
+    e.kind = SC_EV_TG_ARRIVE;
+    e.msg = strcmp(msg, "/stop") == 0 ? SC_MSG_STOP : strcmp(msg, "/resume") == 0 ? SC_MSG_RESUME : SC_MSG_CHAT;
+    if (!sc_can(s_w, &e)) return;   // 受け取れるようになるまで、持っておく
+    have = false;
+    int before = s_w->ag.inbox_len;
+    s_ports.post(&e);
+    if (s_w->ag.inbox_len > before) push_text(msg);
+    else if (e.msg == SC_MSG_RESUME) deliver(SC_FROM_TELEGRAM, "再開したよ。話しかけてね。");
+    else deliver(SC_FROM_TELEGRAM, "今は止まっているよ。/resume で再開するよ。");
+}
+
+// ---------- 1 ターン ----------
+static bool s_turn;          // 今のターンは、ここで始めたもの（口からイベントで始めたターンには手を出さない）
+static bool s_asked;         // 今の AwaitLlm で、もう送った
+static int64_t s_retry_at;
+
+static void post(sc_event_kind_t kind) {
+    sc_event_t e = {};
+    e.kind = kind;
+    s_ports.post(&e);
+}
+
+static void start_turn() {
+    if (s_w->ag.inbox_len == 0) return;
+    size_t n = strlen(s_text[0]);
+    snprintf(s_user, kUserMax, "%s%s", s_text[0], n + 4 >= ZCLAW_TEXT_MAX ? "\n（長いので、ここで切れた）" : "");
+    memmove(s_text[0], s_text[1], (size_t)--s_texts * ZCLAW_TEXT_MAX);
+    post(SC_EV_AGENT_START);
+    s_turn = s_w->ag.phase == SC_AWAIT_LLM;
+    s_asked = false;
+    if (!s_turn) return;
+    ESP_LOGI(NOTE, "頼みごとを受けた（%s）", s_w->ag.source == SC_FROM_DEVICE ? "本体" : "Telegram");
+    chat_begin(s_chat, s_user, s_w->ag.turn_start == 0);
+}
+
+static void got(sc_event_t e) {
+    s_asked = false;
+    s_ports.post(&e);
+    if (s_w->ag.phase == SC_BACKOFF) s_retry_at = esp_timer_get_time() + (2000LL << (s_w->ag.attempt - 2)) * 1000;   // 2 秒、4 秒
+}
+
+static void await_llm() {
+    sc_event_t e = {};
+    e.kind = SC_EV_LLM;
+    e.llm = SC_R_ERR_RETRYABLE;
+    if (!s_asked && s_w->internet) {
+        if (s_net != NET_IDLE) return;   // 前のターンの返事を待っている（来たら捨てる）
+        char *req = chat_request(s_chat, zclaw_model());
+        s_net = NET_BUSY;
+        ESP_LOGI(NOTE, "Claude に送る（%d 回目）", (int)s_w->ag.attempt);
+        s_asked = req && submit({Job::ASK, req});
+        if (s_asked) return;
+        s_net = NET_IDLE;
+        cJSON_free(req);
+    } else if (s_asked && s_net != NET_DONE) {
+        return;
+    } else if (s_asked) {
+        if (s_w->internet) {   // オフラインのときは、届いていても仕様どおり送り直す
+            if (s_result == ZCLAW_DONE) e.llm = chat_accept(s_chat, s_status, s_body);
+            else if (s_result == ZCLAW_NO_KEY) e.llm = SC_R_ERR_FATAL;
+            else if (s_result == ZCLAW_LIMIT) e.llm = SC_R_RATE_LIMITED;
+            else if (s_result == ZCLAW_TOO_LARGE) e.llm = SC_R_ERR_PARSE;
+        }
+        s_net = NET_IDLE;
+        if (e.llm == SC_R_TOOLS) e.tools_len = s_chat.calls;
+        for (int i = 0; i < e.tools_len; i++) {   // 知らない名前は Motion として TUnknown、引数がおかしい服は TBadArgs で返す
+            const ChatCall &c = s_chat.call[i];
+            e.tools[i] = c.tool != CHAT_OUTFIT ? SC_K_MOTION : c.value == SC_HACKER ? SC_K_WEAR_HACKER : SC_K_WEAR_BARE;
+        }
+        ESP_LOGI(TAG, "llm: result=%d status=%d → %d", s_result, s_status, e.llm);
+    }
+    got(e);
+}
+
+static void run_tool() {
+    int i = s_chat.calls - s_w->ag.pending_len;
+    if (i < 0 || i >= s_chat.calls) { s_turn = false; return; }   // 口からのイベントで、ずれた
+    const ChatCall &c = s_chat.call[i];
+    sc_event_t e = {};
+    e.kind = SC_EV_RUN_TOOL;
+    e.ran = c.tool == CHAT_UNKNOWN ? SC_TUNKNOWN : c.value < 0 ? SC_TBADARGS : SC_TOK;
+    s_ports.post(&e);
+    sc_tool_outcome_t o = s_w->execs[s_w->execs_len - 1].outcome;   // 仕様が決めた結果。TOk のときだけ動く
+    const char *text = "動かせなかった。";
+    if (c.tool == CHAT_OUTFIT && o == SC_TOK) {
+        text = s_w->outfit == SC_HACKER ? "今はハッカーの服を着ている。" : "今は普段の姿。";
+    } else if (o == SC_TOK) {
+        s_ports.play(c.value);
+        bool remote = sc_owner_of(s_w->req, SC_CH_HEAD) == SC_SRC_REMOTE;
+        text = remote ? "始めた。ただし、スマホで首を操作している間は、動きは見えない。" : "動き始めた。";
+    } else if (o == SC_TBUSY) {
+        text = "今は動けない（設定の画面、文字の入力中、見張りのどれか）。";
+    } else if (o == SC_TBADARGS) {
+        text = "引数には、決まった名前のどれかを入れてください。";
+    } else if (o == SC_TUNKNOWN) {
+        text = "そのツールはない。使えるのは robot_motion と robot_outfit だけ。";
+    }
+    chat_result(s_chat, i, o, text);
+}
+
+static void finish_turn() {
+    const sc_result_t &r = s_w->ag.result;
+    if (r.kind == SC_FAILED) {
+        chat_rollback(s_chat);
+        const char *why = failure(r.reason);   // 決まった文だけで、会話の文は入らない
+        ESP_LOGW(NOTE, "%s", why);
+        deliver(s_w->ag.source, why);
+    } else {
+        deliver(s_w->ag.source, s_chat.text ? s_chat.text : "");
+    }
+    s_turn = false;
+    post(SC_EV_FINISH);
+}
+
+void brain_tick(const sc_world_t *w) {
+    s_w = w;
+    static bool listening;
+    if (w->internet && !listening) listening = submit({Job::LISTEN, nullptr});
+    if (s_net == NET_DONE && !(s_turn && s_asked)) s_net = NET_IDLE;   // もう終わったターンの返事は捨てる
+    match_inbox();
+    if (w->ag.phase == SC_READY) {
+        s_turn = s_asked = false;
+        receive();
+        sc_event_t e = {};
+        e.kind = SC_EV_AGENT_START;
+        if (sc_can(w, &e)) start_turn();
+        return;
+    }
+    if (!s_turn) return;
+    if (w->ag.phase == SC_AWAIT_LLM) await_llm();
+    else if (w->ag.phase == SC_RUN_TOOL) run_tool();
+    else if (w->ag.phase == SC_DONE) finish_turn();
+    else if (esp_timer_get_time() >= s_retry_at) post(SC_EV_BACKOFF_ELAPSED);
+}
+
+void brain_init(const BrainPorts &ports) {
+    s_ports = ports;
+    s_chat.motion_name = ports.motion_name;
+    cJSON_Hooks hooks = {psram_alloc, free};   // 会話が長くなるので、cJSON は PSRAM を使う
+    cJSON_InitHooks(&hooks);
+    s_body = (char *)psram_alloc(kReplyMax);
+    s_text = (char (*)[ZCLAW_TEXT_MAX])psram_alloc(SC_MAX_INBOX * ZCLAW_TEXT_MAX);
+    s_user = (char *)psram_alloc(kUserMax);
+    s_jobs = xQueueCreate(8, sizeof(Job));
+    zclaw_init();
+    // NVS に書く（回数制限）ので、スタックは内蔵メモリに置く
+    xTaskCreate(worker, "brain", 8192, nullptr, 4, nullptr);
+    ESP_LOGI(TAG, "model=%s", zclaw_model());
+}

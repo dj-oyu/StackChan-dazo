@@ -21,6 +21,10 @@ module stackchan {
   type AnnounceEnd = EndDone | EndTouch | EndFail
   // 本体での文字入力（4×4 のフリック + SKK）: 閉じている / 設定の項目 / エージェントへの頼みごと
   type Kbd = KOff | KSetting | KAsk
+  // ホームに重ねて出すログ: 閉じている / 要点（と警告・エラー） / 全部
+  type LogView = LOff | LBrief | LAll
+  // 3D の顔の服装: 普段の姿 / ハッカーの服（C は NVS にも保存する）
+  type Outfit = Bare | Hacker
 
   type Res = {
     wakenet: bool,     // AFE + WakeNet（内部 SRAM）
@@ -41,7 +45,7 @@ module stackchan {
   // エージェント
   type Source = FromTelegram | FromCron | FromVoice | FromDevice   // FromDevice: 本体で打った頼みごと（返事は画面に出す）
   type TgMsg = Chat | CmdStop | CmdResume
-  type ToolKind = Motion | Photo | Sound | Speak | CronSet | Memory
+  type ToolKind = Motion | Photo | Sound | Speak | CronSet | Memory | WearBare | WearHacker
   type ToolOutcome = TOk | TBadArgs | TUnknown | TDenied | TBusy | TFail | TTimeout
   type Call = { id: int, kind: ToolKind }
   type Entry =
@@ -60,13 +64,14 @@ module stackchan {
   type Phase = Ready | AwaitLlm | Backoff | RunTool | Done
   type FailReason = FTruncated | FRejected | FBadResponse | FRateLimited | FUnreachable | FMaxRounds
   type Result = NoResult | Replied | Failed(FailReason)
+  type Mood = Calm | Thinking | Replying | Sorry   // エージェントの様子。待機中の顔と首の動きを選ぶ
   type Pre = Allow | Block(ToolOutcome)
 
   // 起こった遷移と、その引数（トレースから C で再生するため。C の sc_event_t と同じ形）
   type Event = {
     name: str, ok: bool, battery: Battery, how: AnnounceEnd, msg: TgMsg,
     kind: ToolKind, ran: ToolOutcome, llm: LlmResp,
-    arg: int,   // キーボード: kbDown のマス（0〜15）/ kbMove の向き（dirIndex）/ kbSlide の字数
+    arg: int,   // キーボード: kbDown のマス（0〜15）/ kbMove の向き（dirIndex）/ kbSlide の字数 / kbdSetting の項目
   }
 
   type Agent = {
@@ -91,6 +96,7 @@ module stackchan {
     fired: int, spoken: int, interrupted: int, bannered: int, injected: int, dropped: int,
     inboxDropped: int, pausedDropped: int, lostTurns: int, talkFailed: int, cancelledCalls: int,
     stallAlerts: int,   // セントリーモードで「止まった」と Telegram に知らせた回数
+    saves: int,         // 本体で打った設定を保存した回数（保存するのは kbdItem の項目）
   }
 
   type World = {
@@ -101,6 +107,12 @@ module stackchan {
     // 本体のキーボードが開いているか、何を打っているか
     kbd: Kbd,
     kb: Kb,      // キーボードの中身（spec/kbd.qnt）。閉じているときは空
+    kbdItem: int,   // 打っている設定の項目。閉じたあとも、次に開くまで残る
+    // ホームの入力欄が出ているか、頼みごとの下書き（閉じている間だけ持つ。再起動で消える）
+    field: bool, draft: Kb,
+    // ログと、何ページ前を見ているか（0 がいちばん新しい）。返事の吹き出しの、まだ読んでいないページ数（0 なら出さない）
+    log: LogView, logBack: int, bubble: int,
+    outfit: Outfit,   // 再起動しても残る
     // 起動と保存されている設定
     configured: bool, healthy: bool, bootFailures: int, otaPending: bool, runningNew: bool,
     battery: Battery, timeSynced: bool, cronCount: int,
@@ -125,9 +137,13 @@ module stackchan {
   pure val MAX_INBOX = 4            // エージェントの受信キュー
   pure val MAX_CRON = 16            // 定期実行の数（zclaw CRON_MAX_ENTRIES）
   pure val MAX_ROUNDS = 5           // zclaw MAX_TOOL_ROUNDS
+  pure val MAX_HISTORY = 24         // 会話の履歴がこれ以上なら、次のターンの始めに全部忘れる
   pure val MAX_ATTEMPTS = 3         // zclaw LLM_MAX_RETRIES
   pure val MAX_BOOT_FAILURES = 4    // zclaw MAX_BOOT_FAILURES
   pure val STALL_CHECKS = 5         // セントリーモード: 何回続けて変わらなければ「止まった」か（C は 1 分ごとに比べる）
+  pure val SETTING_ITEMS = 6        // 本体で打てる設定（Wi-Fi の名前とパスワード、Telegram の token と chat ID、Tailscale の鍵、Claude の鍵）
+  pure val LOG_BACK_MAX = 99        // ログをさかのぼれるページ数
+  pure val BUBBLE_MAX = 999         // 吹き出しのページ数
   pure val TG_GUIDE_PAGES = 7       // Telegram の準備の手順のページ数（docs/telegram-setup.html と同じ流れ）
 
   pure val RES_OFF: Res = {
@@ -138,7 +154,7 @@ module stackchan {
   pure val RES_SCREEN_ONLY: Res = { ...RES_OFF, display: true }
   pure val ZERO: Counters = {
     fired: 0, spoken: 0, interrupted: 0, bannered: 0, injected: 0, dropped: 0,
-    inboxDropped: 0, pausedDropped: 0, lostTurns: 0, talkFailed: 0, cancelledCalls: 0, stallAlerts: 0,
+    inboxDropped: 0, pausedDropped: 0, lostTurns: 0, talkFailed: 0, cancelledCalls: 0, stallAlerts: 0, saves: 0,
   }
   pure val AGENT0: Agent = {
     phase: Ready, source: FromTelegram, round: 0, attempt: 0, pending: List(),
@@ -195,7 +211,7 @@ module stackchan {
     })
 
   // 音声（Realtime）に見せるツール
-  pure def voiceOk(k: ToolKind): bool = k == Motion or k == Photo or k == Memory or k == CronSet
+  pure def voiceOk(k: ToolKind): bool = k != Sound and k != Speak
 
   // 実行の前の検査（Allow なら実行してよい）
   pure def precheck(w: World, k: ToolKind, src: Source): Pre =
@@ -225,17 +241,22 @@ module stackchan {
 
   // 首・LED・表情を今どれが動かしているか / 音声に見せるツール
   type Obs = {
-    head: Own, led: Own, face: Own, voiceTools: Set[ToolKind],
+    head: Own, led: Own, face: Own, voiceTools: Set[ToolKind], mood: Mood,
     // キーボードの画面に見えるもの: 16 のマスの字 / 押したキーの中の 5 方向の字 / 光っている所 / ⌫ の長押しで選んだ範囲
-    kbCells: List[str], kbInner: List[str], kbLitCell: int, kbLitInner: int, kbSel: (int, int),
+    kbCells: List[str], kbInner: List[str], kbLitCell: int, kbLitInner: int, kbSel: (int, int), kbCand: List[str],
     kbHints: List[List[str]],   // 英字・数字のモードで、押す前のキーに小さく出す 4 方向の字
+  }
+  pure def moodOf(a: Agent): Mood = match a.phase {
+    | Ready => Calm
+    | Done => if (a.result == Replied) Replying else Sorry
+    | _ => Thinking
   }
   pure def observe(w: World): Obs = {
     head: ownerOf(w.req, Head), led: ownerOf(w.req, Led), face: ownerOf(w.req, Face),
-    voiceTools: KINDS.filter(k => voiceOk(k)),
+    voiceTools: KINDS.filter(k => voiceOk(k)), mood: moodOf(w.ag),
     kbCells: 0.to(15).fold([], (l, c) => l.append(shown(w.kb, c))),
     kbInner: DIRS.foldl([], (l, d) => l.append(inner(w.kb, d))),
-    kbLitCell: litCell(w.kb), kbLitInner: litInner(w.kb), kbSel: selection(w.kb),
+    kbLitCell: litCell(w.kb), kbLitInner: litInner(w.kb), kbSel: selection(w.kb), kbCand: cand(w.kb),
     kbHints: 0.to(15).fold([], (l, c) => l.append([DL, DU, DR, DD].foldl([], (h, d) => h.append(hint(w.kb, c, d))))),
   }
 
@@ -246,8 +267,9 @@ module stackchan {
     name: "init", ok: false, battery: BOk, how: EndDone, msg: Chat, kind: Motion, ran: TOk, llm: RText, arg: 0,
   }
 
-  pure def world0(configured: bool): World = {
-    screen: Boot, onboard: OForm, asleep: false, overlay: false, guide: 0, kbd: KOff, kb: KB_CLOSED,
+  pure def world0(configured: bool, outfit: Outfit): World = {
+    screen: Boot, onboard: OForm, asleep: false, overlay: false, guide: 0, kbd: KOff, kb: KB_CLOSED, kbdItem: 0,
+    field: false, draft: KB_CLOSED, log: LOff, logBack: 0, bubble: 0, outfit: outfit,
     configured: configured, healthy: false, bootFailures: 0, otaPending: false, runningNew: false,
     battery: BOk, timeSynced: false, cronCount: 0,
     wifi: false, internet: false, tailnet: false, remote: false,
@@ -257,11 +279,13 @@ module stackchan {
     ag: AGENT0, execs: List(), nextId: 0, n: ZERO,
   }
 
-  action initWith(configured: bool): bool = moveTo(world0(configured), EV0)
+  action initWorn(configured: bool, outfit: Outfit): bool = moveTo(world0(configured, outfit), EV0)
+  action initWith(configured: bool): bool = initWorn(configured, Bare)
 
   action init = {
     nondet c = Set(true, false).oneOf()
-    initWith(c)
+    nondet o = Set(Bare, Hacker).oneOf()
+    initWorn(c, o)
   }
 
   // ============================================================
@@ -288,7 +312,7 @@ module stackchan {
     val staySentry = m == Sentry and w.mode == Sentry
     {
       ...w,
-      screen: s, mode: m, asleep: asleep, res: r, kbd: k, kb: if (k == KOff) KB_CLOSED else w.kb,
+      screen: s, mode: m, asleep: asleep, res: r, kbd: k, kb: if (k == KOff) KB_CLOSED else w.kb, field: false, log: LOff, logBack: 0,
       req: if (s == Avatar) withStatus else Set(),
       person: w.person and keepTracker,
       talk: if (m == Talk) (if (stayTalk) w.talk else TConnecting) else TNone,
@@ -303,7 +327,7 @@ module stackchan {
   pure def resetAll(w: World, s: Screen): World = {
     val n = w.n
     {
-      ...world0(w.configured),
+      ...world0(w.configured, w.outfit),
       screen: s, res: wantRes(s, Idle, false, KOff),
       bootFailures: w.bootFailures, otaPending: w.otaPending, runningNew: w.runningNew,
       battery: w.battery, cronCount: w.cronCount,
@@ -372,7 +396,7 @@ module stackchan {
   // 初期化（Settings / セーフモードから）。NVS を消す
   pure def canFactoryReset(w: World): bool = (w.screen == Settings or w.screen == SafeMode) and w.kbd == KOff
   pure def fFactoryReset(w: World): World =
-    { ...resetAll({ ...w, configured: false }, Boot), bootFailures: 0, cronCount: 0 }
+    { ...resetAll({ ...w, configured: false, outfit: Bare }, Boot), bootFailures: 0, cronCount: 0 }
 
   pure def canSettingsOpen(w: World): bool = w.screen == Avatar and w.mode == Idle and not(w.asleep) and w.kbd == KOff
   pure def fSettingsOpen(w: World): World = go(w, Settings, Idle, false)
@@ -381,6 +405,10 @@ module stackchan {
   pure def canSettingsReboot(w: World): bool = w.screen == Settings and w.kbd == KOff
   pure def fSettingsReboot(w: World): World =
     { ...resetAll(w, Boot), bootFailures: if (w.healthy) 0 else w.bootFailures }
+
+  // 設定画面で次の服に替える（最後の次は普段の姿）
+  pure def canOutfitNext(w: World): bool = w.screen == Settings and w.kbd == KOff
+  pure def fOutfitNext(w: World): World = { ...w, outfit: if (w.outfit == Bare) Hacker else Bare }
 
   // 更新: 電池が十分で、エージェントが手すきのときだけ
   pure def canOtaStart(w: World): bool = and {
@@ -397,34 +425,57 @@ module stackchan {
   pure def fBatteryTo(w: World, b: Battery): World =
     if (b == BCritical) { ...resetAll(w, PowerOff), battery: b } else { ...w, battery: b }
 
-  // 無操作で画面を消す（Idle のときだけ）。タッチでつける / 写真の確認パネルを閉じる
+  // 無操作で画面を消す（Idle のときだけ）。タッチでつける / 写真の確認パネルを閉じる / 吹き出しを次のページに進める / ホームの入力欄を出す
   pure def canSleep(w: World): bool = w.screen == Avatar and w.mode == Idle and not(w.asleep) and w.kbd == KOff
   pure def fSleep(w: World): World = go(w, Avatar, Idle, true)
-  pure def canTouch(w: World): bool = w.screen == Avatar and (w.asleep or w.overlay)
-  pure def fTouch(w: World): World = if (w.asleep) go(w, Avatar, w.mode, false) else { ...w, overlay: false }
+  pure def canTouch(w: World): bool = w.screen == Avatar and
+    (w.asleep or w.overlay or (w.mode == Idle and w.kbd == KOff and w.log == LOff and w.configured and not(w.field)))
+  pure def fTouch(w: World): World =
+    if (w.asleep) go(w, Avatar, w.mode, false)
+    else if (w.overlay) { ...w, overlay: false }
+    else if (w.bubble > 0) { ...w, bubble: w.bubble - 1 } else { ...w, field: true }
 
-  // 本体のキーボード。設定の項目は初期設定の入力待ちと設定画面で、頼みごとはホームで打つ。
+  // ログ。隅のマークの長押しで開く。重ねて出すだけなので、エージェントはそのまま進む
+  pure def canLogOpen(w: World): bool =
+    w.screen == Avatar and w.mode == Idle and not(w.asleep) and w.kbd == KOff and w.log == LOff
+  pure def fLogOpen(w: World): World = { ...w, log: LBrief, field: false }
+  pure def canLogSwitch(w: World): bool = w.log != LOff
+  pure def fLogSwitch(w: World): World = { ...w, log: if (w.log == LBrief) LAll else LBrief, logBack: 0 }
+  // d は、1 で 1 ページ古いほうへ、-1 で新しいほうへ
+  pure def canLogScroll(w: World, d: int): bool =
+    w.log != LOff and (d == 1 or d == -1) and w.logBack + d >= 0 and w.logBack + d <= LOG_BACK_MAX
+  pure def fLogScroll(w: World, d: int): World = { ...w, logBack: w.logBack + d }
+  pure def canLogClose(w: World): bool = w.log != LOff
+  pure def fLogClose(w: World): World = { ...w, log: LOff, logBack: 0 }
+
+  // 本体への返事が届いた。ホームに戻るまで残る
+  pure def canBubbleShow(w: World, n: int): bool = agentActive(w) and n >= 1 and n <= BUBBLE_MAX
+  pure def fBubbleShow(w: World, n: int): World = { ...w, bubble: n, field: false }
+
+  // 本体のキーボード。設定の項目は初期設定の入力待ちと設定画面で、頼みごとはホームの入力欄から打つ。
   // 打っている途中の字を消さないように、打っている間は通知・消灯・画面の切り替えを待たせる
-  pure def canKbdSetting(w: World): bool =
-    w.kbd == KOff and ((w.screen == Onboarding and w.onboard == OForm) or w.screen == Settings)
-  pure def fKbdSetting(w: World): World = { ...w, kbd: KSetting, kb: kbStart(MAlpha) }   // 鍵や token は英字から
-  pure def canKbdAsk(w: World): bool = and {
-    w.kbd == KOff, w.configured, w.screen == Avatar, w.mode == Idle, not(w.asleep), not(w.overlay),
-  }
-  pure def fKbdAsk(w: World): World = { ...goK(w, Avatar, Idle, false, KAsk), kb: kbStart(MKana) }
+  pure def canKbdSetting(w: World, idx: int): bool =
+    idx >= 0 and idx < SETTING_ITEMS and w.kbd == KOff and ((w.screen == Onboarding and w.onboard == OForm) or w.screen == Settings)
+  pure def fKbdSetting(w: World, idx: int): World = { ...w, kbd: KSetting, kbdItem: idx, kb: kbStart(MAlpha) }   // 鍵や token は英字から
+  pure def canKbdAsk(w: World): bool = w.field
+  pure def fKbdAsk(w: World): World = { ...goK(w, Avatar, Idle, false, KAsk), kb: w.draft, draft: KB_CLOSED }   // 下書きの続きから
   // 閉じると、打った字も押している途中の操作も捨てる
   pure def closeKbd(w: World): World =
     if (w.kbd == KAsk) go(w, Avatar, Idle, false) else { ...w, kbd: KOff, kb: KB_CLOSED }
-  pure def canKbdCancel(w: World): bool = w.kbd != KOff
-  pure def fKbdCancel(w: World): World = closeKbd(w)
-  // 決定（読みがないときに確定のキーを離す）。頼みごとは受信キューに入れる。
+  // 送らずに閉じる（▽。キーボードに 1 分さわらないとき）。頼みごとは、押している途中の操作のほかを下書きに残して入力欄に戻る。
+  // キーボードが開いていなければ、入力欄を消す（5 秒さわらないとき）
+  pure def canKbdCancel(w: World): bool = w.kbd != KOff or w.field
+  pure def fKbdCancel(w: World): World =
+    if (w.kbd == KAsk) { ...closeKbd(w), field: w.bubble == 0, draft: { ...w.kb, press: PNone } }
+    else if (w.kbd == KSetting) closeKbd(w) else { ...w, field: false }
+  // 決定（読みがないときに確定のキーを離す）。頼みごとは受信キューに入れる。設定は、空でなければ保存する。
   // 空の頼みごと・受信キューがいっぱい・止められているときは決定しない（字は残る）
   pure def canKbdSubmit(w: World): bool =
     w.kbd == KSetting or
     (w.kbd == KAsk and w.kb.text.length() > 0 and not(w.ag.paused) and w.ag.inbox.length() < MAX_INBOX)
   pure def fKbdSubmit(w: World): World =
     if (w.kbd == KAsk) { ...closeKbd(w), ag: { ...w.ag, inbox: w.ag.inbox.append(FromDevice) } }
-    else closeKbd(w)
+    else { ...closeKbd(w), n: { ...w.n, saves: w.n.saves + (if (w.kb.text.length() > 0) 1 else 0) } }
 
   // 指の出来事（キーボードが開いているときだけ。指は 1 本だけ見る）
   pure def canKbDown(w: World, cell: int): bool = w.kbd != KOff and w.kb.press == PNone and cell >= 0 and cell < 16
@@ -568,6 +619,8 @@ module stackchan {
       | CronSet => { ...w, cronCount: w.cronCount + 1 }
       | Sound => w
       | Memory => w
+      | WearBare => { ...w, outfit: Bare }
+      | WearHacker => { ...w, outfit: Hacker }
     }
 
   pure def logExec(w: World, c: Call, o: ToolOutcome, src: Source): World =
@@ -655,11 +708,12 @@ module stackchan {
     agentActive(w) and w.ag.phase == Ready and w.ag.inbox.length() > 0
   pure def fAgentStart(w: World): World = {
     val a = w.ag
+    val h = if (a.history.length() >= MAX_HISTORY) List() else a.history
     { ...w, ag: {
       ...a,
       phase: AwaitLlm, source: a.inbox.head(), inbox: a.inbox.tail(),
       round: 1, attempt: 1, pending: List(),
-      turnStart: a.history.length(), history: a.history.append(EUser),
+      turnStart: h.length(), history: h.append(EUser),
       replies: 0, result: NoResult,
     } }
   }
@@ -739,12 +793,18 @@ module stackchan {
   action settingsOpen = all { canSettingsOpen(w), moveTo(fSettingsOpen(w), { ...EV0, name: "settingsOpen" }) }
   action settingsClose = all { canSettingsClose(w), moveTo(fSettingsClose(w), { ...EV0, name: "settingsClose" }) }
   action settingsReboot = all { canSettingsReboot(w), moveTo(fSettingsReboot(w), { ...EV0, name: "settingsReboot" }) }
+  action outfitNext = all { canOutfitNext(w), moveTo(fOutfitNext(w), { ...EV0, name: "outfitNext" }) }
+  action logOpen = all { canLogOpen(w), moveTo(fLogOpen(w), { ...EV0, name: "logOpen" }) }
+  action logSwitch = all { canLogSwitch(w), moveTo(fLogSwitch(w), { ...EV0, name: "logSwitch" }) }
+  action logScroll(d: int): bool = all { canLogScroll(w, d), moveTo(fLogScroll(w, d), { ...EV0, name: "logScroll", arg: d }) }
+  action logClose = all { canLogClose(w), moveTo(fLogClose(w), { ...EV0, name: "logClose" }) }
+  action bubbleShow(n: int): bool = all { canBubbleShow(w, n), moveTo(fBubbleShow(w, n), { ...EV0, name: "bubbleShow", arg: n }) }
   action otaStart = all { canOtaStart(w), moveTo(fOtaStart(w), { ...EV0, name: "otaStart" }) }
   action otaDone(ok: bool): bool = all { canOtaDone(w), moveTo(fOtaDone(w, ok), { ...EV0, name: "otaDone", ok: ok }) }
   action batteryTo(b: Battery): bool = all { canBatteryTo(w, b), moveTo(fBatteryTo(w, b), { ...EV0, name: "batteryTo", battery: b }) }
   action sleep = all { canSleep(w), moveTo(fSleep(w), { ...EV0, name: "sleep" }) }
   action touch = all { canTouch(w), moveTo(fTouch(w), { ...EV0, name: "touch" }) }
-  action kbdSetting = all { canKbdSetting(w), moveTo(fKbdSetting(w), { ...EV0, name: "kbdSetting" }) }
+  action kbdSetting(idx: int): bool = all { canKbdSetting(w, idx), moveTo(fKbdSetting(w, idx), { ...EV0, name: "kbdSetting", arg: idx }) }
   action kbdAsk = all { canKbdAsk(w), moveTo(fKbdAsk(w), { ...EV0, name: "kbdAsk" }) }
   action kbdCancel = all { canKbdCancel(w), moveTo(fKbdCancel(w), { ...EV0, name: "kbdCancel" }) }
   action kbDown(cell: int): bool = all { canKbDown(w, cell), moveTo(fKbDown(w, cell), { ...EV0, name: "kbDown", arg: cell }) }
@@ -796,7 +856,7 @@ module stackchan {
   action finish = all { canFinish(w), moveTo(fFinish(w), { ...EV0, name: "finish" }) }
 
   // ---------- シミュレーターの 1 歩（どれか 1 つ） ----------
-  pure val KINDS = Set(Motion, Photo, Sound, Speak, CronSet, Memory)
+  pure val KINDS = Set(Motion, Photo, Sound, Speak, CronSet, Memory, WearBare, WearHacker)
   pure val RAN = Set(TOk, TBadArgs, TUnknown, TFail, TTimeout)
 
   // 引数を選ぶ値（nondet）は、使う動作ごとの塊に分ける。1 つの塊に全部まとめると、
@@ -807,6 +867,9 @@ module stackchan {
     nondet slide = (-3).to(3).oneOf()
     any { kbDown(cell), kbMove(d), kbSlide(slide) }
   }
+  action stepLog = { nondet d = Set(-1, 1).oneOf() logScroll(d) }
+  action stepBubble = { nondet n = 1.to(3).oneOf() bubbleShow(n) }
+  action stepItem = { nondet idx = 0.to(SETTING_ITEMS - 1).oneOf() kbdSetting(idx) }
   action stepParam = {
     nondet ok = Set(true, false).oneOf()
     nondet b = Set(BOk, BLow, BCritical).oneOf()
@@ -828,14 +891,14 @@ module stackchan {
 
   action step = any {
     powerOn, bootDone, markHealthy, crash, onboardSubmit, onboardRetry, onboardSkip, guideNext, guidePrev,
-    safeRetry, factoryReset, settingsOpen, settingsClose, settingsReboot, otaStart, sleep, touch,
-    kbdSetting, kbdAsk, kbdCancel, kbHold, kbUp,
+    safeRetry, factoryReset, settingsOpen, settingsClose, settingsReboot, outfitNext, otaStart, sleep, touch,
+    kbdAsk, kbdCancel, kbHold, kbUp,
     wifiUp, wifiDown, internetUp, internetDown, tailnetUp, tailnetDown,
     remoteConnect, remoteDisconnect, remoteCmd, remoteRelease, ntpSync, sentryStart, sentryStop,
     wake, talkConnected, talkConnectFail, userSpoke, responseDone, bargeIn, talkEnd, talkDrop,
     personFound, personLost, beatOn, beatOff, toolLeaseExpire,
     cronFire, agentStart, backoffElapsed, finish,
-    stepKb, stepParam,
+    logOpen, logSwitch, logClose, stepKb, stepItem, stepLog, stepBubble, stepParam,
   }
 
   // ============================================================
@@ -889,6 +952,16 @@ module stackchan {
     w.kbd == KAsk implies (w.screen == Avatar and w.mode == Idle and not(w.asleep) and w.configured),
   }
   val kbConsistent = kbOk(w.kb) and (w.kbd == KOff implies w.kb == KB_CLOSED)
+  val fieldOnlyHome = w.field implies and {
+    w.screen == Avatar, w.mode == Idle, w.kbd == KOff, w.configured, not(w.asleep), not(w.overlay),
+    w.log == LOff, w.bubble == 0,
+  }
+  val logOnlyHome = and {
+    w.log != LOff implies (w.screen == Avatar and w.mode == Idle and w.kbd == KOff and not(w.asleep)),
+    w.logBack >= 0, w.logBack <= LOG_BACK_MAX, w.log == LOff implies w.logBack == 0,
+  }
+  val bubbleOk = w.bubble >= 0 and w.bubble <= BUBBLE_MAX and (w.bubble > 0 implies w.configured)
+  val draftOk = kbOk(w.draft) and w.draft.press == PNone and (w.kbd == KAsk implies w.draft == KB_CLOSED)
   val headStillWhileTyping = w.kbd != KOff implies w.req.forall(r => r._1 == Head implies r._2 == Remote)
   // --- セントリーモード ---
   val cameraOneOwner = not(w.res.tracker and w.res.camera)
@@ -963,7 +1036,7 @@ module stackchan {
   val safety = and {
     resMatchesTable, sramExclusive, modesOnlyOnHome, talkPhaseMatchesMode, realtimeNeedsNet,
     awakeWhenSpeaking, quietOffHome, powerOffIsOff, netLayered,
-    reqSourcesAlive, statusShown, personOnlyWhenTracking, overlayOnlyHome, guideOnlyInForm, kbdWhereAllowed, kbConsistent, headStillWhileTyping,
+    reqSourcesAlive, statusShown, personOnlyWhenTracking, overlayOnlyHome, guideOnlyInForm, kbdWhereAllowed, kbConsistent, fieldOnlyHome, logOnlyHome, bubbleOk, draftOk, headStillWhileTyping,
     cameraOneOwner, sentryHeadOnlyPhone, sentryCountOk,
     noticeConserved, queueBounded,
     toolUsePaired, pendingIsExactlyUnanswered, resultAfterUse, noSilentToolFailure,

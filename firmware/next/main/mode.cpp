@@ -7,6 +7,10 @@ static sc_world_t s_w;
 static sc_res_t s_on;  // 今つけている資源（起動したときは全部切れている）
 static int s_owner[SC_CH_COUNT] = {SC_NO_OWNER, SC_NO_OWNER, SC_NO_OWNER};
 
+static sc_outfit_t s_outfit;   // 今、顔に着せている服（起動したときは普段の姿）
+static sc_mood_t s_mood;   // 今、顔と首に出している様子（起動したときは Calm）
+static_assert(MOOD_CALM == (int)SC_CALM && MOOD_SORRY == (int)SC_SORRY, "MotionMood は Mood と同じ並び");
+
 static_assert(DRIVER_REMOTE == SC_SRC_REMOTE + 1 && DRIVER_BEAT == SC_SRC_BEAT + 1, "RobotDriver は ReqSrc と同じ並び");
 
 // 今の状態 s_w に合わせて、資源と首・LED・表情を切り替える。
@@ -40,11 +44,16 @@ static void sync() {
         robot_give((RobotPart)ch, o == SC_NO_OWNER ? DRIVER_NONE : (RobotDriver)(o + 1));
         s_owner[ch] = o;
     }
+    sc_mood_t mood = sc_mood(&s_w.ag);
+    if (mood != s_mood) robot_mood((MotionMood)mood);
+    s_mood = mood;
+    if (s_w.outfit != s_outfit) robot_wear(s_w.outfit == SC_HACKER);
+    s_outfit = s_w.outfit;
     if (camera_started) robot_head_home();   // 見張りは、待機の動きの途中の向きではなく、スマホで決めた向きから始める
 }
 
-void mode_init(bool configured) {
-    sc_init(&s_w, configured);
+void mode_init(bool configured, sc_outfit_t outfit) {
+    sc_init(&s_w, configured, outfit);
     sync();
 }
 
@@ -56,4 +65,5 @@ sc_err_t mode_post(const sc_event_t *e) {
     return err;
 }
 
+sc_kb_t *mode_kb() { return &s_w.kb; }
 const sc_world_t *mode_world() { return &s_w; }

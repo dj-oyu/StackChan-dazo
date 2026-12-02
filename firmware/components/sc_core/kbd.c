@@ -3,8 +3,6 @@
 #include <string.h>
 #include "kbd.h"
 
-static const char CAND[] = "漢字";   // 変換して確定した候補の始めの値（仕様の CAND）。本体では skk_core の候補が入る
-
 static const struct { sc_key_kind_t kind; int8_t group; } LAYOUT[SC_KB_CELLS] = {
     {SC_KEY_CHARS, 0}, {SC_KEY_CHARS, 1}, {SC_KEY_CHARS, 2}, {SC_KEY_BS, -1},
     {SC_KEY_CHARS, 3}, {SC_KEY_CHARS, 4}, {SC_KEY_CHARS, 5}, {SC_KEY_SPACE, -1},
@@ -94,7 +92,6 @@ static void char_at(const char *buf, int32_t idx, char out[5]) {
 void sc_kb_start(sc_kb_t *kb, sc_layer_t m) {
     memset(kb, 0, sizeof *kb);
     kb->mode = m;
-    strcpy(kb->cand, CAND);
 }
 const char *sc_kb_char_at(sc_layer_t m, int32_t group, sc_dir_t d) {
     return m == SC_MKANA ? KANA[group][d] : m == SC_MALPHA ? ALPHA[group][d] : DIGIT[group][d];
@@ -130,6 +127,26 @@ static void pre_push(sc_kb_t *kb, const char *c) {
     kb->pre_len++;
 }
 
+// ---------- 変換の候補 ----------
+int32_t sc_kb_stem(const sc_kb_t *kb) { return kb->okuri > 0 ? off(kb->pre, kb->okuri) : kb->pre_bytes; }
+void sc_kb_offer(sc_kb_t *kb, const char *word, int32_t bytes, int32_t n) {
+    if (!kb->conv) return;
+    const char *rest = kb->pre + sc_kb_stem(kb);
+    size_t rest_bytes = strlen(rest) + 1;
+    kb->cand_n = n + 1;
+    if (kb->sel >= n || (size_t)bytes + rest_bytes > sizeof kb->cand) return;   // 読みのまま
+    memcpy(kb->cand, word, (size_t)bytes);
+    memcpy(kb->cand + bytes, rest, rest_bytes);
+}
+// 変換を始める・やめる・候補を替える。次に sc_kb_offer で候補をもらうまでは、読みのまま
+static void set_conv(sc_kb_t *kb, bool conv, int32_t sel) {
+    kb->conv = conv;
+    kb->sel = sel;
+    if (!conv) kb->okuri = 0;
+    kb->cand_n = 1;
+    strcpy(kb->cand, conv ? kb->pre : "");
+}
+
 // ---------- 文字を打つ ----------
 static void commit(sc_kb_t *kb) {
     const char *add = kb->conv ? kb->cand : kb->pre;
@@ -137,7 +154,7 @@ static void commit(sc_kb_t *kb) {
     if (kb->text_len + n > SC_KB_TEXT_MAX) return;   // あふれるときは確定しない（読みは残る）
     insert_at(kb, add, n);
     pre_clear(kb);
-    kb->okuri = kb->conv = false;
+    set_conv(kb, false, 0);
 }
 
 static void type_char(sc_kb_t *kb, const char *c) {
@@ -150,17 +167,17 @@ static void type_char(sc_kb_t *kb, const char *c) {
         pre_push(kb, c);
     } else if (kb->pre_len < SC_KB_PRE_MAX) {
         pre_push(kb, c);
-        kb->conv = kb->okuri;                // 送りがなの 1 字目で変換が始まる
+        if (kb->okuri > 0) set_conv(kb, true, 0);   // 送りがなの 1 字目で変換が始まる
     }
 }
 
 static void backspace(sc_kb_t *kb) {
-    if (kb->conv) kb->conv = kb->okuri = false;
+    if (kb->conv) set_conv(kb, false, 0);
     else if (kb->pre_len > 0) {
         kb->pre_bytes = off(kb->pre, kb->pre_len - 1);
         kb->pre[kb->pre_bytes] = 0;
         kb->pre_len--;
-        kb->okuri = false;
+        kb->okuri = 0;
     } else if (kb->cur > 0) {
         remove_range(kb, kb->cur - 1, kb->cur);
         kb->cur--;
@@ -169,11 +186,12 @@ static void backspace(sc_kb_t *kb) {
 
 static void mark(sc_kb_t *kb) {
     char c[5];
-    if (kb->conv) return;
+    if (kb->conv && kb->okuri == 0) return;
     if (kb->pre_len > 0) {
         char_at(kb->pre, kb->pre_len - 1, c);
         const char *m = mark_of(c);
         if (m) replace_char(kb->pre, &kb->pre_bytes, kb->pre_len - 1, m);
+        if (m && kb->conv) set_conv(kb, true, 0);   // 変換中は送りがなだけを変え、最初の候補に戻す
     } else if (kb->cur > 0) {
         char_at(kb->text, kb->cur - 1, c);
         const char *m = mark_of(c);
@@ -182,8 +200,12 @@ static void mark(sc_kb_t *kb) {
 }
 
 static void space_key(sc_kb_t *kb, sc_dir_t d) {
-    if (d == SC_DU && !kb->conv) kb->okuri = true;
-    else if (d == SC_DC) kb->conv = true;
+    if (d == SC_DU && !kb->conv) kb->okuri = kb->pre_len;
+    else if (d == SC_DC && kb->conv) set_conv(kb, true, (kb->sel + 1) % kb->cand_n);
+    else if (d == SC_DC) {
+        kb->okuri = 0;   // 送りがなを打たずに変換したら、送りがななし
+        set_conv(kb, true, 0);
+    }
 }
 
 // ---------- 指の出来事 ----------

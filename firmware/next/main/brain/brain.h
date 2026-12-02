@@ -1,0 +1,18 @@
+// エージェント: Telegram と本体のキーボードからの頼みごとに、Claude（zclaw の通信）で答える。
+// 状態を進めるのは仕様（sc_core）。ここは、今の状態で次に起きることを調べ、イベントにして渡すだけ。
+// 通信は別のタスクでし、ほかは主のタスクだけが呼ぶ
+#pragma once
+#include "sc_core.h"
+
+struct BrainPorts {
+    void (*post)(const sc_event_t *e);      // イベントをすぐ反映する（戻ったときには状態が進んでいる）
+    const char *(*motion_name)(int i);      // 頼める動きの名前。なければ nullptr
+    void (*play)(int i);                    // その動きをする
+    void (*show)(const char *text);         // 本体への返事を画面に出す
+};
+
+void brain_init(const BrainPorts &ports);
+// 主のタスクから呼び続ける。w は今の状態
+void brain_tick(const sc_world_t *w);
+// 本体のキーボードで打った文（受信キューに入った直後に呼ぶ）
+void brain_typed(const char *text);

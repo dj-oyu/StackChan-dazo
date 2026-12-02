@@ -6,8 +6,8 @@ C の中心部 [`components/sc_core`](../components/sc_core) は、この仕様�
 
 | ファイル | 中身 |
 |---|---|
-| [stackchan.qnt](stackchan.qnt) | 状態 `w`（1 つの記録）、方針の純粋な関数、遷移 55 個（`canX` と `fX` の組）、不変条件 32 個 |
-| [stackchan_test.qnt](stackchan_test.qnt) | シナリオのテスト 57 本（成功の経路と、失敗のそれぞれの経路） |
+| [stackchan.qnt](stackchan.qnt) | 状態 `w`（1 つの記録）、方針の純粋な関数、遷移 72 個（`canX` と `fX` の組）、不変条件 42 個 |
+| [stackchan_test.qnt](stackchan_test.qnt) | シナリオのテスト 137 本（成功の経路と、失敗のそれぞれの経路） |
 | [../components/sc_core](../components/sc_core) | C の実装（`sc_can()` / `sc_apply()`）。入出力も ESP-IDF への依存もない |
 | [../test/host](../test/host) | PC 上のテスト。Quint のトレースを C で 1 歩ずつ再生して、状態が一致するかを比べる。顔と首の動き（`next/main/robot/motion.cpp`）のテストもある |
 | [../next](../next) と [../test/qemu](../test/qemu) | 新しいファームと、QEMU（ESP32-S3）上のテスト。同じトレースを UART で流し、状態と資源の切り替えを比べる |
@@ -44,7 +44,7 @@ bash firmware/test/host/run.sh
 
 | 区分 | 状態 |
 |---|---|
-| 画面 | Boot / Onboarding（入力 → 確認中 → 失敗。入力の間は Telegram の手順のページ `guide`）/ Avatar（ホーム）/ Settings / Updating / SafeMode / PowerOff。画面が消えているか（`asleep`）、写真の確認パネルが出ているか（`overlay`） |
+| 画面 | Boot / Onboarding（入力 → 確認中 → 失敗。入力の間は Telegram の手順のページ `guide`）/ Avatar（ホーム）/ Settings / Updating / SafeMode / PowerOff。画面が消えているか（`asleep`）、ログの見え方（`log`・`logBack`）、返事の吹き出しの残りのページ（`bubble`）、写真の確認パネルが出ているか（`overlay`） |
 | 起動と保存されている設定 | 設定済みか、起動が安定したか、起動直後の失敗の数（4 回でセーフモード）、更新の確定待ち、新しいファームか、電池（Ok / Low / Critical）、時刻合わせ済みか、定期実行の数 |
 | 通信 | Wi-Fi ⊃ インターネット ⊃ Tailscale ⊃ アプリの遠隔操作 |
 | モード | Idle / Talk / Announce |
@@ -69,7 +69,7 @@ bash firmware/test/host/run.sh
 
 実行してよいかは `precheck()` の表 1 つで決まり、Telegram・cron・音声の 3 つで共通です。
 
-## 不変条件（32 個、`safety` にまとめてある）
+## 不変条件（42 個、`safety` にまとめてある）
 
 | 区分 | 確かめていること |
 |---|---|
@@ -104,9 +104,14 @@ bash firmware/test/host/run.sh
 
 使われていない static 関数は、コンパイラーが止めます（`-Wall -Werror`）。
 
+## エージェントの様子と、会話の履歴
+
+- **様子（`Obs.mood`）**: エージェントの状態から計算するだけの値で、待機中の顔と首の動きを選びます。考えている・送り直しを待っている・ツールを使っている間は `Thinking`、返事ができたら `Replying`、失敗したら `Sorry`、それ以外は `Calm` です。首・LED・表情の持ち主は変わりません。
+- **会話の履歴（`MAX_HISTORY` = 24）**: ターンを始めるときに 24 件以上たまっていたら、全部忘れて始めます。返ってきた thinking は、同じ会話の中でそのまま送り返す決まりなので、古いものだけを消すことはできません。1 ターンで増えるのは最大 21 件なので、C の容量 64 を超えることはありません（コンパイルのときに確かめます）。
+- **ツールの実行の記録（`execs`）**: 仕様は全部残し、C は新しい 64 件だけを残します。仕様のトレースは 64 件より短いので、比べても差は出ません。この違いは、`replay.py` の `long_run`（ツールを使う会話を 100 回続ける）で確かめます。
+
 ## まだ仕様にないもの（ここを足すときも、テストから）
 
-- 会話の履歴の上限と古いものの削除。zclaw の `MAX_HISTORY_TURNS`。C は容量 64 を超えると `SC_ERR_CAPACITY` で断ります
 - Onboarding の入力項目ごとの検証と、Settings の各画面。画面の中の操作で、状態には効かないものは書いていません
 - 時間。タイムアウトや期限は「起こった」というイベントとして扱い、何秒かは書いていません
 - 「いつか必ずそうなる」という性質（キューの通知はいつか読み上げられる、など）。いまは上限の不変条件で代わりにしています

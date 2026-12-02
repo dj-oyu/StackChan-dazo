@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "devices/devices.h"
+#include "esp_heap_caps.h"
 #include "esp_http_server.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -84,15 +85,17 @@ static esp_err_t stream(httpd_req_t *r) {
         httpd_resp_set_status(r, "503 Busy");
         return httpd_resp_sendstr(r, "ほかの人が見ています");
     }
+    static uint8_t *jpg;   // 見るのは 1 人ずつなので、1 つを使い回す
+    if (!jpg) jpg = (uint8_t *)heap_caps_malloc(kJpegMax, MALLOC_CAP_SPIRAM);
+    if (!jpg) return ESP_FAIL;
     s_viewing = true;
     post(SC_EV_REMOTE_CONNECT, 0);
     httpd_resp_set_type(r, "multipart/x-mixed-replace;boundary=frame");
     esp_err_t err = ESP_OK;
     while (err == ESP_OK) {
         int64_t start = esp_timer_get_time();
-        uint8_t *jpg = nullptr;
-        size_t len = 0;
-        if (!devices_camera_jpeg(&jpg, &len)) {   // 見張っていないとき（カメラが切れている）は待つ
+        size_t len = devices_camera_jpeg(jpg);
+        if (!len) {   // 見張っていないとき（カメラが切れている）は待つ
             vTaskDelay(pdMS_TO_TICKS(500));
             err = httpd_resp_send_chunk(r, "\r\n", 2);   // 切れたことに気づくため
             continue;
@@ -101,7 +104,6 @@ static esp_err_t stream(httpd_req_t *r) {
         int n = snprintf(hdr, sizeof hdr, "\r\n--frame\r\nContent-Type: image/jpeg\r\nContent-Length: %u\r\n\r\n", (unsigned)len);
         err = httpd_resp_send_chunk(r, hdr, n);
         if (err == ESP_OK) err = httpd_resp_send_chunk(r, (const char *)jpg, len);
-        free(jpg);
         int rest = kFrameMs - (int)((esp_timer_get_time() - start) / 1000);   // 間に合わなければ、待たずに次を撮る
         if (rest > 0) vTaskDelay(pdMS_TO_TICKS(rest));
     }

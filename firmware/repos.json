@@ -29,5 +29,21 @@
         "url": "https://github.com/espressif/esp-now.git",
         "path": "components/esp-now",
         "branch": "c33383de97f3ed2fc52117f5ef04f71990432e5d"
+    },
+    {
+        "url": "https://github.com/tnm/zclaw.git",
+        "path": "next/zclaw",
+        "branch": "e3ad271244c1f2e01f4df6e81c2bab346e95d1b1",
+        "patch": "patches/zclaw.patch"
+    },
+    {
+        "url": "https://github.com/dj-oyu/cardputer-adv-pocketjs.git",
+        "path": "next/skk",
+        "branch": "c59276df6ec15e58a865981e34674e4c3c65cb38"
+    },
+    {
+        "url": "https://github.com/dj-oyu/esp32p4-mqjs.git",
+        "path": "next/skk_prep",
+        "branch": "a901d0e685dbc4cf48c505dabeaeb46532cc8679"
     }
 ]

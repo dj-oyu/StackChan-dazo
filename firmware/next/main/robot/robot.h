@@ -1,5 +1,6 @@
 // 首・LED・表情と、それを動かすもの（§15.1 robot/）。首と 3D の顔は、1 つの動き（motion.h）から動かす。ほかは空実装
 #pragma once
+#include "robot/motion.h"
 
 enum RobotPart { ROBOT_HEAD, ROBOT_LED, ROBOT_FACE };
 // 部位を動かしてよい相手。仕様の ReqSrc と同じ並び（mode が対応させる）
@@ -9,6 +10,10 @@ void robot_tracker(bool on);
 void robot_idle_motion(bool on);
 void robot_beat(bool on);
 void robot_give(RobotPart part, RobotDriver driver);
+void robot_mood(MotionMood mood);   // エージェントの様子を、待機の動きに出す
+void robot_play(int i);             // エージェントに頼まれた動き（motion_name の番号）を 1 回する
+void robot_wear(bool hood);          // 服装（普段の姿か、ハッカーの服）
+bool robot_acting();                // 頼まれた動きの途中か
 // 遠隔操作で首を少し動かす（1 上 2 下 3 左 4 右）。首の持ち主が Remote のときだけ
 void robot_head_nudge(int dir);
 // 首を、スマホで最後に決めた向きに戻す（見張りを始めるとき）

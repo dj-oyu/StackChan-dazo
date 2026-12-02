@@ -15,9 +15,14 @@ struct NetConfig {
 
 // NVS から読む。Wi-Fi の名前があれば true（＝設定済み）
 bool net_load_config(NetConfig *c);
-// USB の口の 1 行「cfg <key> <value>」で NVS に書く（key は wifi_ssid / wifi_pass / tg_token / tg_chat / ts_key）。
-// 値はログに出さない。書いたら再起動で効く
+// USB の口の 1 行「cfg <key> <value>」で NVS に書く（key は wifi_ssid / wifi_pass / tg_token / tg_chat / ts_key / llm_key）。
+// 値も長さもログに出さない。長すぎる値は書かない。書いたら再起動で効く
 bool net_save_config(const char *key, const char *value);
+extern const char *const kConfigKeys[SC_SETTING_ITEMS];   // 本体で打てる設定の key。並びは ui.cpp の kItems と同じ
+bool net_has_config(const NetConfig *c, int item);
+// 服装。保存したものがないか、知らない番号なら普段の姿（net_load_config のあとに呼ぶ）
+sc_outfit_t net_load_outfit();
+void net_save_outfit(sc_outfit_t outfit);   // できなければログに出す
 const NetConfig *net_config();
 const char *net_url();   // 本体のページの URL（http://<IP>/）。IP が取れる前は空   // net_start に渡した設定（Telegram が使う）
 // Wi-Fi につなぎ続ける（切れたらつなぎ直す）。つながった・切れたを post する
@@ -29,4 +34,5 @@ void net_web_start(net_post_fn post, net_state_fn state);
 void net_tailnet_start();
 bool net_tailnet_up();   // いま tailnet につながっているか
 // Telegram に写真つきで知らせる（別タスクで送る。失敗はログに出すだけ）
-void net_tg_send_photo(const char *caption);
+void net_tg_start();   // 写真を送るタスクを作る（1 回だけ）
+void net_tg_send_photo(const char *caption);   // caption は消えない文字列にする（あとで送る）

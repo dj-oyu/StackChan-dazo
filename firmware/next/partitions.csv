@@ -3,3 +3,5 @@
 nvs,      data, nvs,     0x9000,  0x4000
 phy_init, data, phy,     0xf000,  0x1000
 factory,  app,  factory, 0x20000, 6M
+# かな漢字変換の辞書（next/dict.ps1 で書く）。アプリとは別に配るので、アプリには入れない。空でも動く（かなのまま打てる）
+skk_dict, data, 0x40,    0x620000, 2M

@@ -1,0 +1,234 @@
+diff --git a/main/config.h b/main/config.h
+index 17eddb5..6a6b55e 100644
+--- a/main/config.h
++++ b/main/config.h
+@@ -6,7 +6,7 @@
+ // -----------------------------------------------------------------------------
+ #define LLM_REQUEST_BUF_SIZE    12288   // 12KB for outgoing JSON
+ #define LLM_RESPONSE_BUF_SIZE   16384   // 16KB for incoming JSON
+-#define CHANNEL_RX_BUF_SIZE     512     // Input line buffer
++#define CHANNEL_RX_BUF_SIZE     1536    // Input line buffer
+ #define CHANNEL_TX_BUF_SIZE     1024    // Output response buffer for serial/web relay
+ #define TOOL_RESULT_BUF_SIZE    512     // Tool execution result
+ 
+@@ -55,7 +55,7 @@ typedef enum {
+ // Loopback default is mainly a placeholder for provisioning/runtime override.
+ #define LLM_API_URL_OLLAMA      "http://127.0.0.1:11434/v1/chat/completions"
+ 
+-#define LLM_DEFAULT_MODEL_ANTHROPIC   "claude-sonnet-4-6"
++#define LLM_DEFAULT_MODEL_ANTHROPIC   "claude-opus-5-5"
+ #define LLM_DEFAULT_MODEL_OPENAI      "gpt-5.4"
+ #define LLM_DEFAULT_MODEL_OPENROUTER  "openrouter/auto"
+ #define LLM_DEFAULT_MODEL_OLLAMA      "qwen3:8b"
+@@ -66,7 +66,7 @@ typedef enum {
+ 
+ #define LLM_MAX_TOKENS          1024
+ #define HTTP_TIMEOUT_MS         30000   // 30 seconds for API calls
+-#define LLM_HTTP_TIMEOUT_MS     20000   // 20 seconds for LLM API calls
++#define LLM_HTTP_TIMEOUT_MS     120000  // 2 minutes for LLM API calls
+ #define LLM_MAX_RETRIES         3       // Max LLM attempts per round (including first attempt)
+ #define LLM_RETRY_BASE_MS       2000    // Initial retry delay after a failed LLM call
+ #define LLM_RETRY_MAX_MS        10000   // Maximum exponential retry delay
+diff --git a/main/llm.c b/main/llm.c
+index 6c81b9c..ebd9b44 100644
+--- a/main/llm.c
++++ b/main/llm.c
+@@ -31,6 +31,12 @@ static llm_backend_t s_backend = LLM_BACKEND_OPENAI;
+ static char s_api_key[LLM_API_KEY_BUF_SIZE] = {0};
+ static char s_model[64] = {0};
+ static char s_api_url_override[192] = {0};
++static int s_last_status = -1;
++
++int llm_last_status(void)
++{
++    return s_last_status;
++}
+ 
+ static bool llm_backend_requires_api_key(llm_backend_t backend)
+ {
+@@ -626,6 +632,7 @@ esp_err_t llm_request(const char *request_json, char *response_buf, size_t respo
+     }
+ 
+     response_buf[0] = '\0';
++    s_last_status = -1;
+ 
+ #if CONFIG_ZCLAW_EMULATOR_LIVE_LLM
+     // In emulator bridge mode, delegate HTTPS API calls to a host-side proxy.
+@@ -704,7 +711,8 @@ esp_err_t llm_request(const char *request_json, char *response_buf, size_t respo
+     // Set backend-specific headers
+     if (s_backend == LLM_BACKEND_ANTHROPIC) {
+         esp_http_client_set_header(client, "x-api-key", s_api_key);
+-        esp_http_client_set_header(client, "anthropic-version", "2023-06-01");
++        esp_http_client_set_header(client, "anthropic-version", "2026-10-21");
++        esp_http_client_set_header(client, "anthropic-beta", "server-side-fallback-2026-07-01");
+     } else if (s_backend == LLM_BACKEND_OPENAI || s_backend == LLM_BACKEND_OPENROUTER ||
+                (s_backend == LLM_BACKEND_OLLAMA && s_api_key[0] != '\0')) {
+         // OpenAI/OpenRouter use Bearer token. For Ollama, Bearer is optional and only sent
+@@ -734,10 +742,10 @@ esp_err_t llm_request(const char *request_json, char *response_buf, size_t respo
+ 
+     if (err == ESP_OK) {
+         status = esp_http_client_get_status_code(client);
++        s_last_status = status;
+         ESP_LOGI(TAG, "Response: %d, %d bytes", status, (int)ctx.len);
+ 
+         if (status != 200) {
+-            ESP_LOGE(TAG, "API error: %s", response_buf);
+             log_http_failure("LLM request", client, ESP_FAIL);
+             err = ESP_FAIL;
+         } else if (ctx.truncated) {
+@@ -745,6 +753,10 @@ esp_err_t llm_request(const char *request_json, char *response_buf, size_t respo
+             err = ESP_ERR_NO_MEM;
+         }
+     } else {
++        // A 401 without WWW-Authenticate (as Anthropic sends) comes back as ESP_ERR_NOT_SUPPORTED
++        if (err == ESP_ERR_NOT_SUPPORTED && esp_http_client_get_status_code(client) == 401) {
++            s_last_status = status = 401;
++        }
+         log_http_failure("LLM request", client, err);
+     }
+ 
+diff --git a/main/llm.h b/main/llm.h
+index d69c2ab..4a8cb8b 100644
+--- a/main/llm.h
++++ b/main/llm.h
+@@ -15,6 +15,9 @@ esp_err_t llm_init(void);
+ // Returns ESP_OK on success
+ esp_err_t llm_request(const char *request_json, char *response_buf, size_t response_buf_size);
+ 
++// HTTP status of the last llm_request (-1 if there was no response)
++int llm_last_status(void);
++
+ // Check if we're in stub mode (QEMU testing)
+ bool llm_is_stub_mode(void);
+ 
+diff --git a/main/telegram.c b/main/telegram.c
+index 38e7d46..81dd8a7 100644
+--- a/main/telegram.c
++++ b/main/telegram.c
+@@ -17,6 +17,7 @@
+ #include "cJSON.h"
+ #include "freertos/FreeRTOS.h"
+ #include "freertos/task.h"
++#include "freertos/idf_additions.h"
+ #include "freertos/queue.h"
+ #include "esp_timer.h"
+ #include <string.h>
+@@ -31,7 +32,7 @@ static QueueHandle_t s_input_queue;
+ static QueueHandle_t s_output_queue;
+ static char s_bot_token[64] = {0};
+ static int64_t s_last_update_id = 0;
+-static telegram_msg_t s_send_msg;
++static telegram_msg_t *s_send_msg;   // only with an output queue
+ static uint32_t s_stale_only_poll_streak = 0;
+ static uint32_t s_poll_sequence = 0;
+ static int64_t s_last_stale_resync_us = 0;
+@@ -43,7 +44,7 @@ static int s_consecutive_failures = 0;
+ #define BACKOFF_BASE_MS     5000    // 5 seconds
+ #define BACKOFF_MAX_MS      300000  // 5 minutes
+ #define BACKOFF_MULTIPLIER  2
+-#define TELEGRAM_POLL_TASK_STACK_SIZE 8192
++#define TELEGRAM_POLL_TASK_STACK_SIZE 10240
+ 
+ static esp_err_t telegram_flush_pending_updates(void);
+ 
+@@ -550,6 +551,14 @@ static esp_err_t telegram_poll(void)
+                 channel_msg_t msg;
+                 strncpy(msg.text, text->valuestring, CHANNEL_RX_BUF_SIZE - 1);
+                 msg.text[CHANNEL_RX_BUF_SIZE - 1] = '\0';
++                size_t n = strlen(msg.text);
++                if (text->valuestring[n] != '\0') {
++                    // Cut at a UTF-8 character boundary
++                    while (n > 0 && ((unsigned char)text->valuestring[n] & 0xC0) == 0x80) {
++                        n--;
++                    }
++                    msg.text[n] = '\0';
++                }
+                 msg.source = MSG_SOURCE_TELEGRAM;
+                 msg.chat_id = incoming_chat_id;
+ 
+@@ -613,13 +622,13 @@ static void telegram_send_task(void *arg)
+ {
+     (void)arg;
+     while (1) {
+-        if (xQueueReceive(s_output_queue, &s_send_msg, portMAX_DELAY) == pdTRUE) {
+-            int64_t target_chat_id = resolve_target_chat_id(s_send_msg.chat_id);
++        if (xQueueReceive(s_output_queue, s_send_msg, portMAX_DELAY) == pdTRUE) {
++            int64_t target_chat_id = resolve_target_chat_id(s_send_msg->chat_id);
+             if (!telegram_is_configured() || target_chat_id == 0) {
+                 continue;
+             }
+ 
+-            telegram_send_to_chat(target_chat_id, s_send_msg.text);
++            telegram_send_to_chat(target_chat_id, s_send_msg->text);
+         }
+     }
+ }
+@@ -749,6 +758,8 @@ static void telegram_poll_task(void *arg)
+             esp_err_t err = telegram_poll();
+             if (err != ESP_OK) {
+                 s_consecutive_failures++;
++                // the "telegram" tag is errors only (lower levels print message text); "sc" goes to the log screen
++                if (s_consecutive_failures == 1) ESP_LOGW("sc", "Telegram を受けられない");
+                 int backoff_ms = get_backoff_delay_ms();
+                 ESP_LOGW(TAG, "Poll failed (%d consecutive), backoff %dms",
+                          s_consecutive_failures, backoff_ms);
+@@ -757,6 +768,7 @@ static void telegram_poll_task(void *arg)
+                 // Success - reset backoff
+                 if (s_consecutive_failures > 0) {
+                     ESP_LOGI(TAG, "Poll recovered after %d failures", s_consecutive_failures);
++                    ESP_LOGI("sc", "Telegram をまた受けられる");
+                     s_consecutive_failures = 0;
+                 }
+             }
+@@ -772,7 +784,7 @@ static void telegram_poll_task(void *arg)
+ 
+ esp_err_t telegram_start(QueueHandle_t input_queue, QueueHandle_t output_queue)
+ {
+-    if (!input_queue || !output_queue) {
++    if (!input_queue) {
+         ESP_LOGE(TAG, "Invalid queues for Telegram startup");
+         return ESP_ERR_INVALID_ARG;
+     }
+@@ -786,17 +798,25 @@ esp_err_t telegram_start(QueueHandle_t input_queue, QueueHandle_t output_queue)
+         ESP_LOGW(TAG, "Proceeding without startup flush; pending updates may replay");
+     }
+ 
++    if (output_queue && !s_send_msg) {
++        s_send_msg = malloc(sizeof(*s_send_msg));
++        if (!s_send_msg) {
++            return ESP_ERR_NO_MEM;
++        }
++    }
++
++    // The stack can live in PSRAM: this task never writes to flash or NVS
+     TaskHandle_t poll_task = NULL;
+-    if (xTaskCreate(telegram_poll_task, "tg_poll", TELEGRAM_POLL_TASK_STACK_SIZE, NULL,
+-                    CHANNEL_TASK_PRIORITY, &poll_task) != pdPASS) {
++    if (xTaskCreateWithCaps(telegram_poll_task, "tg_poll", TELEGRAM_POLL_TASK_STACK_SIZE, NULL,
++                            CHANNEL_TASK_PRIORITY, &poll_task, MALLOC_CAP_SPIRAM) != pdPASS) {
+         ESP_LOGE(TAG, "Failed to create Telegram poll task");
+         return ESP_ERR_NO_MEM;
+     }
+ 
+-    if (xTaskCreate(telegram_send_task, "tg_send", CHANNEL_TASK_STACK_SIZE, NULL,
++    if (output_queue && xTaskCreate(telegram_send_task, "tg_send", CHANNEL_TASK_STACK_SIZE, NULL,
+                     CHANNEL_TASK_PRIORITY, NULL) != pdPASS) {
+         ESP_LOGE(TAG, "Failed to create Telegram send task");
+-        vTaskDelete(poll_task);
++        vTaskDeleteWithCaps(poll_task);
+         return ESP_ERR_NO_MEM;
+     }
+ 
+diff --git a/main/telegram_http_diag.h b/main/telegram_http_diag.h
+index bff218e..6d25425 100644
+--- a/main/telegram_http_diag.h
++++ b/main/telegram_http_diag.h
+@@ -8,7 +8,7 @@
+ #include <stdint.h>
+ 
+ typedef struct {
+-    char buf[4096];
++    char buf[32768];   // one update: 4096 UTF-16 units, up to 6 bytes each when escaped
+     size_t len;
+     bool truncated;
+ } telegram_http_ctx_t;

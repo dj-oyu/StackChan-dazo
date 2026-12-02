@@ -1,0 +1,15 @@
+# zclaw（https://github.com/tnm/zclaw、MIT）のうち、Claude への通信・Telegram・回数制限だけを使う。
+# 元のコードは next/zclaw に置く（python fetch_repos.py next/zclaw で取ってきて、patches/zclaw.patch を当てる）。
+# エージェントの状態は sc_core が持つので、zclaw の agent.c は使わない
+set(z "${CMAKE_CURRENT_LIST_DIR}/../../zclaw/main")
+if(NOT CMAKE_BUILD_EARLY_EXPANSION AND NOT EXISTS "${z}/llm.c")
+    message(FATAL_ERROR "zclaw がない。firmware で python fetch_repos.py next/zclaw を実行する")
+endif()
+idf_component_register(
+    SRCS "zclaw.c" "${z}/llm.c" "${z}/llm_auth.c" "${z}/text_buffer.c" "${z}/ratelimit.c" "${z}/telegram.c"
+         "${z}/telegram_http_diag.c" "${z}/telegram_poll_policy.c" "${z}/telegram_targets.c"
+         "${z}/telegram_chat_ids.c" "${z}/telegram_token.c" "${z}/telegram_update.c"
+    INCLUDE_DIRS "include"
+    PRIV_INCLUDE_DIRS "${z}"   # memory.h などの名前がほかと重なるので、外に見せない
+    PRIV_REQUIRES nvs_flash esp_wifi esp_http_client esp-tls mbedtls esp_timer espressif__cjson
+)
