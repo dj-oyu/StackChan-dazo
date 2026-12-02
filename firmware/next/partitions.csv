@@ -2,6 +2,15 @@
 # nvs は元のファームと同じ場所と大きさ（サーボの真ん中の値 "servo" を引き継ぐ）。0xd000 は元の otadata なので空けておく
 nvs,      data, nvs,     0x9000,  0x4000
 phy_init, data, phy,     0xf000,  0x1000
-factory,  app,  factory, 0x20000, 6M
+# アプリは 2.2 MB（2026-12-03）。音声の部品を入れるため 6 MB から縮めた。OTA の 2 面目は置けない
+factory,  app,  factory, 0x20000, 4M
 # かな漢字変換の辞書（next/dict.ps1 で書く）。アプリとは別に配るので、アプリには入れない。空でも動く（かなのまま打てる）
-skk_dict, data, 0x40,    0x620000, 2M
+skk_dict, data, 0x40,    0x420000, 2M
+# 音声の部品のモデルと辞書（next/voice_data.ps1 で書く）。mmap で読むので 64 KB の境目に置く。（）は中身の大きさ
+stt,      data, 0x42,    0x620000, 0x430000
+# ↑ 文字起こし Ralomi（4,334,768 B）。↓ 音声合成 sanoTTS-jp の重み（654,032 B）と読みの辞書（3,006,656 B）
+tts_model, data, 0x43,   0xa50000, 0xa0000
+tts_dict, data, 0x44,    0xaf0000, 0x2e0000
+# ウェイクワード WakeNet（291,070 B）。esp-sr は "model" という名前の区画から読む
+model,    data, spiffs,  0xdd0000, 0x50000
+# 0xe20000 から後ろの 1.875 MB は空き

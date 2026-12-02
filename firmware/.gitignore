@@ -89,3 +89,7 @@ next/zclaw/
 next/skk/
 next/skk_prep/
 next/dict/
+# 音声の部品のモデルと辞書（next/voice_data.ps1 が取ってくる。配布元のライセンスのまま。Git に入れない）
+next/voice_data/
+# quint verify（Apalache）が書き出すもの
+_apalache-out/
