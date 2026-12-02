@@ -8,6 +8,7 @@
 //   quint run stackchan.qnt --invariant=safety --max-steps=60 --max-samples=20000
 module stackchan {
   import kbd.* from "./kbd"
+  import voice.* from "./voice"
 
   // ============================================================
   // 型
@@ -15,10 +16,12 @@ module stackchan {
   type Screen = Boot | Onboarding | Avatar | Settings | Updating | SafeMode | PowerOff
   type Onboard = OForm | OTrying | OFailed
   // Sentry: セントリーモード（スマホのブラウザから映像を見て首を動かす。止まったら Telegram に知らせる）
-  type Mode = Idle | Talk | Announce | Sentry
+  // VChat: 本体だけで聞いて、考えて、喋る会話（spec/voice.qnt）。Talk は Realtime の会話
+  type Mode = Idle | Talk | Announce | Sentry | VChat
+  // AI プロバイダー: テキストだけ（Claude など。呼びかけると VChat）/ Realtime の音声を持つ（呼びかけると Talk）
+  type Provider = PText | PRealtime
   type TalkPhase = TNone | TConnecting | TListening | TResponding
   type Battery = BOk | BLow | BCritical
-  type AnnounceEnd = EndDone | EndTouch | EndFail
   // 本体での文字入力（4×4 のフリック + SKK）: 閉じている / 設定の項目 / エージェントへの頼みごと
   type Kbd = KOff | KSetting | KAsk
   // ホームに重ねて出すログ: 閉じている / 要点（と警告・エラー） / 全部
@@ -33,6 +36,7 @@ module stackchan {
     beat: bool,        // ビート検出（AFE の上で動く）
     realtime: bool,    // Realtime 音声の WSS
     tts: bool,         // sanoTTS（内部 SRAM の arena）
+    stt: bool,         // 文字起こし（VChat で聞いている間）
     display: bool,     // LCD のバックライト
     camera: bool,      // セントリーモードの配信と映像の比べ（カメラの持ち主）
   }
@@ -113,6 +117,7 @@ module stackchan {
     // ログと、何ページ前を見ているか（0 がいちばん新しい）。返事の吹き出しの、まだ読んでいないページ数（0 なら出さない）
     log: LogView, logBack: int, bubble: int,
     outfit: Outfit,   // 再起動しても残る
+    provider: Provider,   // 再起動しても残る
     // 起動と保存されている設定
     configured: bool, healthy: bool, bootFailures: int, otaPending: bool, runningNew: bool,
     battery: Battery, timeSynced: bool, cronCount: int,
@@ -120,6 +125,7 @@ module stackchan {
     wifi: bool, internet: bool, tailnet: bool, remote: bool,
     // 本体のモードと資源
     mode: Mode, res: Res, talk: TalkPhase, voiceCall: List[Call], queue: int, person: bool,
+    voice: Voice,   // VChat の中身（spec/voice.qnt）
     // セントリーモード: 映像が続けて変わらなかった回数 / 始めてから（前に知らせてから）動きを見たか
     still: int, sawMotion: bool,
     // 首・LED・表情への要求
@@ -148,7 +154,7 @@ module stackchan {
 
   pure val RES_OFF: Res = {
     wakenet: false, tracker: false, idleMotion: false, beat: false,
-    realtime: false, tts: false, display: false, camera: false,
+    realtime: false, tts: false, stt: false, display: false, camera: false,
   }
   pure val KB_CLOSED: Kb = kbStart(MKana)
   pure val RES_SCREEN_ONLY: Res = { ...RES_OFF, display: true }
@@ -167,7 +173,7 @@ module stackchan {
   // ==== policy ====
   // 資源の表: (画面, モード, 画面が消えているか) → 動かしておくもの
   // 本体で文字を打っている間は首を止め、ウェイクワードも聞かない（画面だけ）
-  pure def wantRes(s: Screen, m: Mode, asleep: bool, k: Kbd): Res = {
+  pure def wantRes(s: Screen, m: Mode, asleep: bool, k: Kbd, vp: VPhase): Res = {
     val home = s == Avatar
     val typing = k != KOff
     val idleAwake = home and m == Idle and not(asleep) and not(typing)
@@ -177,7 +183,8 @@ module stackchan {
       idleMotion: idleAwake,
       beat:       idleAwake,
       realtime:   home and m == Talk,
-      tts:        home and m == Announce,
+      tts:        home and (m == Announce or (m == VChat and vp == VSpeaking)),
+      stt:        home and m == VChat and vp == VListening,
       display:    s != PowerOff and not(asleep),
       camera:     home and m == Sentry,
     }
@@ -219,7 +226,7 @@ module stackchan {
     else if (k == CronSet and src == FromCron) Block(TDenied)
     else if (k == CronSet and w.cronCount >= MAX_CRON) Block(TDenied)
     else if (k == Photo)
-      (if (src == FromVoice) (if (w.mode == Talk) Allow else Block(TBusy))
+      (if (src == FromVoice) (if (w.mode == Talk or w.mode == VChat) Allow else Block(TBusy))
        else (if ((w.mode == Idle or w.mode == Sentry) and w.screen == Avatar) Allow else Block(TBusy)))   // 見張りの間も Telegram から撮れる
     else if (k == Sound) (if (w.mode == Idle and w.screen == Avatar) Allow else Block(TBusy))
     else if (k == Motion) (if (w.screen == Avatar and w.kbd == KOff and w.mode != Sentry) Allow else Block(TBusy))   // Settings・文字入力中・見張りの間は首を動かさない
@@ -267,25 +274,28 @@ module stackchan {
     name: "init", ok: false, battery: BOk, how: EndDone, msg: Chat, kind: Motion, ran: TOk, llm: RText, arg: 0,
   }
 
-  pure def world0(configured: bool, outfit: Outfit): World = {
+  pure def world0(configured: bool, outfit: Outfit, provider: Provider): World = {
     screen: Boot, onboard: OForm, asleep: false, overlay: false, guide: 0, kbd: KOff, kb: KB_CLOSED, kbdItem: 0,
-    field: false, draft: KB_CLOSED, log: LOff, logBack: 0, bubble: 0, outfit: outfit,
+    field: false, draft: KB_CLOSED, log: LOff, logBack: 0, bubble: 0, outfit: outfit, provider: provider,
     configured: configured, healthy: false, bootFailures: 0, otaPending: false, runningNew: false,
     battery: BOk, timeSynced: false, cronCount: 0,
     wifi: false, internet: false, tailnet: false, remote: false,
-    mode: Idle, res: wantRes(Boot, Idle, false, KOff), talk: TNone, voiceCall: List(), queue: 0, person: false,
+    mode: Idle, res: wantRes(Boot, Idle, false, KOff, VIdle), talk: TNone, voiceCall: List(), queue: 0, person: false,
+    voice: VOICE0,
     still: 0, sawMotion: false,
     req: Set(),
     ag: AGENT0, execs: List(), nextId: 0, n: ZERO,
   }
 
-  action initWorn(configured: bool, outfit: Outfit): bool = moveTo(world0(configured, outfit), EV0)
+  action initAs(configured: bool, outfit: Outfit, provider: Provider): bool = moveTo(world0(configured, outfit, provider), EV0)
+  action initWorn(configured: bool, outfit: Outfit): bool = initAs(configured, outfit, PText)
   action initWith(configured: bool): bool = initWorn(configured, Bare)
 
   action init = {
     nondet c = Set(true, false).oneOf()
     nondet o = Set(Bare, Hacker).oneOf()
-    initWorn(c, o)
+    nondet p = Set(PText, PRealtime).oneOf()
+    initAs(c, o, p)
   }
 
   // ============================================================
@@ -297,7 +307,8 @@ module stackchan {
   // キーボードもここで開け閉めする（k）。画面やモードを変える go は、いつもキーボードを閉じる
   pure def go(w: World, s: Screen, m: Mode, asleep: bool): World = goK(w, s, m, asleep, KOff)
   pure def goK(w: World, s: Screen, m: Mode, asleep: bool, k: Kbd): World = {
-    val r = wantRes(s, m, asleep, k)
+    val vo = if (m == VChat) w.voice else vEnd(w.voice)   // VChat を出たら、音声チャットは終わる
+    val r = wantRes(s, m, asleep, k, vo.phase)
     val keepTracker = r.tracker and w.res.tracker
     val keepBeat = r.beat and w.res.beat
     val base = w.req.filter(x => and {
@@ -312,7 +323,7 @@ module stackchan {
     val staySentry = m == Sentry and w.mode == Sentry
     {
       ...w,
-      screen: s, mode: m, asleep: asleep, res: r, kbd: k, kb: if (k == KOff) KB_CLOSED else w.kb, field: false, log: LOff, logBack: 0,
+      screen: s, mode: m, asleep: asleep, res: r, voice: vo, kbd: k, kb: if (k == KOff) KB_CLOSED else w.kb, field: false, log: LOff, logBack: 0,
       req: if (s == Avatar) withStatus else Set(),
       person: w.person and keepTracker,
       talk: if (m == Talk) (if (stayTalk) w.talk else TConnecting) else TNone,
@@ -327,8 +338,8 @@ module stackchan {
   pure def resetAll(w: World, s: Screen): World = {
     val n = w.n
     {
-      ...world0(w.configured, w.outfit),
-      screen: s, res: wantRes(s, Idle, false, KOff),
+      ...world0(w.configured, w.outfit, w.provider),
+      screen: s, res: wantRes(s, Idle, false, KOff, VIdle), voice: vEnd(w.voice),
       bootFailures: w.bootFailures, otaPending: w.otaPending, runningNew: w.runningNew,
       battery: w.battery, cronCount: w.cronCount,
       execs: w.execs, nextId: w.nextId,
@@ -396,7 +407,7 @@ module stackchan {
   // 初期化（Settings / セーフモードから）。NVS を消す
   pure def canFactoryReset(w: World): bool = (w.screen == Settings or w.screen == SafeMode) and w.kbd == KOff
   pure def fFactoryReset(w: World): World =
-    { ...resetAll({ ...w, configured: false, outfit: Bare }, Boot), bootFailures: 0, cronCount: 0 }
+    { ...resetAll({ ...w, configured: false, outfit: Bare, provider: PText }, Boot), bootFailures: 0, cronCount: 0 }
 
   pure def canSettingsOpen(w: World): bool = w.screen == Avatar and w.mode == Idle and not(w.asleep) and w.kbd == KOff
   pure def fSettingsOpen(w: World): World = go(w, Settings, Idle, false)
@@ -409,6 +420,9 @@ module stackchan {
   // 設定画面で次の服に替える（最後の次は普段の姿）
   pure def canOutfitNext(w: World): bool = w.screen == Settings and w.kbd == KOff
   pure def fOutfitNext(w: World): World = { ...w, outfit: if (w.outfit == Bare) Hacker else Bare }
+  // 設定画面で AI プロバイダーを替える
+  pure def canProviderNext(w: World): bool = w.screen == Settings and w.kbd == KOff
+  pure def fProviderNext(w: World): World = { ...w, provider: if (w.provider == PText) PRealtime else PText }
 
   // 更新: 電池が十分で、エージェントが手すきのときだけ
   pure def canOtaStart(w: World): bool = and {
@@ -614,7 +628,7 @@ module stackchan {
     if (o != TOk) w
     else match k {
       | Motion => { ...w, req: w.req.union(Set((Head, Tool), (Led, Tool), (Face, Tool))) }
-      | Photo => if (src == FromVoice) { ...w, overlay: true } else w   // 会話中の写真は確認パネルを出す
+      | Photo => if (src == FromVoice and w.mode == Talk) { ...w, overlay: true } else w   // Realtime の会話中の写真は確認パネルを出す
       | Speak => noticeArrive(w, ttsOk)
       | CronSet => { ...w, cronCount: w.cronCount + 1 }
       | Sound => w
@@ -629,11 +643,41 @@ module stackchan {
   // ツールが返してよい「実行したらどうなったか」（事前の検査の結果は含めない）
   pure def ranOk(ran: ToolOutcome): bool = isExecuted(ran) or ran == TBadArgs or ran == TUnknown
 
-  // ---------- 会話（Realtime） ----------
-  // ウェイクワード / 画面タップ / 頭タッチ。画面が消えていてもウェイクワードで入れる
-  pure def canWake(w: World): bool =
-    w.screen == Avatar and w.mode == Idle and w.kbd == KOff and w.internet and w.configured
-  pure def fWake(w: World): World = go(w, Avatar, Talk, false)
+  // ---------- 会話 ----------
+  // 声からの頼みごとが、受信キューにもターンにも残っていない（前の会話の返事を、次の会話で喋らないため）
+  pure def voiceFree(w: World): bool =
+    w.ag.inbox.select(x => x == FromVoice) == List() and not(w.ag.phase != Ready and w.ag.source == FromVoice)
+  // ウェイクワード / 画面タップ / 頭タッチ。画面が消えていてもウェイクワードで入れる。
+  // AI プロバイダーが Realtime の音声を持つなら Talk、テキストだけなら VChat（本体だけで聞いて喋る）
+  pure def canWake(w: World): bool = and {
+    w.screen == Avatar, w.mode == Idle, w.kbd == KOff, w.configured,
+    if (w.provider == PRealtime) w.internet else (vCanWake(w.voice, w.internet) and voiceFree(w)),
+  }
+  pure def fWake(w: World): World =
+    if (w.provider == PRealtime) go(w, Avatar, Talk, false)
+    else go({ ...w, voice: vWake(w.voice) }, Avatar, VChat, false)
+
+  // ---------- VChat（spec/voice.qnt の段階を進め、資源を表に合わせる） ----------
+  pure def chatTo(w: World, v2: Voice): World =
+    { ...w, voice: v2, res: wantRes(w.screen, w.mode, w.asleep, w.kbd, v2.phase) }
+  // 聞き取れた頼みごとを、エージェントの受信キューに入れる。入れられない（満杯・止められている）ときは起こらない
+  pure def canHeard(w: World): bool = and {
+    w.mode == VChat, vCanHeard(w.voice), not(w.ag.paused), w.ag.inbox.length() < MAX_INBOX,
+  }
+  pure def fHeard(w: World): World =
+    chatTo({ ...w, ag: { ...w.ag, inbox: w.ag.inbox.append(FromVoice) } }, vHeard(w.voice))
+  // 黙ったまま時間が過ぎた / 何も聞き取れなかった / 頼みごとを渡せなかった
+  pure def canHeardNothing(w: World): bool = w.mode == VChat and w.voice.phase == VListening
+  pure def fHeardNothing(w: World): World = go(w, Avatar, Idle, false)
+  // 声からのターンが終わった。返事（失敗の知らせも）を読み上げる。ターンを片づける（finish）のはこのあと
+  pure def canChatReply(w: World): bool = and {
+    w.mode == VChat, vCanReply(w.voice), w.ag.phase == Done, w.ag.source == FromVoice,
+  }
+  pure def fChatReply(w: World, ttsOk: bool): World = chatTo(w, vReply(w.voice, ttsOk))
+  pure def canSpeakEnd(w: World): bool = w.mode == VChat and vCanSpeakEnd(w.voice)
+  pure def fSpeakEnd(w: World, how: AnnounceEnd): World = chatTo(w, vSpeakEnd(w.voice, how))
+
+  // ---------- Talk（Realtime） ----------
 
   pure def canTalkConnected(w: World): bool = w.talk == TConnecting
   pure def fTalkConnected(w: World): World = { ...w, talk: TListening }
@@ -652,7 +696,7 @@ module stackchan {
     { ...w, talk: TListening, voiceCall: List(),
             n: { ...w.n, cancelledCalls: w.n.cancelledCalls + w.voiceCall.length() } }
   // 終わる: 無音のタイムアウト / 「さようなら」/ 頭タッチ / 最長時間
-  pure def canTalkEnd(w: World): bool = w.mode == Talk
+  pure def canTalkEnd(w: World): bool = w.mode == Talk or w.mode == VChat
   pure def fTalkEnd(w: World): World = go(w, Avatar, Idle, false)
   // WSS が切れた
   pure def canTalkDrop(w: World): bool = w.mode == Talk and w.talk != TConnecting
@@ -771,7 +815,8 @@ module stackchan {
     { ...w1, ag: a2 }
   }
 
-  pure def canFinish(w: World): bool = w.ag.phase == Done
+  // 声からのターンは、返事を読み上げに渡して（chatReply）から片づける
+  pure def canFinish(w: World): bool = w.ag.phase == Done and not(canChatReply(w))
   pure def fFinish(w: World): World = { ...w, ag: { ...w.ag, phase: Ready } }
   // ==== end agent ====
 
@@ -794,6 +839,7 @@ module stackchan {
   action settingsClose = all { canSettingsClose(w), moveTo(fSettingsClose(w), { ...EV0, name: "settingsClose" }) }
   action settingsReboot = all { canSettingsReboot(w), moveTo(fSettingsReboot(w), { ...EV0, name: "settingsReboot" }) }
   action outfitNext = all { canOutfitNext(w), moveTo(fOutfitNext(w), { ...EV0, name: "outfitNext" }) }
+  action providerNext = all { canProviderNext(w), moveTo(fProviderNext(w), { ...EV0, name: "providerNext" }) }
   action logOpen = all { canLogOpen(w), moveTo(fLogOpen(w), { ...EV0, name: "logOpen" }) }
   action logSwitch = all { canLogSwitch(w), moveTo(fLogSwitch(w), { ...EV0, name: "logSwitch" }) }
   action logScroll(d: int): bool = all { canLogScroll(w, d), moveTo(fLogScroll(w, d), { ...EV0, name: "logScroll", arg: d }) }
@@ -830,6 +876,10 @@ module stackchan {
   action ntpSync = all { canNtpSync(w), moveTo(fNtpSync(w), { ...EV0, name: "ntpSync" }) }
 
   action wake = all { canWake(w), moveTo(fWake(w), { ...EV0, name: "wake" }) }
+  action heard = all { canHeard(w), moveTo(fHeard(w), { ...EV0, name: "heard" }) }
+  action heardNothing = all { canHeardNothing(w), moveTo(fHeardNothing(w), { ...EV0, name: "heardNothing" }) }
+  action chatReply(ttsOk: bool): bool = all { canChatReply(w), moveTo(fChatReply(w, ttsOk), { ...EV0, name: "chatReply", ok: ttsOk }) }
+  action speakEnd(how: AnnounceEnd): bool = all { canSpeakEnd(w), moveTo(fSpeakEnd(w, how), { ...EV0, name: "speakEnd", how: how }) }
   action talkConnected = all { canTalkConnected(w), moveTo(fTalkConnected(w), { ...EV0, name: "talkConnected" }) }
   action talkConnectFail = all { canTalkConnectFail(w), moveTo(fTalkConnectFail(w), { ...EV0, name: "talkConnectFail" }) }
   action userSpoke = all { canUserSpoke(w), moveTo(fUserSpoke(w), { ...EV0, name: "userSpoke" }) }
@@ -883,6 +933,7 @@ module stackchan {
     nondet ran = RAN.oneOf()
     any {
       onboardResult(ok), otaDone(ok), batteryTo(b), drainQueue(ok), announceEnd(how), sentryFrame(ok),
+      chatReply(ok), speakEnd(how),
       voiceCall(k1), voiceToolRun(ran), tgArrive(m),
       llm(if (useTools) RTools(if (two) [k1, k2] else [k1]) else simple),
       runTool(ran, ok),
@@ -891,11 +942,11 @@ module stackchan {
 
   action step = any {
     powerOn, bootDone, markHealthy, crash, onboardSubmit, onboardRetry, onboardSkip, guideNext, guidePrev,
-    safeRetry, factoryReset, settingsOpen, settingsClose, settingsReboot, outfitNext, otaStart, sleep, touch,
+    safeRetry, factoryReset, settingsOpen, settingsClose, settingsReboot, outfitNext, providerNext, otaStart, sleep, touch,
     kbdAsk, kbdCancel, kbHold, kbUp,
     wifiUp, wifiDown, internetUp, internetDown, tailnetUp, tailnetDown,
     remoteConnect, remoteDisconnect, remoteCmd, remoteRelease, ntpSync, sentryStart, sentryStop,
-    wake, talkConnected, talkConnectFail, userSpoke, responseDone, bargeIn, talkEnd, talkDrop,
+    wake, talkConnected, talkConnectFail, userSpoke, responseDone, bargeIn, talkEnd, talkDrop, heard, heardNothing,
     personFound, personLost, beatOn, beatOff, toolLeaseExpire,
     cronFire, agentStart, backoffElapsed, finish,
     logOpen, logSwitch, logClose, stepKb, stepItem, stepLog, stepBubble, stepParam,
@@ -907,8 +958,15 @@ module stackchan {
   pure def isHome(s: Screen): bool = s == Avatar
 
   // --- 資源 ---
-  val resMatchesTable = w.res == wantRes(w.screen, w.mode, w.asleep, w.kbd)
-  val sramExclusive = w.res.tts implies (not(w.res.wakenet) and not(w.res.tracker))
+  val resMatchesTable = w.res == wantRes(w.screen, w.mode, w.asleep, w.kbd, w.voice.phase)
+  // 内蔵 RAM を取り合うもの: 音声合成と文字起こしは、互いにも、WakeNet・追跡とも同時に動かない
+  val sramExclusive = (w.res.tts or w.res.stt) implies
+    (not(w.res.wakenet) and not(w.res.tracker) and not(w.res.tts and w.res.stt))
+  // --- 音声チャット ---
+  val chatMatchesMode = (w.mode == VChat) iff (w.voice.phase != VIdle)
+  // 返事を待っている頼みごとは、受信キューかターンのどちらかにある（待ったまま止まらない）
+  val chatTurnTracked = w.voice.phase == VThinking implies not(voiceFree(w))
+  val chatNothingLost = voiceNothingLost(w.voice)
   val modesOnlyOnHome = w.mode != Idle implies isHome(w.screen)
   val talkPhaseMatchesMode = (w.mode == Talk) iff (w.talk != TNone)
   val realtimeNeedsNet = w.res.realtime implies w.internet
@@ -1015,7 +1073,7 @@ module stackchan {
   // ツールの実行は、方針の表が許したときだけ
   val execsFollowPolicy = w.execs.foldl(true, (ok, x) => ok and and {
     (x.kind == Photo and isExecuted(x.outcome)) implies
-      ((x.source == FromVoice and x.mode == Talk)
+      ((x.source == FromVoice and (x.mode == Talk or x.mode == VChat))
        or (x.source != FromVoice and x.mode == Idle and x.screen == Avatar)),
     (x.kind == Sound and isExecuted(x.outcome)) implies
       (x.source != FromVoice and x.mode == Idle and x.screen == Avatar),
@@ -1034,7 +1092,8 @@ module stackchan {
   val cronNeedsConfig = w.cronCount > 0 implies w.configured
 
   val safety = and {
-    resMatchesTable, sramExclusive, modesOnlyOnHome, talkPhaseMatchesMode, realtimeNeedsNet,
+    resMatchesTable, sramExclusive, chatMatchesMode, chatTurnTracked, chatNothingLost,
+    modesOnlyOnHome, talkPhaseMatchesMode, realtimeNeedsNet,
     awakeWhenSpeaking, quietOffHome, powerOffIsOff, netLayered,
     reqSourcesAlive, statusShown, personOnlyWhenTracking, overlayOnlyHome, guideOnlyInForm, kbdWhereAllowed, kbConsistent, fieldOnlyHome, logOnlyHome, bubbleOk, draftOk, headStillWhileTyping,
     cameraOneOwner, sentryHeadOnlyPhone, sentryCountOk,
@@ -1057,4 +1116,5 @@ module stackchan {
   val seenRemoteOwnsHead = ownerOf(w.req, Head) == Owner(Remote)
   val seenAnnounceFromCron = w.mode == Announce and w.ag.source == FromCron
   val seenLostTurn = w.n.lostTurns > 0
+  val seenChatAnswered = w.voice.n.answered > 0
 }

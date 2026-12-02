@@ -20,9 +20,10 @@ bool net_load_config(NetConfig *c);
 bool net_save_config(const char *key, const char *value);
 extern const char *const kConfigKeys[SC_SETTING_ITEMS];   // 本体で打てる設定の key。並びは ui.cpp の kItems と同じ
 bool net_has_config(const NetConfig *c, int item);
-// 服装。保存したものがないか、知らない番号なら普段の姿（net_load_config のあとに呼ぶ）
-sc_outfit_t net_load_outfit();
-void net_save_outfit(sc_outfit_t outfit);   // できなければログに出す
+// 2 つから選ぶ設定（key は "outfit" = 服装、"provider" = AI プロバイダー）。2 つめを選んでいれば true。
+// 保存したものがないか、知らない番号なら 1 つめ（普段の姿、テキストだけ）。net_load_config のあとに呼ぶ
+bool net_load_choice(const char *key);
+void net_save_choice(const char *key, bool second);   // できなければログに出す
 const NetConfig *net_config();
 const char *net_url();   // 本体のページの URL（http://<IP>/）。IP が取れる前は空   // net_start に渡した設定（Telegram が使う）
 // Wi-Fi につなぎ続ける（切れたらつなぎ直す）。つながった・切れたを post する

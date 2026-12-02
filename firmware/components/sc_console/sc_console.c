@@ -6,7 +6,9 @@
 // ---------- 名前の表（Quint の名前 <-> C の値） ----------
 static const char *SCREEN[] = {"Boot", "Onboarding", "Avatar", "Settings", "Updating", "SafeMode", "PowerOff"};
 static const char *ONBOARD[] = {"OForm", "OTrying", "OFailed"};
-static const char *MODE[] = {"Idle", "Talk", "Announce", "Sentry"};
+static const char *MODE[] = {"Idle", "Talk", "Announce", "Sentry", "VChat"};
+static const char *PROVIDER[] = {"PText", "PRealtime"};
+static const char *VPHASE[] = {"VIdle", "VListening", "VThinking", "VSpeaking"};
 static const char *TALK[] = {"TNone", "TConnecting", "TListening", "TResponding"};
 static const char *BATTERY[] = {"BOk", "BLow", "BCritical"};
 static const char *HOW[] = {"EndDone", "EndTouch", "EndFail"};
@@ -29,7 +31,7 @@ static const char *EVENT[] = {
     "powerOn", "bootDone", "markHealthy", "crash",
     "onboardSubmit", "onboardResult", "onboardRetry", "onboardSkip",
     "guideNext", "guidePrev",
-    "safeRetry", "factoryReset", "settingsOpen", "settingsClose", "settingsReboot", "outfitNext",
+    "safeRetry", "factoryReset", "settingsOpen", "settingsClose", "settingsReboot", "outfitNext", "providerNext",
     "logOpen", "logSwitch", "logScroll", "logClose", "bubbleShow",
     "otaStart", "otaDone", "batteryTo", "sleep", "touch",
     "kbdSetting", "kbdAsk", "kbdCancel",
@@ -37,7 +39,7 @@ static const char *EVENT[] = {
     "wifiUp", "wifiDown", "internetUp", "internetDown",
     "tailnetUp", "tailnetDown", "remoteConnect", "remoteDisconnect",
     "remoteCmd", "remoteRelease", "ntpSync", "sentryStart", "sentryStop", "sentryFrame",
-    "wake", "talkConnected", "talkConnectFail", "userSpoke", "responseDone",
+    "wake", "heard", "heardNothing", "chatReply", "speakEnd", "talkConnected", "talkConnectFail", "userSpoke", "responseDone",
     "bargeIn", "talkEnd", "talkDrop", "voiceCall", "voiceToolRun",
     "drainQueue", "announceEnd", "personFound", "personLost",
     "beatOn", "beatOff", "toolLeaseExpire",
@@ -158,8 +160,11 @@ void sc_console_dump(const sc_world_t *w) {
     dump_kb("kb", &w->kb);
     printf("\"kbdItem\":%d,\"field\":%s,", (int)w->kbd_item, b(w->field));
     dump_kb("draft", &w->draft);
-    printf("\"log\":\"%s\",\"logBack\":%d,\"bubble\":%d,\"outfit\":\"%s\",", LOGVIEW[w->log], (int)w->log_back,
-           (int)w->bubble, OUTFIT[w->outfit]);
+    printf("\"log\":\"%s\",\"logBack\":%d,\"bubble\":%d,\"outfit\":\"%s\",\"provider\":\"%s\",", LOGVIEW[w->log],
+           (int)w->log_back, (int)w->bubble, OUTFIT[w->outfit], PROVIDER[w->provider]);
+    const sc_voice_t *v = &w->voice;
+    printf("\"voice\":{\"phase\":\"%s\",\"n\":{\"heard\":%d,\"answered\":%d,\"interrupted\":%d,\"bannered\":%d,\"abandoned\":%d}},",
+           VPHASE[v->phase], (int)v->heard, (int)v->answered, (int)v->interrupted, (int)v->bannered, (int)v->abandoned);
     printf("\"configured\":%s,\"healthy\":%s,\"bootFailures\":%d,\"otaPending\":%s,\"runningNew\":%s,",
            b(w->configured), b(w->healthy), (int)w->boot_failures, b(w->ota_pending), b(w->running_new));
     printf("\"battery\":\"%s\",\"timeSynced\":%s,\"cronCount\":%d,", BATTERY[w->battery], b(w->time_synced),
@@ -167,9 +172,9 @@ void sc_console_dump(const sc_world_t *w) {
     printf("\"wifi\":%s,\"internet\":%s,\"tailnet\":%s,\"remote\":%s,", b(w->wifi), b(w->internet),
            b(w->tailnet), b(w->remote));
     printf("\"mode\":\"%s\",\"res\":{\"wakenet\":%s,\"tracker\":%s,\"idleMotion\":%s,\"beat\":%s,"
-           "\"realtime\":%s,\"tts\":%s,\"display\":%s,\"camera\":%s},",
+           "\"realtime\":%s,\"tts\":%s,\"stt\":%s,\"display\":%s,\"camera\":%s},",
            MODE[w->mode], b(w->res.wakenet), b(w->res.tracker), b(w->res.idle_motion), b(w->res.beat),
-           b(w->res.realtime), b(w->res.tts), b(w->res.display), b(w->res.camera));
+           b(w->res.realtime), b(w->res.tts), b(w->res.stt), b(w->res.display), b(w->res.camera));
     printf("\"talk\":\"%s\",\"voiceCall\":[", TALK[w->talk]);
     if (w->voice_call_len) dump_call(&w->voice_call);
     printf("],\"queue\":%d,\"person\":%s,\"still\":%d,\"sawMotion\":%s,\"req\":[", (int)w->queue, b(w->person),
@@ -226,7 +231,7 @@ bool sc_console_report(const sc_world_t *w, sc_kbd_t was, bool ok, bool device) 
 }
 
 // ---------- 入力 ----------
-sc_line_t sc_console_parse(char *line, sc_event_t *e, bool *configured, sc_outfit_t *outfit) {
+sc_line_t sc_console_parse(char *line, sc_event_t *e, bool *configured, sc_outfit_t *outfit, sc_provider_t *provider) {
     char *tok[16];
     int nt = 0;
     char *save = NULL;
@@ -234,9 +239,11 @@ sc_line_t sc_console_parse(char *line, sc_event_t *e, bool *configured, sc_outfi
     if (nt == 0) return SC_LINE_EMPTY;
     if (strcmp(tok[0], "init") == 0) {
         int o = nt > 2 ? lookup(OUTFIT, N(OUTFIT), tok[2]) : SC_BARE;
-        if (o < 0) return SC_LINE_BAD;
+        int p = nt > 3 ? lookup(PROVIDER, N(PROVIDER), tok[3]) : SC_PTEXT;
+        if (o < 0 || p < 0) return SC_LINE_BAD;
         *configured = nt > 1 && strcmp(tok[1], "1") == 0;
         *outfit = (sc_outfit_t)o;
+        *provider = (sc_provider_t)p;
         return SC_LINE_INIT;
     }
     // 手で打つときのために、後ろの引数は省略できる（それぞれの表の最初の値になる）

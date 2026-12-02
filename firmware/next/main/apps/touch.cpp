@@ -14,9 +14,10 @@ static int key_at(int x, int y) {
     int col = x / kKeyW, row = (y - kKeyTop) / kKeyH;
     return x < 0 || y < kKeyTop || col > 3 || row > 3 ? -1 : row * 4 + col;
 }
-static int item_at(int x, int y) {   // 項目の番号。下の「戻る」「服装」「再起動」は、その次の 3 つ
+static int item_at(int x, int y) {   // 項目の番号。下の「戻る」「服装」「音声」「再起動」は、その次の 4 つ
     if (x < 0 || y < 0) return -1;
-    return y >= kItemBottom ? SC_SETTING_ITEMS + x / kButtonW : y / kItemH * 2 + (x >= kItemW);
+    if (y < kItemBottom) return y / kItemH * 2 + (x >= kItemW);
+    return SC_SETTING_ITEMS + (x >= kButtonX[1]) + (x >= kButtonX[2]) + (x >= kButtonX[3]);
 }
 
 static bool typing(const sc_world_t *w, bool start, bool end, int64_t t, sc_event_t *e) {
@@ -75,9 +76,9 @@ static bool tapped(const sc_world_t *w, sc_event_t *e) {
     if (w->screen == SC_AVATAR) e->kind = w->field && s.y0 >= kFieldTop && s.y >= kFieldTop ? SC_EV_KBD_ASK : SC_EV_TOUCH;
     else if (w->screen == SC_ONBOARDING) e->kind = s.x < kItemW ? SC_EV_GUIDE_PREV : SC_EV_GUIDE_NEXT;
     else if (w->screen == SC_SETTINGS) {
-        static const sc_event_kind_t BUTTON[] = {SC_EV_SETTINGS_CLOSE, SC_EV_OUTFIT_NEXT, SC_EV_SETTINGS_REBOOT};
+        static const sc_event_kind_t BUTTON[] = {SC_EV_SETTINGS_CLOSE, SC_EV_OUTFIT_NEXT, SC_EV_PROVIDER_NEXT, SC_EV_SETTINGS_REBOOT};
         int i = item_at(s.x, s.y);
-        if (i < 0 || i >= SC_SETTING_ITEMS + 3 || i != item_at(s.x0, s.y0)) return false;
+        if (i < 0 || i != item_at(s.x0, s.y0)) return false;
         e->kind = i < SC_SETTING_ITEMS ? SC_EV_KBD_SETTING : BUTTON[i - SC_SETTING_ITEMS];
         e->arg = i;
     } else return false;

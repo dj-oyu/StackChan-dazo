@@ -16,7 +16,7 @@ static uint32_t req_src_mask(sc_req_src_t src) {
 // 方針
 // ============================================================
 // 本体で文字を打っている間は首を止め、ウェイクワードも聞かない（画面だけ）
-static sc_res_t want_res(sc_screen_t s, sc_mode_t m, bool asleep, sc_kbd_t k) {
+static sc_res_t want_res(sc_screen_t s, sc_mode_t m, bool asleep, sc_kbd_t k, sc_vphase_t vp) {
     bool home = s == SC_AVATAR;
     bool typing = k != SC_KOFF;
     bool idle_awake = home && m == SC_IDLE && !asleep && !typing;
@@ -26,7 +26,8 @@ static sc_res_t want_res(sc_screen_t s, sc_mode_t m, bool asleep, sc_kbd_t k) {
         .idle_motion = idle_awake,
         .beat = idle_awake,
         .realtime = home && m == SC_TALK,
-        .tts = home && m == SC_ANNOUNCE,
+        .tts = home && (m == SC_ANNOUNCE || (m == SC_VCHAT && vp == SC_VSPEAKING)),
+        .stt = home && m == SC_VCHAT && vp == SC_VLISTENING,
         .display = s != SC_POWEROFF && !asleep,
         .camera = home && m == SC_SENTRY,
     };
@@ -69,7 +70,7 @@ static int precheck(const sc_world_t *w, sc_tool_kind_t k, sc_source_t src) {
     if (k == SC_K_CRONSET && src == SC_FROM_CRON) return SC_TDENIED;
     if (k == SC_K_CRONSET && w->cron_count >= SC_MAX_CRON) return SC_TDENIED;
     if (k == SC_K_PHOTO) {
-        if (src == SC_FROM_VOICE) return w->mode == SC_TALK ? ALLOW : SC_TBUSY;
+        if (src == SC_FROM_VOICE) return w->mode == SC_TALK || w->mode == SC_VCHAT ? ALLOW : SC_TBUSY;
         return (w->mode == SC_IDLE || w->mode == SC_SENTRY) && w->screen == SC_AVATAR ? ALLOW : SC_TBUSY;   // 見張りの間も撮れる
     }
     if (k == SC_K_SOUND) return idle_home ? ALLOW : SC_TBUSY;
@@ -99,23 +100,45 @@ static void agent0(sc_agent_t *a) {
     a->result.kind = SC_NO_RESULT;
 }
 
-void sc_init(sc_world_t *w, bool configured, sc_outfit_t outfit) {
+void sc_init(sc_world_t *w, bool configured, sc_outfit_t outfit, sc_provider_t provider) {
     memset(w, 0, sizeof *w);
     w->screen = SC_BOOT;
     w->onboard = SC_OFORM;
     w->configured = configured;
     w->outfit = outfit;
+    w->provider = provider;
     w->battery = SC_BOK;
     w->mode = SC_IDLE;
-    w->res = want_res(SC_BOOT, SC_IDLE, false, SC_KOFF);
+    w->res = want_res(SC_BOOT, SC_IDLE, false, SC_KOFF, SC_VIDLE);
     sc_kb_start(&w->kb, SC_MKANA);
     w->talk = SC_TNONE;
     agent0(&w->ag);
 }
 
+// 音声チャットが終わる（voice.qnt の vEnd）。返事が届け終わっていない頼みごとは、捨てたと数える
+static void v_end(sc_voice_t *v) {
+    if (v->phase == SC_VTHINKING || v->phase == SC_VSPEAKING) v->abandoned++;
+    v->phase = SC_VIDLE;
+}
+// VChat の段階を進め、資源を表に合わせる（仕様の chatTo）
+static void chat_to(sc_world_t *w, sc_vphase_t p) {
+    w->voice.phase = p;
+    w->res = want_res(w->screen, w->mode, w->asleep, w->kbd, p);
+}
+// 声からの頼みごとが、受信キューにもターンにも残っていない
+static bool voice_free(const sc_world_t *w) {
+    for (int i = 0; i < w->ag.inbox_len; i++)
+        if (w->ag.inbox[i] == SC_FROM_VOICE) return false;
+    return !(w->ag.phase != SC_READY && w->ag.source == SC_FROM_VOICE);
+}
+static bool can_chat_reply(const sc_world_t *w) {
+    return w->mode == SC_VCHAT && w->voice.phase == SC_VTHINKING && w->ag.phase == SC_DONE && w->ag.source == SC_FROM_VOICE;
+}
+
 // 画面とモードを変えるときは必ずここを通す（exit → enter）。キーボードもここで開け閉めする（k）
 static void go_k(sc_world_t *w, sc_screen_t s, sc_mode_t m, bool asleep, sc_kbd_t k) {
-    sc_res_t r = want_res(s, m, asleep, k);
+    if (m != SC_VCHAT) v_end(&w->voice);   // VChat を出たら、音声チャットは終わる
+    sc_res_t r = want_res(s, m, asleep, k, w->voice.phase);
     bool keep_tracker = r.tracker && w->res.tracker;
     bool keep_beat = r.beat && w->res.beat;
     uint32_t req = w->req & ~req_src_mask(SC_SRC_IDLEANIM) & ~req_src_mask(SC_SRC_STATUS);
@@ -158,7 +181,8 @@ static void reset_all(sc_world_t *w, sc_screen_t s) {
     w->n.lost_turns += w->ag.phase != SC_READY ? 1 : 0;
     w->n.inbox_dropped += w->ag.inbox_len;
     w->n.cancelled_calls += w->voice_call_len;
-    // 残すもの: configured, outfit, boot_failures, ota_pending, running_new, battery, cron_count, execs, next_id, n
+    v_end(&w->voice);
+    // 残すもの: configured, outfit, provider, boot_failures, ota_pending, running_new, battery, cron_count, execs, next_id, n, voice の数
     w->screen = s;
     w->onboard = SC_OFORM;
     w->guide = 0;
@@ -175,7 +199,7 @@ static void reset_all(sc_world_t *w, sc_screen_t s) {
     w->time_synced = false;
     w->wifi = w->internet = w->tailnet = w->remote = false;
     w->mode = SC_IDLE;
-    w->res = want_res(s, SC_IDLE, false, SC_KOFF);
+    w->res = want_res(s, SC_IDLE, false, SC_KOFF, SC_VIDLE);
     w->talk = SC_TNONE;
     w->voice_call_len = 0;
     w->queue = 0;
@@ -248,7 +272,7 @@ static void tool_effect(sc_world_t *w, sc_tool_kind_t k, sc_source_t src, sc_too
         w->req |= REQ(SC_CH_HEAD, SC_SRC_TOOL) | REQ(SC_CH_LED, SC_SRC_TOOL) | REQ(SC_CH_FACE, SC_SRC_TOOL);
         break;
     case SC_K_PHOTO:
-        if (src == SC_FROM_VOICE) w->overlay = true;
+        if (src == SC_FROM_VOICE && w->mode == SC_TALK) w->overlay = true;   // Realtime の会話中だけ、確認パネルを出す
         break;
     case SC_K_SPEAK: notice_arrive(w, tts_ok); break;
     case SC_K_CRONSET: w->cron_count++; break;
@@ -371,6 +395,7 @@ bool sc_can(const sc_world_t *w, const sc_event_t *e) {
     case SC_EV_SETTINGS_OPEN: return w->screen == SC_AVATAR && w->mode == SC_IDLE && !w->asleep && w->kbd == SC_KOFF;
     case SC_EV_SETTINGS_CLOSE: return w->screen == SC_SETTINGS && w->kbd == SC_KOFF;
     case SC_EV_SETTINGS_REBOOT:
+    case SC_EV_PROVIDER_NEXT:
     case SC_EV_OUTFIT_NEXT: return w->screen == SC_SETTINGS && w->kbd == SC_KOFF;
     case SC_EV_OTA_START:
         return w->screen == SC_SETTINGS && w->kbd == SC_KOFF && w->internet && w->battery == SC_BOK && a->phase == SC_READY && !w->ota_pending;
@@ -416,14 +441,20 @@ bool sc_can(const sc_world_t *w, const sc_event_t *e) {
     case SC_EV_SENTRY_STOP: return w->mode == SC_SENTRY;
     case SC_EV_SENTRY_FRAME: return w->mode == SC_SENTRY;
 
-    case SC_EV_WAKE:
-        return w->screen == SC_AVATAR && w->mode == SC_IDLE && w->kbd == SC_KOFF && w->internet && w->configured;
+    case SC_EV_WAKE:   // テキストだけのプロバイダーなら VChat になる。前の会話の頼みごとが片づくまでは始めない
+        return w->screen == SC_AVATAR && w->mode == SC_IDLE && w->kbd == SC_KOFF && w->internet && w->configured &&
+               (w->provider == SC_PREALTIME || voice_free(w));
+    case SC_EV_HEARD:
+        return w->mode == SC_VCHAT && w->voice.phase == SC_VLISTENING && !a->paused && a->inbox_len < SC_MAX_INBOX;
+    case SC_EV_HEARD_NOTHING: return w->mode == SC_VCHAT && w->voice.phase == SC_VLISTENING;
+    case SC_EV_CHAT_REPLY: return can_chat_reply(w);
+    case SC_EV_SPEAK_END: return w->mode == SC_VCHAT && w->voice.phase == SC_VSPEAKING;
     case SC_EV_TALK_CONNECTED: return w->talk == SC_TCONNECTING;
     case SC_EV_TALK_CONNECT_FAIL: return w->talk == SC_TCONNECTING;
     case SC_EV_USER_SPOKE: return w->talk == SC_TLISTENING;
     case SC_EV_RESPONSE_DONE: return w->talk == SC_TRESPONDING && w->voice_call_len == 0;
     case SC_EV_BARGE_IN: return w->talk == SC_TRESPONDING;
-    case SC_EV_TALK_END: return w->mode == SC_TALK;
+    case SC_EV_TALK_END: return w->mode == SC_TALK || w->mode == SC_VCHAT;
     case SC_EV_TALK_DROP: return w->mode == SC_TALK && w->talk != SC_TCONNECTING;
     case SC_EV_VOICE_CALL: return w->talk == SC_TRESPONDING && w->voice_call_len == 0;
     case SC_EV_VOICE_TOOL_RUN: return w->voice_call_len > 0 && ran_ok(e->ran);
@@ -445,7 +476,7 @@ bool sc_can(const sc_world_t *w, const sc_event_t *e) {
                (e->llm != SC_R_TOOLS || (e->tools_len >= 1 && e->tools_len <= SC_MAX_TOOLS_PER_RESP));
     case SC_EV_BACKOFF_ELAPSED: return a->phase == SC_BACKOFF;
     case SC_EV_RUN_TOOL: return a->phase == SC_RUN_TOOL && a->pending_len > 0 && ran_ok(e->ran);
-    case SC_EV_FINISH: return a->phase == SC_DONE;
+    case SC_EV_FINISH: return a->phase == SC_DONE && !can_chat_reply(w);   // 声の返事は、読み上げに渡してから片づける
     default: return false;
     }
 }
@@ -471,6 +502,7 @@ sc_err_t sc_apply(sc_world_t *w, const sc_event_t *e) {
     case SC_EV_FACTORY_RESET:
         w->configured = false;
         w->outfit = SC_BARE;
+        w->provider = SC_PTEXT;
         reset_all(w, SC_BOOT);
         w->boot_failures = 0;
         w->cron_count = 0;
@@ -484,6 +516,7 @@ sc_err_t sc_apply(sc_world_t *w, const sc_event_t *e) {
         break;
     }
     case SC_EV_OUTFIT_NEXT: w->outfit = w->outfit == SC_BARE ? SC_HACKER : SC_BARE; break;
+    case SC_EV_PROVIDER_NEXT: w->provider = w->provider == SC_PTEXT ? SC_PREALTIME : SC_PTEXT; break;
     case SC_EV_OTA_START: go(w, SC_UPDATING, SC_IDLE, false); break;
     case SC_EV_OTA_DONE:
         if (e->ok) {
@@ -561,7 +594,27 @@ sc_err_t sc_apply(sc_world_t *w, const sc_event_t *e) {
         if (w->still == SC_STALL_CHECKS && w->saw_motion && w->internet) { w->saw_motion = false; w->n.stall_alerts++; }
         break;
 
-    case SC_EV_WAKE: go(w, SC_AVATAR, SC_TALK, false); break;
+    case SC_EV_WAKE:
+        if (w->provider == SC_PREALTIME) { go(w, SC_AVATAR, SC_TALK, false); break; }
+        w->voice.phase = SC_VLISTENING;
+        go(w, SC_AVATAR, SC_VCHAT, false);
+        break;
+    case SC_EV_HEARD:
+        a->inbox[a->inbox_len++] = SC_FROM_VOICE;
+        w->voice.heard++;
+        chat_to(w, SC_VTHINKING);
+        break;
+    case SC_EV_HEARD_NOTHING: go(w, SC_AVATAR, SC_IDLE, false); break;
+    case SC_EV_CHAT_REPLY:   // 読み上げを始められなければ、吹き出しだけにして続きを聞く
+        if (!e->ok) w->voice.bannered++;
+        chat_to(w, e->ok ? SC_VSPEAKING : SC_VLISTENING);
+        break;
+    case SC_EV_SPEAK_END:
+        if (e->how == SC_END_DONE) w->voice.answered++;
+        else if (e->how == SC_END_TOUCH) w->voice.interrupted++;
+        else w->voice.bannered++;
+        chat_to(w, SC_VLISTENING);
+        break;
     case SC_EV_TALK_CONNECTED: w->talk = SC_TLISTENING; break;
     case SC_EV_TALK_CONNECT_FAIL: fail_talk(w); break;
     case SC_EV_USER_SPOKE: w->talk = SC_TRESPONDING; break;

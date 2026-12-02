@@ -9,7 +9,7 @@ static constexpr int kFieldTop = 196;                                 // ホー�
 static constexpr int kMarkX = 256, kMarkH = 48;                       // ホームの右上の、ログのマーク（長押し）
 static constexpr int kLogTop = 44;                                    // ログの上の段。幅 kKeyW の「戻る」「要点／全部」▲ ▼
 static constexpr int kItemW = 160, kItemH = 62, kItemBottom = 186;    // 設定画面。2 列 × 3 段の項目
-static constexpr int kButtonW = 107;                                  // 設定画面の下の段。「戻る」「服装」「再起動」
+static constexpr int kButtonX[] = {0, 60, 150, 240, 320};             // 設定画面の下の段。「戻る」「服装」「音声」「再起動」の左端
 
 // 指の読み取り 1 回分（t は μs）から、起こすイベントを決める。なければ false。
 // キーボードは 1 分、入力欄は 5 秒さわらないと閉じる。長押しとこの時間が分かるように、指が動かなくても呼び続ける。

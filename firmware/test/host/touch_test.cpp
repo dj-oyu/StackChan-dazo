@@ -29,7 +29,7 @@ static void post(sc_event_kind_t k, int arg = 0) {
 static void tap(int x, int y) { feed(true, x, y); feed(true, x + 3, y - 3, 60); feed(false, 0, 0); }
 static void start(bool configured = true) {
     feed(false, 0, 0);
-    sc_init(&w, configured, SC_BARE);
+    sc_init(&w, configured, SC_BARE, SC_PTEXT);
     post(SC_EV_BOOT_DONE);
     s_events = 0;
 }
@@ -137,20 +137,24 @@ int main() {
     tap(20, 100);
     CHECK(w.kbd == SC_KSETTING && w.kbd_item == 2);
     tap(300, 20);
-    // 下の真ん中は服装。押すたびに替わる。となりのボタンへすべらせたら何もしない
-    tap(160, 220);
+    // 下の段は「戻る」「服装」「音声」「再起動」。服装と音声（AI プロバイダー）は押すたびに替わる。となりのボタンへすべらせたら何もしない
+    tap(100, 220);
     CHECK(w.screen == SC_SETTINGS && w.outfit == SC_HACKER);
-    tap(110, 230);
-    tap(210, 190);
+    tap(62, 230);
+    tap(145, 190);
     CHECK(w.outfit == SC_HACKER && w.kbd == SC_KOFF);
-    feed(true, 160, 220);
-    feed(true, 250, 220);
+    feed(true, 100, 220);
+    feed(true, 200, 220);
     feed(false, 0, 0);
-    CHECK(w.screen == SC_SETTINGS && w.outfit == SC_HACKER);
-    tap(90, 220);
+    CHECK(w.screen == SC_SETTINGS && w.outfit == SC_HACKER && w.provider == SC_PTEXT);
+    tap(152, 220);
+    CHECK(w.provider == SC_PREALTIME && w.outfit == SC_HACKER);
+    tap(235, 190);
+    CHECK(w.provider == SC_PTEXT && w.screen == SC_SETTINGS);
+    tap(30, 220);
     CHECK(w.screen == SC_AVATAR && w.outfit == SC_HACKER);
     post(SC_EV_SETTINGS_OPEN);
-    tap(230, 220);
+    tap(280, 220);
     CHECK(w.screen == SC_BOOT && s_last == SC_EV_SETTINGS_REBOOT);
 
     // 押している間にほかの理由で閉じたり開いたりしても、その指では何も起きない

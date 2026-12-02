@@ -4,11 +4,12 @@
 module stackchan_test {
   import stackchan.* from "./stackchan"
   import kbd.* from "./kbd"
+  import voice.* from "./voice"
 
   // ---------- 共通の前置き ----------
-  // 設定済みで起動し、ホームでオンラインになるまで
+  // 設定済みで起動し、ホームでオンラインになるまで（AI プロバイダーは Realtime の音声を持つもの。呼びかけると Talk になる）
   run homeOnline =
-    initWith(true).then(bootDone).then(wifiUp).then(internetUp)
+    initAs(true, Bare, PRealtime).then(bootDone).then(wifiUp).then(internetUp)
 
   // 会話して、応答を待っているところまで
   run talking =
@@ -790,7 +791,7 @@ module stackchan_test {
   // 終えるとふだんの待機に戻る
   run sentryStopTest =
     sentryOn.then(moving).then(still).then(sentryStop)
-      .expect(w.mode == Idle and w.res == wantRes(Avatar, Idle, false, KOff) and w.still == 0 and not(w.sawMotion))
+      .expect(w.mode == Idle and w.res == wantRes(Avatar, Idle, false, KOff, VIdle) and w.still == 0 and not(w.sawMotion))
 
   // 動いていたものが STALL_CHECKS 回続けて変わらなかったら、Telegram に 1 回だけ知らせる
   run sentryStallAlertTest =
@@ -863,4 +864,89 @@ module stackchan_test {
   run outfitToolInSentryTest =
     sentryOn.then(tgArrive(Chat)).then(agentStart).then(llm(RTools([WearHacker]))).then(runTool(TOk, true))
       .expect(w.outfit == Hacker and w.mode == Sentry)
+
+  // ================= 音声チャット（AI プロバイダーがテキストだけのとき。本体だけで聞いて、考えて、喋る） =================
+  run homeText = initWith(true).then(bootDone).then(wifiUp).then(internetUp)
+  // 聞き取れて、返事を待っているところまで / 返事を読み上げているところまで
+  run chatThinking = homeText.then(wake).then(heard)
+  run chatSpeaking = chatThinking.then(agentStart).then(llm(RText)).then(chatReply(true)).then(finish)
+
+  // 1 往復。文字起こし・音声合成・ウェイクワードは、同時に 1 つだけ動く。考えている間は何も動かさない
+  run chatRoundTripTest =
+    homeText.then(wake)
+      .expect(w.mode == VChat and w.voice.phase == VListening and w.talk == TNone and w.res.stt
+              and not(w.res.wakenet) and not(w.res.tracker) and not(w.res.realtime) and not(w.res.tts))
+      .then(heard)
+      .expect(w.voice.phase == VThinking and w.ag.inbox == [FromVoice] and not(w.res.stt) and not(w.res.tts))
+      .then(agentStart).then(llm(RText)).expect(not(canFinish(w)))   // 返事を声に渡すまで、ターンを片づけない
+      .then(chatReply(true)).expect(w.voice.phase == VSpeaking and w.res.tts and not(w.res.stt))
+      .then(finish)
+      .then(speakEnd(EndDone)).expect(w.voice.phase == VListening and w.res.stt and w.voice.n.answered == 1)
+      .then(heardNothing)
+      .expect(w.mode == Idle and w.voice.phase == VIdle and w.res.wakenet and w.res.tracker and not(w.res.stt))
+
+  // 会話の間は、LED と表情をモードの表示が持つ
+  run chatStatusTest =
+    homeText.then(wake).expect(ownerOf(w.req, Led) == Owner(Status) and ownerOf(w.req, Face) == Owner(Status))
+
+  // プロバイダーは設定画面で替える。Realtime の音声を持つものにすると、呼びかけは Talk になる
+  run providerSwitchTest =
+    homeText.expect(w.provider == PText)
+      .then(settingsOpen).then(providerNext).expect(w.provider == PRealtime)
+      .then(settingsClose).then(wake).expect(w.mode == Talk and w.voice.phase == VIdle and w.res.realtime)
+
+  // 設定の項目を打っている間は替えられない
+  run providerNotWhileTypingTest =
+    homeText.then(settingsOpen).then(kbdSetting(0)).expect(not(canProviderNext(w)))
+
+  // 選んだプロバイダーは、再起動・異常終了のあとも残る。初期化するとテキストだけに戻る
+  run providerKeptTest =
+    initAs(true, Bare, PRealtime).then(bootDone).then(crash).expect(w.provider == PRealtime)
+      .then(bootDone).then(settingsOpen).then(settingsReboot).expect(w.provider == PRealtime)
+      .then(bootDone).then(settingsOpen).then(providerNext).then(providerNext).then(factoryReset)
+      .expect(w.provider == PText)
+
+  // 読み上げを始められなければ、吹き出しだけにして続きを聞く
+  run chatTtsUnavailableTest =
+    chatThinking.then(agentStart).then(llm(RText)).then(chatReply(false))
+      .expect(w.voice.phase == VListening and w.voice.n.bannered == 1 and w.res.stt)
+
+  // 喋っている途中のタッチは、黙らせて次を聞く
+  run chatTouchInterruptsTest =
+    chatSpeaking.expect(not(canHeard(w)))
+      .then(speakEnd(EndTouch)).expect(w.voice.phase == VListening and w.voice.n.interrupted == 1)
+
+  // 声からのツールは Telegram と同じ経路で動く。音と「喋る」は見せない。写真は撮れる（確認パネルは出さない）
+  run chatToolsTest =
+    chatThinking.then(agentStart).then(llm(RTools([Photo, Sound]))).then(runTool(TOk, true)).then(runTool(TOk, true))
+      .expect(w.execs[0].outcome == TOk and w.execs[0].mode == VChat and w.execs[1].outcome == TUnknown and not(w.overlay))
+
+  // つながらなくて返事を作れなかったときも、そのことを喋る（返事は必ず 1 つ）
+  run chatFailedTurnIsSpokenTest =
+    chatThinking.then(internetDown).expect(w.mode == VChat)
+      .then(agentStart).then(llm(ErrRetryable)).then(backoffElapsed).then(llm(ErrRetryable)).then(backoffElapsed)
+      .then(llm(ErrRetryable)).expect(w.ag.result == Failed(FUnreachable))
+      .then(chatReply(true)).expect(w.voice.phase == VSpeaking)
+
+  // 返事を待っている間にやめたら、捨てたと数える。あとから届いた返事は喋らない。片づくまで次の会話は始めない
+  run chatEndWhileThinkingTest =
+    chatThinking.then(talkEnd)
+      .expect(w.mode == Idle and w.voice.n.abandoned == 1 and not(canWake(w)))
+      .then(agentStart).then(llm(RText)).expect(not(canChatReply(w)))
+      .then(finish).expect(canWake(w))
+
+  // 会話の間に届いた通知は、積んでおいて、会話のあとで読み上げる
+  run chatQueuesNoticeTest =
+    homeText.then(tgArrive(Chat)).then(wake).then(agentStart)
+      .then(llm(RTools([Speak]))).then(runTool(TOk, true))
+      .expect(w.mode == VChat and w.queue == 1 and w.n.injected == 0)
+      .then(heardNothing).then(drainQueue(true)).expect(w.mode == Announce)
+
+  // エージェントが止められている間は、聞き取っても渡せない
+  run chatPausedTest =
+    homeText.then(tgArrive(CmdStop)).then(wake).expect(not(canHeard(w)) and canHeardNothing(w))
+
+  // 喋っている途中で落ちたら、捨てたと数える
+  run chatCrashTest =
+    chatSpeaking.then(crash).expect(w.voice.phase == VIdle and w.voice.n.abandoned == 1 and w.mode == Idle)
 }

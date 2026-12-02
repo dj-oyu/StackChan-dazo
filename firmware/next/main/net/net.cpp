@@ -105,24 +105,24 @@ bool net_save_config(const char *key, const char *value) {
     return ok;
 }
 
-sc_outfit_t net_load_outfit() {
-    uint8_t v = SC_BARE;
+bool net_load_choice(const char *key) {
+    uint8_t v = 0;
     nvs_handle_t h;
-    if (nvs_open("sc", NVS_READONLY, &h) != ESP_OK) return SC_BARE;
-    nvs_get_u8(h, "outfit", &v);
+    if (nvs_open("sc", NVS_READONLY, &h) != ESP_OK) return false;
+    nvs_get_u8(h, key, &v);
     nvs_close(h);
-    return v == SC_HACKER ? SC_HACKER : SC_BARE;
+    return v == 1;
 }
 
-void net_save_outfit(sc_outfit_t outfit) {
+void net_save_choice(const char *key, bool second) {
     nvs_handle_t h;
     bool ok = nvs_open("sc", NVS_READWRITE, &h) == ESP_OK;
     if (ok) {
-        ok = nvs_set_u8(h, "outfit", (uint8_t)outfit) == ESP_OK && nvs_commit(h) == ESP_OK;
+        ok = nvs_set_u8(h, key, second) == ESP_OK && nvs_commit(h) == ESP_OK;
         nvs_close(h);
     }
-    if (ok) ESP_LOGI("sc", "服装を保存した");
-    else ESP_LOGW("sc", "服装を保存できない（再起動すると前の服に戻る）");
+    if (ok) ESP_LOGI("sc", "%s を保存した", key);
+    else ESP_LOGW("sc", "%s を保存できない（再起動すると前の選択に戻る）", key);
 }
 
 static void on_event(void *, esp_event_base_t base, int32_t id, void *data) {

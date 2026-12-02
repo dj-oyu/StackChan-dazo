@@ -14,11 +14,12 @@ int main(int argc, char **argv) {
         sc_event_t e;
         bool configured = false, ok = true;
         sc_outfit_t outfit = SC_BARE;
+        sc_provider_t provider = SC_PTEXT;
         sc_kbd_t was = w.kbd;
-        switch (sc_console_parse(line, &e, &configured, &outfit)) {
+        switch (sc_console_parse(line, &e, &configured, &outfit, &provider)) {
         case SC_LINE_EMPTY: continue;
         case SC_LINE_BAD: fprintf(stderr, "bad line\n"); return 2;
-        case SC_LINE_INIT: sc_init(&w, configured, outfit); break;
+        case SC_LINE_INIT: sc_init(&w, configured, outfit, provider); break;
         case SC_LINE_EVENT: ok = sc_can(&w, &e) && sc_apply(&w, &e) == SC_OK; sc_console_dict(&w.kb); break;
         }
         sc_console_report(&w, was, ok, device);

@@ -24,11 +24,13 @@ static void sync() {
     if (s_on.wakenet && !want.wakenet) voice_wakenet(false);
     if (s_on.realtime && !want.realtime) voice_realtime(false);
     if (s_on.tts && !want.tts) voice_tts(false);
+    if (s_on.stt && !want.stt) voice_stt(false);   // 文字起こしも内部 SRAM を取り合うので、止めてから始める
     if (s_on.display && !want.display) devices_display(false);
     if (s_on.camera && !want.camera) devices_camera(false);   // カメラは追跡と取り合うので、止めてから始める
     // 2. 始める
     if (!s_on.display && want.display) devices_display(true);
     if (!s_on.tts && want.tts) voice_tts(true);
+    if (!s_on.stt && want.stt) voice_stt(true);
     if (!s_on.realtime && want.realtime) voice_realtime(true);
     if (!s_on.wakenet && want.wakenet) voice_wakenet(true);
     if (!s_on.camera && want.camera) devices_camera(true);
@@ -52,8 +54,8 @@ static void sync() {
     if (camera_started) robot_head_home();   // 見張りは、待機の動きの途中の向きではなく、スマホで決めた向きから始める
 }
 
-void mode_init(bool configured, sc_outfit_t outfit) {
-    sc_init(&s_w, configured, outfit);
+void mode_init(bool configured, sc_outfit_t outfit, sc_provider_t provider) {
+    sc_init(&s_w, configured, outfit, provider);
     sync();
 }
 

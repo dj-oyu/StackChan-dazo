@@ -26,13 +26,13 @@ import zlib
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "host"))
 import replay  # noqa: E402
 
-RES = ["wakenet", "tracker", "idleMotion", "beat", "realtime", "tts", "display", "camera"]
+RES = ["wakenet", "tracker", "idleMotion", "beat", "realtime", "tts", "stt", "display", "camera"]
 OWNERS = ["head", "led", "face"]
 DEV = re.compile(r"(?:dev|ui): (\w+)=(\w+)")
 
 
 class Uart:
-    def __init__(self, qemu, flash, port=5555):
+    def __init__(self, qemu, flash, port=47123):   # 5555 は、この PC では途中で接続が切れた（2026-12-02。相手は不明）
         # 仮想液晶は、QEMU が画面を更新するまで次の描き込みを待つ。画面なし（-nographic）だと永久に待つので、
         # SDL の画面を「表示先なし」（SDL_VIDEODRIVER=dummy）で持たせる。窓は出ない
         self.proc = subprocess.Popen(

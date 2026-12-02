@@ -5,7 +5,7 @@
     python replay.py <sc_replay 実行ファイル> <trace.itf.json>...
 
 各トレースについて:
-  1. 最初の状態の w.configured と w.outfit で sc_init() する
+  1. 最初の状態の w.configured・w.outfit・w.provider で sc_init() する
   2. 2 番目以降の状態の ev（遷移の名前と引数）を、1 行のイベントとして実行ファイルに渡す
   3. 実行ファイルが出す状態（JSON）と、トレースの w を比べる。最初に食い違った場所を表示して止まる
 """
@@ -82,7 +82,7 @@ def load(path):
     trace = json.load(open(path, encoding="utf-8"))
     states = [{k: canon(v) for k, v in s.items() if not k.startswith("#") and not k.startswith("mbt::")}
               for s in trace["states"]]
-    lines = ["init " + ("1 " if states[0]["w"]["configured"] else "0 ") + states[0]["w"]["outfit"]]
+    lines = ["init " + ("1 " if states[0]["w"]["configured"] else "0 ") + states[0]["w"]["outfit"] + " " + states[0]["w"]["provider"]]
     lines += [event_line(s["ev"]) for s in states[1:]]
     return states, lines
 

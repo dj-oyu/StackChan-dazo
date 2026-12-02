@@ -42,7 +42,7 @@ static constexpr bool kDevice = true;   // 設定を打っている間は、口�
 // 手で打って確かめるときに読む 1 行（テストは JSON の行だけを見る）
 static void log_summary(const sc_world_t *w) {
     static const char *SCREEN[] = {"Boot", "Onboarding", "Avatar", "Settings", "Updating", "SafeMode", "PowerOff"};
-    static const char *MODE[] = {"Idle", "Talk", "Announce", "Sentry"};
+    static const char *MODE[] = {"Idle", "Talk", "Announce", "Sentry", "VChat"};
     static const char *TALK[] = {"-", "connecting", "listening", "responding"};
     ESP_LOGI("mode", "%s %s talk=%s wifi=%d net=%d queue=%d%s", SCREEN[w->screen], MODE[w->mode], TALK[w->talk],
              w->wifi, w->internet, (int)w->queue, w->asleep ? " asleep" : "");
@@ -197,6 +197,7 @@ static void apply(const sc_event_t *e) {
     int32_t alerts = w->n.stall_alerts, inbox = w->ag.inbox_len, saves = w->n.saves;
     sc_kbd_t was = w->kbd;
     sc_outfit_t outfit = w->outfit;
+    sc_provider_t provider = w->provider;
     static char typed[sizeof w->kb.text];   // 決めると消えるので、先に写しておく
     if (was != SC_KOFF) memcpy(typed, w->kb.text, sizeof typed);
     if (mode_post(e) != SC_OK) {
@@ -212,13 +213,15 @@ static void apply(const sc_event_t *e) {
     if (w->n.stall_alerts > alerts) net_tg_send_photo("StackChan: 動きが止まりました（5 分間変化なし）");
     if (w->ag.inbox_len > inbox && w->ag.inbox[inbox] == SC_FROM_DEVICE) brain_typed(typed);
     if (w->n.saves > saves) ui_set_item(w->kbd_item, net_save_config(kConfigKeys[w->kbd_item], typed) ? ITEM_SAVED : ITEM_FAILED);
-    if (w->outfit != outfit) net_save_outfit(w->outfit);
+    if (w->outfit != outfit) net_save_choice("outfit", w->outfit == SC_HACKER);
+    if (w->provider != provider) net_save_choice("provider", w->provider == SC_PREALTIME);   // 初期化でテキストだけに戻るときも書く
     if (e->kind == SC_EV_SETTINGS_REBOOT) esp_restart();   // 保存した設定は、起動するときに読む
 #else
     (void)alerts;
     (void)inbox;
     (void)saves;
     (void)outfit;
+    (void)provider;
 #endif
     if (was != SC_KOFF) memset(typed, 0, sizeof typed);
     show();
@@ -257,11 +260,12 @@ static void console_line(char *line) {
     sc_event_t e;
     bool configured = false;
     sc_outfit_t outfit = SC_BARE;
-    switch (sc_console_parse(line, &e, &configured, &outfit)) {
+    sc_provider_t provider = SC_PTEXT;
+    switch (sc_console_parse(line, &e, &configured, &outfit, &provider)) {
     case SC_LINE_EMPTY: return;
     case SC_LINE_BAD: printf("{\"error\":\"bad_line\"}\n"); return;
     case SC_LINE_INIT:
-        mode_init(configured, outfit);
+        mode_init(configured, outfit, provider);
         show();
         sc_console_dump(mode_world());
         fflush(stdout);
@@ -271,7 +275,7 @@ static void console_line(char *line) {
 }
 
 static void state_json(char *buf, size_t n) {   // ページの /state（別のタスクから読むが、数を読むだけ）
-    static const char *MODE[] = {"Idle", "Talk", "Announce", "Sentry"};
+    static const char *MODE[] = {"Idle", "Talk", "Announce", "Sentry", "VChat"};
     const sc_world_t *w = mode_world();
     snprintf(buf, n, "{\"mode\":\"%s\",\"still\":%d,\"alerts\":%d,\"remote\":%s,\"tailnet\":%s,\"heap\":%u,\"heap_block\":%u,\"heap_min\":%u}", MODE[w->mode], (int)w->still,
              (int)w->n.stall_alerts, w->remote ? "true" : "false", w->tailnet ? "true" : "false",
@@ -293,13 +297,13 @@ extern "C" void app_main(void) {
     devices_init();
     face3d_init();
 #if CONFIG_SC_BOARD_QEMU
-    mode_init(false, SC_BARE);  // QEMU では未設定として起動する
+    mode_init(false, SC_BARE, SC_PTEXT);  // QEMU では未設定として起動する
     ui_set_reply("見本です。長い返事は、3 行ずつに分けて出します。タップすると次に進みます。\n"
                  "ここが最後のページです。タップすると閉じます。");
 #else
     static NetConfig cfg;
     bool configured = net_load_config(&cfg);
-    mode_init(configured, net_load_outfit());
+    mode_init(configured, net_load_choice("outfit") ? SC_HACKER : SC_BARE, net_load_choice("provider") ? SC_PREALTIME : SC_PTEXT);
     for (int i = 0; i < SC_SETTING_ITEMS; i++) ui_set_item(i, net_has_config(&cfg, i) ? ITEM_SET : ITEM_EMPTY);
     size_t dict_bytes = 0;
     int64_t t0 = esp_timer_get_time();

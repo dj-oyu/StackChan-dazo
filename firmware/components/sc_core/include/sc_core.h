@@ -38,7 +38,11 @@ extern "C" {
 // ---------- 型 ----------
 typedef enum { SC_BOOT, SC_ONBOARDING, SC_AVATAR, SC_SETTINGS, SC_UPDATING, SC_SAFEMODE, SC_POWEROFF } sc_screen_t;
 typedef enum { SC_OFORM, SC_OTRYING, SC_OFAILED } sc_onboard_t;
-typedef enum { SC_IDLE, SC_TALK, SC_ANNOUNCE, SC_SENTRY } sc_mode_t;   // SC_SENTRY: セントリーモード（スマホから見張る）
+// SC_SENTRY: セントリーモード（スマホから見張る）。SC_VCHAT: 本体だけで聞いて喋る会話（spec/voice.qnt）。SC_TALK は Realtime
+typedef enum { SC_IDLE, SC_TALK, SC_ANNOUNCE, SC_SENTRY, SC_VCHAT } sc_mode_t;
+typedef enum { SC_PTEXT, SC_PREALTIME } sc_provider_t;   // AI プロバイダー: テキストだけ（呼びかけると VChat）/ Realtime の音声を持つ（Talk）
+typedef enum { SC_VIDLE, SC_VLISTENING, SC_VTHINKING, SC_VSPEAKING } sc_vphase_t;
+typedef struct { sc_vphase_t phase; int32_t heard, answered, interrupted, bannered, abandoned; } sc_voice_t;   // voice.qnt の Voice
 typedef enum { SC_TNONE, SC_TCONNECTING, SC_TLISTENING, SC_TRESPONDING } sc_talk_t;
 typedef enum { SC_BOK, SC_BLOW, SC_BCRITICAL } sc_battery_t;
 typedef enum { SC_END_DONE, SC_END_TOUCH, SC_END_FAIL } sc_announce_end_t;
@@ -85,6 +89,7 @@ typedef enum { SC_NO_RESULT, SC_REPLIED, SC_FAILED } sc_result_kind_t;
 
 typedef struct {
     bool wakenet, tracker, idle_motion, beat, realtime, tts, display;
+    bool stt;      // 文字起こし（VChat で聞いている間）
     bool camera;   // セントリーモードの配信と映像の比べ
 } sc_res_t;
 
@@ -144,6 +149,8 @@ typedef struct {
     sc_log_view_t log; int32_t log_back;   // ログと、何ページ前を見ているか
     int32_t bubble;   // 返事の吹き出しの、まだ読んでいないページ数（0 なら出さない）
     sc_outfit_t outfit;   // 再起動しても残る（呼ぶ側が保存し、sc_init に渡す）
+    sc_provider_t provider;   // 同じく、再起動しても残る
+    sc_voice_t voice;     // VChat の中身
     bool configured, healthy; int32_t boot_failures; bool ota_pending, running_new;
     sc_battery_t battery; bool time_synced; int32_t cron_count;
     bool wifi, internet, tailnet, remote;
@@ -162,7 +169,7 @@ typedef enum {
     SC_EV_POWER_ON, SC_EV_BOOT_DONE, SC_EV_MARK_HEALTHY, SC_EV_CRASH,
     SC_EV_ONBOARD_SUBMIT, SC_EV_ONBOARD_RESULT, SC_EV_ONBOARD_RETRY, SC_EV_ONBOARD_SKIP,
     SC_EV_GUIDE_NEXT, SC_EV_GUIDE_PREV,
-    SC_EV_SAFE_RETRY, SC_EV_FACTORY_RESET, SC_EV_SETTINGS_OPEN, SC_EV_SETTINGS_CLOSE, SC_EV_SETTINGS_REBOOT, SC_EV_OUTFIT_NEXT,
+    SC_EV_SAFE_RETRY, SC_EV_FACTORY_RESET, SC_EV_SETTINGS_OPEN, SC_EV_SETTINGS_CLOSE, SC_EV_SETTINGS_REBOOT, SC_EV_OUTFIT_NEXT, SC_EV_PROVIDER_NEXT,
     SC_EV_LOG_OPEN, SC_EV_LOG_SWITCH, SC_EV_LOG_SCROLL, SC_EV_LOG_CLOSE, SC_EV_BUBBLE_SHOW,
     SC_EV_OTA_START, SC_EV_OTA_DONE, SC_EV_BATTERY_TO, SC_EV_SLEEP, SC_EV_TOUCH,
     SC_EV_KBD_SETTING, SC_EV_KBD_ASK, SC_EV_KBD_CANCEL,
@@ -170,7 +177,7 @@ typedef enum {
     SC_EV_WIFI_UP, SC_EV_WIFI_DOWN, SC_EV_INTERNET_UP, SC_EV_INTERNET_DOWN,
     SC_EV_TAILNET_UP, SC_EV_TAILNET_DOWN, SC_EV_REMOTE_CONNECT, SC_EV_REMOTE_DISCONNECT,
     SC_EV_REMOTE_CMD, SC_EV_REMOTE_RELEASE, SC_EV_NTP_SYNC, SC_EV_SENTRY_START, SC_EV_SENTRY_STOP, SC_EV_SENTRY_FRAME,
-    SC_EV_WAKE, SC_EV_TALK_CONNECTED, SC_EV_TALK_CONNECT_FAIL, SC_EV_USER_SPOKE, SC_EV_RESPONSE_DONE,
+    SC_EV_WAKE, SC_EV_HEARD, SC_EV_HEARD_NOTHING, SC_EV_CHAT_REPLY, SC_EV_SPEAK_END, SC_EV_TALK_CONNECTED, SC_EV_TALK_CONNECT_FAIL, SC_EV_USER_SPOKE, SC_EV_RESPONSE_DONE,
     SC_EV_BARGE_IN, SC_EV_TALK_END, SC_EV_TALK_DROP, SC_EV_VOICE_CALL, SC_EV_VOICE_TOOL_RUN,
     SC_EV_DRAIN_QUEUE, SC_EV_ANNOUNCE_END, SC_EV_PERSON_FOUND, SC_EV_PERSON_LOST,
     SC_EV_BEAT_ON, SC_EV_BEAT_OFF, SC_EV_TOOL_LEASE_EXPIRE,
@@ -181,9 +188,9 @@ typedef enum {
 
 typedef struct {
     sc_event_kind_t kind;
-    bool ok;                         // onboardResult / otaDone / drainQueue(ttsOk) / runTool(ttsOk) / sentryFrame(changed)
+    bool ok;                         // onboardResult / otaDone / drainQueue(ttsOk) / runTool(ttsOk) / chatReply(ttsOk) / sentryFrame(changed)
     sc_battery_t battery;            // batteryTo
-    sc_announce_end_t how;           // announceEnd
+    sc_announce_end_t how;           // announceEnd / speakEnd
     sc_tg_msg_t msg;                 // tgArrive
     sc_tool_kind_t kind_arg;         // voiceCall
     sc_tool_outcome_t ran;           // voiceToolRun / runTool
@@ -195,7 +202,7 @@ typedef struct {
 
 typedef enum { SC_OK = 0, SC_ERR_NOT_ENABLED } sc_err_t;
 
-void sc_init(sc_world_t *w, bool configured, sc_outfit_t outfit);
+void sc_init(sc_world_t *w, bool configured, sc_outfit_t outfit, sc_provider_t provider);
 bool sc_can(const sc_world_t *w, const sc_event_t *e);
 // sc_can が false なら何もせず SC_ERR_NOT_ENABLED
 sc_err_t sc_apply(sc_world_t *w, const sc_event_t *e);

@@ -258,11 +258,15 @@ static void draw_settings(const Band &b) {
         draw_center(b, x, y + 5, kItemW, kText, kItems[i].name);
         draw_center(b, x, y + 31, kItemW, s_item[i] == ITEM_FAILED ? kArmed : s_item[i] == ITEM_SAVED ? kTitle : kDim, STATE[s_item[i]]);
     }
-    for (int i = 0; i < 3; i++) fill_rect(b, i * kButtonW + 1, kItemBottom + 1, kButtonW - 2, kScreenH - kItemBottom - 2, i == 1 ? kKey : kLit);
-    draw_center(b, 0, kItemBottom + 14, kButtonW, kText, "戻る");
-    draw_center(b, kButtonW, kItemBottom + 1, kButtonW, kText, "服装");
-    draw_center(b, kButtonW, kItemBottom + 27, kButtonW, kTitle, s_w->outfit == SC_HACKER ? "ハッカー" : "普段");
-    draw_center(b, 2 * kButtonW, kItemBottom + 14, kButtonW, kText, "再起動");
+    // 下の段。真ん中の 2 つは、名前の下に今の選択を出す。音声は AI プロバイダー（本体で聞いて喋るか、Realtime か）
+    const char *LABEL[] = {"戻る", "服装", "音声", "再起動"};
+    const char *NOW[] = {nullptr, s_w->outfit == SC_HACKER ? "ハッカー" : "普段", s_w->provider == SC_PREALTIME ? "クラウド" : "本体", nullptr};
+    for (int i = 0; i < 4; i++) {
+        const int x = kButtonX[i], w = kButtonX[i + 1] - x;
+        fill_rect(b, x + 1, kItemBottom + 1, w - 2, kScreenH - kItemBottom - 2, NOW[i] ? kKey : kLit);
+        draw_center(b, x, kItemBottom + (NOW[i] ? 1 : 14), w, kText, LABEL[i]);
+        if (NOW[i]) draw_center(b, x, kItemBottom + 27, w, kTitle, NOW[i]);
+    }
 }
 
 void ui_band(const Band &b) {
@@ -313,7 +317,7 @@ static void show_guide(int page) {
 
 bool ui_show(const sc_world_t *w) {
     static bool typing = false;
-    static sc_outfit_t outfit;
+    static int chosen;
     const bool was_typing = typing;
     s_w = w;
     typing = w->kbd != SC_KOFF;
@@ -323,8 +327,8 @@ bool ui_show(const sc_world_t *w) {
     bool form = w->screen == SC_ONBOARDING && w->onboard == SC_OFORM;
     int guide = form ? (int)w->guide : -1;
     bool sentry = w->mode == SC_SENTRY;
-    const bool worn = w->screen == SC_SETTINGS && w->outfit != outfit;   // 設定画面の、今の服の名前が変わる
-    outfit = w->outfit;
+    const bool worn = w->screen == SC_SETTINGS && w->outfit * 2 + w->provider != chosen;   // 設定画面の、今の服か音声の名前が変わる
+    chosen = w->outfit * 2 + w->provider;
     if (w->log == SC_LOFF && !typing && !was_typing && !worn && guide == s_shown_guide && w->screen == s_shown_screen && w->onboard == s_shown_onboard && sentry == s_shown_sentry)
         return false;
     if (form) show_guide(guide);

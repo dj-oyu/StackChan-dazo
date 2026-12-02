@@ -80,7 +80,7 @@ int main(int, char **argv) {
     CHECK(find("か", "ー", 0, &n) == "" && n == 0);     // 子音が決まらない
 
     // sc_core とつなぐ: かんし゛ → 変換 → 次候補（画面にない候補は出ず、最後は読みのまま）
-    sc_init(&w, true, SC_BARE);
+    sc_init(&w, true, SC_BARE, SC_PTEXT);
     post(SC_EV_BOOT_DONE);
     post(SC_EV_TOUCH);
     post(SC_EV_KBD_ASK);
