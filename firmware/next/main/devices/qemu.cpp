@@ -11,7 +11,10 @@ static esp_lcd_panel_handle_t s_panel;
 static uint16_t s_band[kWidth * kBandRows];
 
 uint16_t *devices_band() { return s_band; }
-void devices_send_band(int y, uint16_t *px) { esp_lcd_panel_draw_bitmap(s_panel, 0, y, kWidth, y + kBandRows, px); }
+void devices_send_band(int y, uint16_t *px) {
+    for (int i = 0; i < kWidth * kBandRows; i++) px[i] = __builtin_bswap16(px[i]);   // 帯は実機の液晶の順。仮想液晶は逆
+    esp_lcd_panel_draw_bitmap(s_panel, 0, y, kWidth, y + kBandRows, px);
+}
 
 // QEMU の仮想液晶
 void devices_init() {

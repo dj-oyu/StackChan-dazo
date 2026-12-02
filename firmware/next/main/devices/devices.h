@@ -7,7 +7,7 @@
 
 void devices_init();
 void devices_display(bool on);
-// 液晶（320×240）に 1 画面を送る。上から kBandRows 行ずつ、次に送る帯を受け取り、全部の画素（RGB565）を描いてから送る:
+// 液晶（320×240）に 1 画面を送る。上から kBandRows 行ずつ、次に送る帯を受け取り、全部の画素（RGB565。上位バイトが先）を描いてから送る:
 //   for (int y = 0; y < 240; y += kBandRows) { uint16_t *px = devices_band(); …描く…; devices_send_band(y, px); }
 // 実機の帯は 2 枚。1 枚を送る間に、もう 1 枚を描ける。devices_band は、どちらかが空くまで待つ
 static constexpr int kBandRows = 10;

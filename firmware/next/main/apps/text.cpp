@@ -45,12 +45,13 @@ static const lv_font_fmt_txt_glyph_dsc_t *find(uint32_t cp, const lv_font_fmt_tx
 }
 static int advance(const lv_font_fmt_txt_glyph_dsc_t *g) { return (g->adv_w + 8) >> 4; }
 
-static uint16_t mix(uint16_t fg, uint16_t bg, int a) {   // a = 0〜15
+static uint16_t mix(uint16_t fg, uint16_t bg, int a) {   // a = 0〜15。色のバイトは、混ぜる間だけ元の順に戻す
+    fg = __builtin_bswap16(fg), bg = __builtin_bswap16(bg);
     auto ch = [&](int shift, int mask) {
         int f = (fg >> shift) & mask, b = (bg >> shift) & mask;
         return (b * 15 + (f - b) * a + 7) / 15 << shift;
     };
-    return (uint16_t)(ch(11, 31) | ch(5, 63) | ch(0, 31));
+    return __builtin_bswap16((uint16_t)(ch(11, 31) | ch(5, 63) | ch(0, 31)));
 }
 
 static int alpha(const uint8_t *bits, const lv_font_fmt_txt_glyph_dsc_t *g, int c, int r) {

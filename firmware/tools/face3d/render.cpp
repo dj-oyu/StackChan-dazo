@@ -18,6 +18,7 @@ static void paint() {
     if (st.triangles > s_max_tris) s_max_tris = st.triangles;
     if (st.full) { puts("頂点か三角形の入れ物が足りない（kMaxVerts / kMaxTris / kMaxTexVerts）"); exit(1); }
     for (int y = 0; y < kFaceH; y += kFaceBandRows) face3d_band(y, kFaceBandRows, s_frame + y * kFaceW);
+    for (uint16_t &p : s_frame) p = (uint16_t)(p << 8 | p >> 8);   // 液晶へ送る順（上位バイトが先）から戻す
 }
 
 // 表情が移りきるまで待つ。呼吸の 1 周（2π / 2.1 秒）ちょうどを進めるので、上下のずれは 0 になる

@@ -181,11 +181,11 @@ def level_part(out, name, m):   # 電池の目盛りは、四角形 1 つ
 
 def inside_part(out, m, rim):
     cols = np.arange(1, 36, 2)   # 頭頂のとがり（27 列目）を残す
-    g = m.p.reshape(4, 36, 3)[:, cols].copy()
+    g = m.p.reshape(4, 36, 3)[[0, 2, 3]][:, cols].copy()   # 色が一定で、ほとんど顔に隠れるので、輪は 3 つで足りる。奥はふさがない
     center = rim.p.reshape(SEGS, 8, 3).mean(1)   # 一番前の輪は、縁の管の中心に合わせる（横から見てもすき間ができない）
     g[0] = center[np.round(cols * SEGS / 36).astype(int)]
     p = g.reshape(-1, 3)
-    blocks = [(0, 4, 18, 0), (54, 0, 17, 0), (0, 4, 18, 1), (54, 0, 17, 1)]   # 表と裏
+    blocks = [(0, 3, 18, 0), (0, 3, 18, 1)]   # 表と裏
     return out.part("inside", p, None, blocks, "LINING", flat=40)
 
 
@@ -357,8 +357,8 @@ def main():
     hood.append(head_part(out, "head_hood", head, [1, 3, 5, 7, 9, 10], 2, "HOOD_FACE"))
     hood += [tube_part(out, f"hood_{mat.lower()}", get(n), mat, 2) for n, mat in tubes]
     hood.append(inside_part(out, get("Hood4Inside"), get("Hood4Rim")))
-    bare = [head_part(out, "head_bare", head, list(range(15)), 1, "SKIN")]
-    bare += [tube_part(out, f"bare_{mat.lower()}", get(n), mat, 1) for n, mat in tubes]
+    bare = [head_part(out, "head_bare", head, [1, 3] + list(range(5, 15)), 1, "SKIN")]   # 正面側の輪は輪郭に出ないので、1 つおきに抜く
+    bare += [tube_part(out, f"bare_{mat.lower()}", get(n), mat, 2 if mat == "STEEL" else 1) for n, mat in tubes]   # 先の金具は半径 5 画素
     levels = [level_part(out, f"level{k}", get(f"BatLevel{k}")) for k in range(1, 5)]
     for name, parts in (("Hood", hood), ("Bare", bare), ("Level", levels)):
         out.text.append(f"const Part k{name}Parts[] = {{\n" + ",\n".join(parts) + f"}};\nconst int k{name}PartCount = {len(parts)};")

@@ -3,4 +3,4 @@ idf_component_register(
     SRCS "face3d.cpp" "face3d_data.cpp" "raster.cpp"
     INCLUDE_DIRS "include"
 )
-target_compile_options(${COMPONENT_LIB} PRIVATE -O2 -Wno-missing-braces -Wno-missing-field-initializers)
+target_compile_options(${COMPONENT_LIB} PRIVATE -O3 -Wno-missing-braces -Wno-missing-field-initializers)

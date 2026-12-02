@@ -11,8 +11,9 @@ struct Band {
     int y0, rows;
 };
 
+// 帯の画素は、液晶へ送る順（上位バイトが先）で持つ。送る前の入れ替えが要らない
 constexpr uint16_t rgb565(uint32_t rgb) {
-    return (uint16_t)(((rgb >> 8) & 0xF800) | ((rgb >> 5) & 0x07E0) | ((rgb >> 3) & 0x001F));
+    return (uint16_t)(((rgb >> 16) & 0x00F8) | ((rgb >> 13) & 0x0007) | ((rgb << 3) & 0xE000) | ((rgb << 5) & 0x1F00));
 }
 // 画面の外にはみ出した分は描かない
 void fill_rect(const Band &b, int x, int y, int w, int h, uint16_t color);

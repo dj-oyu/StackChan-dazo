@@ -16,7 +16,7 @@ static constexpr float kMorph = 13;   // 表情の移り変わりの速さ。約
 static float s_time, s_open, s_edge;  // s_edge は、縁のぼかしの幅（画面で 0.9 画素）
 
 static Vec on_face(Dot d) {
-    float ax = fabsf(d.x) / kA, ay = fabsf(d.y) / kB, k = 1 - ax * ax * ax - ay * ay * ay;
+    float ax = fabsf(d.x) * (1 / kA), ay = fabsf(d.y) * (1 / kB), k = 1 - ax * ax * ax - ay * ay * ay;   // 割り算は遅いので、逆数を掛ける
     return {d.x, d.y, (k > 0 ? kC * sqrtf(k) : 0) + d.lift};
 }
 
@@ -28,22 +28,24 @@ static void widen(float &y0, float &y1, float want) {
     y1 = m + want * 0.5f;
 }
 
-// 形を描き、上下の縁に透明度 1→0 の細い帯を付けてぎざぎざを消す。色の位置は、上の線が u0、下の線が u1
-static void draw(const Strip &s, int cols, int mat, int edge_mat, float u0, float u1) {
+// 形を描き、上下の縁に透明度 1→0 の細い帯を付けてぎざぎざを消す。色の位置は、上の線が u0、下の線が u1。
+// step が 2 なら真ん中の行を使わない（色も浮きもほぼ直線の形は、三角形を半分にしても絵が変わらない）
+static void draw(const Strip &s, int cols, int mat, int edge_mat, float u0, float u1, int step = 2) {
     int id[kCols + 1][3], in[kCols + 1][2], out[kCols + 1][2];
     for (int i = 0; i <= cols; i++) {
-        for (int j = 0; j < 3; j++) id[i][j] = raster_put(on_face(s.p[i][j]), u0 + (u1 - u0) * j * 0.5f);
+        Vec at[3];   // 表面の位置。縁の帯にも使う
+        for (int j = 0; j < 3; j += step) id[i][j] = raster_put(at[j] = on_face(s.p[i][j]), u0 + (u1 - u0) * j * 0.5f);
         for (int j = 0; j < 2; j++) {
-            Vec v = on_face(s.p[i][j * 2]);
+            Vec v = at[j * 2];
             v.y += j ? s_edge : -s_edge;
             out[i][j] = raster_put(v, 0);
             in[i][j] = raster_copy(id[i][j * 2], 255);
         }
     }
     for (int i = 0; i < cols; i++) {
-        for (int j = 0; j < 2; j++) {   // 口角のように折り返した所は、裏向きになっても描く
-            raster_tri(id[i][j], id[i + 1][j], id[i + 1][j + 1], mat, true);
-            raster_tri(id[i][j], id[i + 1][j + 1], id[i][j + 1], mat, true);
+        for (int j = 0; j < 2; j += step) {   // 口角のように折り返した所は、裏向きになっても描く
+            raster_tri(id[i][j], id[i + 1][j], id[i + 1][j + step], mat, true);
+            raster_tri(id[i][j], id[i + 1][j + step], id[i][j + step], mat, true);
         }
         raster_tri(out[i][0], out[i + 1][0], in[i + 1][0], edge_mat);
         raster_tri(out[i][0], in[i + 1][0], in[i][0], edge_mat);
@@ -108,7 +110,7 @@ static void draw_eye(int side, const FaceInput &in) {
         widen(y0, y1, 5.5f * (0.25f + 0.75f * sqrtf(r)));
         for (int j = 0; j < 3; j++) s.p[i][j] = {ex + hw * t, ey + y0 + (y1 - y0) * j * 0.5f, 3 + (j == 1 ? 5 * r : 0)};
     }
-    draw(s, kCols, EYE, B_LINE, 10, 10 + 215 * clamp((height - 5) / 16, 0, 1));   // 閉じるにつれて、青が消えて 1 本の線になる
+    draw(s, kCols, EYE, B_LINE, 10, 10 + 215 * clamp((height - 5) / 16, 0, 1), 1);   // 閉じるにつれて、青が消えて 1 本の線になる
     const float arch = (top + bottom) * 0.5f, closed = clamp((9 - height) / 5, 0, 1);
     draw_lash(s, ex, ey, hw, arch, slant * 0.6f, side, closed * clamp(-arch / 8, 0, 1));
 

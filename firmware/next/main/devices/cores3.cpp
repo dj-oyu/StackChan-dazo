@@ -117,8 +117,6 @@ uint16_t *devices_band() {
     return s_band[next ^= 1];
 }
 void devices_send_band(int y, uint16_t *px) {
-    uint32_t *p = (uint32_t *)px;   // SPI は上位バイトから送る。2 画素ずつ入れ替える
-    for (int i = 0; i < kW * kBandRows / 2; i++) p[i] = ((p[i] & 0x00FF00FFu) << 8) | ((p[i] >> 8) & 0x00FF00FFu);
     if (y == 0) {   // 範囲の指定は 1 画面に 1 回。tx_param は、前の画面を送り終わるまで待つ
         const uint8_t cols[4] = {0, 0, (kW - 1) >> 8, (kW - 1) & 0xFF}, rows[4] = {0, 0, 0, kH - 1};
         ESP_ERROR_CHECK(esp_lcd_panel_io_tx_param(s_lcd, 0x2A, cols, sizeof cols));

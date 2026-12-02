@@ -24,7 +24,7 @@ struct FaceInput {
 void face3d_init();
 // 1 フレーム分の頂点を計算し、見える三角形の一覧を作る。dt は前のフレームからの秒数
 void face3d_update(const FaceInput &in, float dt);
-// 上から y0 行目からの rows 行（kFaceBandRows まで）を RGB565 で描く。1 行は kFaceW 画素
+// 上から y0 行目からの rows 行（kFaceBandRows まで）を RGB565 で描く。1 行は kFaceW 画素。バイトは液晶へ送る順（上位が先）
 void face3d_band(int y0, int rows, uint16_t *px);
 
 struct FaceStats { int vertices, triangles; bool full; };   // triangles は見える分だけ。full は入れ物が足りず絵が欠けた印
