@@ -7,10 +7,10 @@ C の中心部 [`components/sc_core`](../components/sc_core) は、この仕様�
 | ファイル | 中身 |
 |---|---|
 | [stackchan.qnt](stackchan.qnt) | 状態 `w`（1 つの記録）、方針の純粋な関数、遷移 77 個（`canX` と `fX` の組）、不変条件 45 個 |
-| [stackchan_test.qnt](stackchan_test.qnt) | シナリオのテスト 150 本（成功の経路と、失敗のそれぞれの経路） |
+| [stackchan_test.qnt](stackchan_test.qnt) | シナリオのテスト 151 本（成功の経路と、失敗のそれぞれの経路） |
 | [voice.qnt](voice.qnt) と [voice_test.qnt](voice_test.qnt) | 音声チャット（本体だけで聞いて、考えて、喋る）の段階と数。`stackchan.qnt` が読み込む。それだけを動かすテスト 11 本 |
 | [../components/sc_core](../components/sc_core) | C の実装（`sc_can()` / `sc_apply()`）。入出力も ESP-IDF への依存もない |
-| [../test/host](../test/host) | PC 上のテスト。Quint のトレースを C で 1 歩ずつ再生して、状態が一致するかを比べる。顔と首の動き（`next/main/robot/motion.cpp`）のテストもある |
+| [../test/host](../test/host) | PC 上のテスト。Quint のトレースを C で 1 歩ずつ再生して、状態と、その状態で許される遷移の一覧（`obs.can`）が一致するかを比べる。顔と首の動き（`next/main/robot/motion.cpp`）のテストもある |
 | [../next](../next) と [../test/qemu](../test/qemu) | 新しいファームと、QEMU（ESP32-S3）上のテスト。同じトレースを UART で流し、状態と資源の切り替えを比べる |
 | [../tools/harness](../tools/harness) | 過剰設計・過剰実装を止める検査（`budget.json` の上限と決まり） |
 

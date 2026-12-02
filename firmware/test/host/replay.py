@@ -36,10 +36,11 @@ def canon(v):
 
 
 def normalize(state):
-    """仕様の w と obs だけを取り出し、集合として扱うもの（req, voiceTools）は順番をそろえる。"""
+    """仕様の w と obs だけを取り出し、集合として扱うもの（req, voiceTools, can）は順番をそろえる。"""
     s = json.loads(json.dumps({"w": state["w"], "obs": state["obs"]}))
     s["w"]["req"] = sorted(s["w"]["req"], key=lambda x: json.dumps(x))
     s["obs"]["voiceTools"] = sorted(s["obs"]["voiceTools"])
+    s["obs"]["can"] = sorted(s["obs"].get("can", []), key=lambda x: json.dumps(x))   # 許される遷移（C は sc_can で数える）
     return s
 
 

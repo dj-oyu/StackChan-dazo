@@ -99,6 +99,46 @@ static void dump_chars(const char *s) {
     printf("]");
 }
 
+// 仕様の canList: sc_can が許す遷移と引数。引数のない遷移は 0。列挙型は表の番号、llm の 10〜13 は道具の数 0〜3 の RTools
+static void dump_can(const sc_world_t *w) {
+    static const int LOG[] = {-2, -1, 0, 1, 2}, BUBBLE[] = {0, 1, SC_BUBBLE_MAX, SC_BUBBLE_MAX + 1}, ITEM[] = {-1, 0, 1, 2, 3, 4, 5, 6},
+                     CELL[] = {-1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}, SLIDE[] = {-3, -2, -1, 0, 1, 2, 3},
+                     LLMS[] = {0, 2, 3, 4, 5, 6, 10, 11, 12, 13}, ENUM[] = {0, 1, 2, 3, 4, 5, 6, 7}, ZERO[] = {0};
+    _Static_assert(N(ITEM) == SC_SETTING_ITEMS + 2, "kbdSetting は -1 から SETTING_ITEMS まで");
+    printf(",\"can\":[");
+    bool first = true;
+    for (int k = 0; k < SC_EV_COUNT; k++) {
+        const int *xs = ZERO;
+        int n = 1;
+        switch (k) {
+        case SC_EV_LOG_SCROLL: xs = LOG, n = N(LOG); break;
+        case SC_EV_BUBBLE_SHOW: xs = BUBBLE, n = N(BUBBLE); break;
+        case SC_EV_KBD_SETTING: xs = ITEM, n = N(ITEM); break;
+        case SC_EV_KB_DOWN: xs = CELL, n = N(CELL); break;
+        case SC_EV_KB_SLIDE: xs = SLIDE, n = N(SLIDE); break;
+        case SC_EV_LLM: xs = LLMS, n = N(LLMS); break;
+        case SC_EV_BATTERY_TO: case SC_EV_TG_ARRIVE: xs = ENUM, n = 3; break;
+        case SC_EV_KB_MOVE: xs = ENUM, n = 5; break;
+        case SC_EV_VOICE_TOOL_RUN: case SC_EV_RUN_TOOL: xs = ENUM, n = 7; break;
+        case SC_EV_VOICE_CALL: xs = ENUM, n = 8; break;
+        }
+        for (int i = 0; i < n; i++) {
+            sc_event_t e = {0};
+            e.kind = (sc_event_kind_t)k;
+            e.arg = xs[i];
+            e.battery = (sc_battery_t)xs[i];
+            e.msg = (sc_tg_msg_t)xs[i];
+            e.kind_arg = (sc_tool_kind_t)xs[i];
+            e.ran = (sc_tool_outcome_t)xs[i];
+            if (k == SC_EV_LLM) e.llm = xs[i] < 10 ? (sc_llm_kind_t)xs[i] : SC_R_TOOLS, e.tools_len = xs[i] < 10 ? 0 : xs[i] - 10;
+            if (!sc_can(w, &e)) continue;
+            printf("%s[\"%s\",%d]", first ? "" : ",", EVENT[k], xs[i]);
+            first = false;
+        }
+    }
+    printf("]");
+}
+
 // 仕様の observe(w) と同じもの
 static void dump_obs(const sc_world_t *w) {
     printf(",\"obs\":{");
@@ -135,6 +175,7 @@ static void dump_obs(const sc_world_t *w) {
     printf("],\"kbLitCell\":%d,\"kbLitInner\":%d,\"kbSel\":[%d,%d],\"kbCand\":", (int)sc_kb_lit_cell(&w->kb),
            (int)sc_kb_lit_inner(&w->kb), (int)from, (int)to);
     dump_chars(w->kb.cand);
+    dump_can(w);
     printf("}}\n");
 }
 

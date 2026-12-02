@@ -949,4 +949,13 @@ module stackchan_test {
   // 喋っている途中で落ちたら、捨てたと数える
   run chatCrashTest =
     chatSpeaking.then(crash).expect(w.voice.phase == VIdle and w.voice.n.abandoned == 1 and w.mode == Idle)
+
+  // 観測の can は、許される遷移と引数の一覧（C の sc_can の答え合わせに使う）。範囲の外の引数は入らない
+  run canListTest =
+    initWith(true).then(bootDone)
+      .expect(obs.can.contains(("settingsOpen", 0)) and not(obs.can.contains(("settingsClose", 0))))
+      .expect(obs.can.contains(("batteryTo", 1)) and not(obs.can.contains(("batteryTo", 0))))
+      .then(settingsOpen).expect(obs.can.contains(("kbdSetting", 5)) and not(obs.can.contains(("kbdSetting", 6))))
+      .then(kbdSetting(0))
+      .expect(obs.can.contains(("kbDown", 15)) and not(obs.can.contains(("kbDown", 16))) and not(obs.can.contains(("kbdSetting", 0))))
 }

@@ -252,6 +252,7 @@ module stackchan {
     // キーボードの画面に見えるもの: 16 のマスの字 / 押したキーの中の 5 方向の字 / 光っている所 / ⌫ の長押しで選んだ範囲
     kbCells: List[str], kbInner: List[str], kbLitCell: int, kbLitInner: int, kbSel: (int, int), kbCand: List[str],
     kbHints: List[List[str]],   // 英字・数字のモードで、押す前のキーに小さく出す 4 方向の字
+    can: Set[(str, int)],       // 許される遷移と引数（canList）
   }
   pure def moodOf(a: Agent): Mood = match a.phase {
     | Ready => Calm
@@ -265,6 +266,50 @@ module stackchan {
     kbInner: DIRS.foldl([], (l, d) => l.append(inner(w.kb, d))),
     kbLitCell: litCell(w.kb), kbLitInner: litInner(w.kb), kbSel: selection(w.kb), kbCand: cand(w.kb),
     kbHints: 0.to(15).fold([], (l, c) => l.append([DL, DU, DR, DD].foldl([], (h, d) => h.append(hint(w.kb, c, d))))),
+    can: canList(w),
+  }
+
+  // 許される遷移と引数の一覧（C の sc_can の答え合わせに使う）。引数のない遷移は 0。
+  // 列挙型の引数は C の表の番号。範囲の外の引数も試し、断られることを確かめる
+  pure val DIR_AT = [DC, DL, DU, DR, DD]
+  pure val KIND_AT = [Motion, Photo, Sound, Speak, CronSet, Memory, WearBare, WearHacker]
+  pure val RAN_AT = [TOk, TBadArgs, TUnknown, TDenied, TBusy, TFail, TTimeout]
+  pure val LLM_AT = [RText, RText, RTruncated, ErrRetryable, ErrFatal, ErrParse, RRateLimited]   // 1 番の RTools は道具の数で試す
+  pure def canList(w: World): Set[(str, int)] = {
+    val plain = Set(
+      ("powerOn", canPowerOn(w)), ("bootDone", canBootDone(w)), ("markHealthy", canMarkHealthy(w)), ("crash", canCrash(w)),
+      ("onboardSubmit", canOnboardSubmit(w)), ("onboardResult", canOnboardResult(w)), ("onboardRetry", canOnboardRetry(w)),
+      ("onboardSkip", canOnboardSkip(w)), ("guideNext", canGuideNext(w)), ("guidePrev", canGuidePrev(w)), ("safeRetry", canSafeRetry(w)),
+      ("factoryReset", canFactoryReset(w)), ("settingsOpen", canSettingsOpen(w)), ("settingsClose", canSettingsClose(w)),
+      ("settingsReboot", canSettingsReboot(w)), ("outfitNext", canOutfitNext(w)), ("providerNext", canProviderNext(w)), ("logOpen", canLogOpen(w)),
+      ("logSwitch", canLogSwitch(w)), ("logClose", canLogClose(w)), ("otaStart", canOtaStart(w)), ("otaDone", canOtaDone(w)), ("sleep", canSleep(w)),
+      ("touch", canTouch(w)), ("kbdAsk", canKbdAsk(w)), ("kbdCancel", canKbdCancel(w)), ("kbHold", canKbHold(w)), ("kbUp", canKbUp(w)),
+      ("wifiUp", canWifiUp(w)), ("wifiDown", canWifiDown(w)), ("internetUp", canInternetUp(w)), ("internetDown", canInternetDown(w)),
+      ("tailnetUp", canTailnetUp(w)), ("tailnetDown", canTailnetDown(w)), ("remoteConnect", canRemoteConnect(w)),
+      ("remoteDisconnect", canRemoteDisconnect(w)), ("remoteCmd", canRemoteCmd(w)), ("sentryStart", canSentryStart(w)),
+      ("sentryStop", canSentryStop(w)), ("remoteRelease", canRemoteRelease(w)), ("ntpSync", canNtpSync(w)), ("wake", canWake(w)),
+      ("heard", canHeard(w)), ("heardNothing", canHeardNothing(w)), ("chatReply", canChatReply(w)), ("speakEnd", canSpeakEnd(w)),
+      ("talkConnected", canTalkConnected(w)), ("talkConnectFail", canTalkConnectFail(w)), ("userSpoke", canUserSpoke(w)),
+      ("responseDone", canResponseDone(w)), ("bargeIn", canBargeIn(w)), ("talkEnd", canTalkEnd(w)), ("talkDrop", canTalkDrop(w)),
+      ("drainQueue", canDrainQueue(w)), ("announceEnd", canAnnounceEnd(w)), ("personFound", canPersonFound(w)), ("personLost", canPersonLost(w)),
+      ("beatOn", canBeatOn(w)), ("beatOff", canBeatOff(w)), ("toolLeaseExpire", canToolLeaseExpire(w)), ("cronFire", canCronFire(w)),
+      ("agentStart", canAgentStart(w)), ("backoffElapsed", canBackoffElapsed(w)), ("finish", canFinish(w)), ("sentryFrame", canSentryFrame(w, false)),
+    ).filter(p => p._2).map(p => (p._1, 0))
+    def args(name: str, xs: Set[int], ok: int => bool): Set[(str, int)] = xs.filter(ok).map(x => (name, x))
+    plain
+      .union(args("logScroll", (-2).to(2), d => canLogScroll(w, d)))
+      .union(args("bubbleShow", Set(0, 1, BUBBLE_MAX, BUBBLE_MAX + 1), n => canBubbleShow(w, n)))
+      .union(args("batteryTo", 0.to(2), i => canBatteryTo(w, [BOk, BLow, BCritical][i])))
+      .union(args("kbdSetting", (-1).to(SETTING_ITEMS), i => canKbdSetting(w, i)))
+      .union(args("kbDown", (-1).to(16), c => canKbDown(w, c)))
+      .union(args("kbMove", 0.to(4), i => canKbMove(w, DIR_AT[i])))
+      .union(args("kbSlide", (-3).to(3), n => canKbSlide(w, n)))
+      .union(args("voiceCall", 0.to(7), i => canVoiceCall(w, KIND_AT[i])))
+      .union(args("voiceToolRun", 0.to(6), i => canVoiceToolRun(w, RAN_AT[i])))
+      .union(args("runTool", 0.to(6), i => canRunTool(w, RAN_AT[i])))
+      .union(args("tgArrive", 0.to(2), i => canTgArrive(w, [Chat, CmdStop, CmdResume][i])))
+      .union(args("llm", Set(0, 2, 3, 4, 5, 6), i => canLlm(w, LLM_AT[i])))
+      .union(args("llm", 10.to(13), i => canLlm(w, RTools([[], [Motion], [Motion, Motion], [Motion, Motion, Motion]][i - 10]))))
   }
 
   // 遷移はすべてこれで次の状態にする
