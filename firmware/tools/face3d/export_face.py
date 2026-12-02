@@ -22,6 +22,7 @@ SEGS, ROWS = 96, 36                                        # フードの外側�
 COLS, KEEP, AROUND = 32, [5, 9, 12, 15, 18, 21, 25, 30], 4   # 実機で残す横の分割、行、縁の管の断面の点
 TW, AXIS = 512, 512 * 3 // 4 - 16
 TH = {"shell": 128, "rim": 16}
+OCT = 255                                                  # 法線の細かさ（face3d_data.h の kOct）
 DELTA = 6.0                                                # しわの明暗の差の 1 段（raster.cpp と合わせる）
 RIM_COLOR = 8                                              # 縁の布の色の番号（0 はフードの布、1〜7 は柄）
 RAMPS = "skin lining ivory bronze steel led eye mouth tongue lash line shine".split()   # face3d_data.h の Mat と同じ並び
@@ -48,15 +49,38 @@ def normals(p, f):   # 面の大きさで重みを付けた頂点の法線
     return n / np.maximum(1e-9, np.linalg.norm(n, axis=1, keepdims=True))
 
 
-def orient(p, f, ref):   # 外向きの ref に合わせて、三角形の向きをそろえる
-    out = np.sum(np.cross(p[f[:, 1]] - p[f[:, 0]], p[f[:, 2]] - p[f[:, 0]]) * ref[f[:, 0]])
-    return f[:, ::-1] if out < 0 else f
+def unfold_normal(q):   # raster.cpp の normal と同じ
+    z = OCT - np.abs(q).sum(-1)
+    t = np.maximum(-z, 0)[..., None]
+    n = np.concatenate([q + np.where(q < 0, t, -t), z[..., None]], -1).astype(float)
+    return n / np.linalg.norm(n, axis=-1, keepdims=True)
 
 
-def wrap_grid(rows, cols):   # 横がつながった格子の三角形
-    i, j = np.meshgrid(np.arange(rows - 1), np.arange(cols), indexing="ij")
-    a, b = (i * cols + j).ravel(), (i * cols + (j + 1) % cols).ravel()
-    return np.concatenate([np.stack([a, b, b + cols], 1), np.stack([a, b + cols, a + cols], 1)])
+def fold_normal(n):   # 法線を八面体に移して広げ、近い 4 つの格子点から、向きが一番合うものを選ぶ
+    n = n / np.abs(n).sum(1, keepdims=True)
+    q = np.where(n[:, 2:] < 0, (1 - np.abs(n[:, 1::-1])) * np.where(n[:, :2] < 0, -1, 1), n[:, :2])
+    q = np.floor(q * OCT).astype(int)
+    q = np.clip(np.stack([q + [i, j] for i in (0, 1) for j in (0, 1)], 1), -OCT, OCT)
+    return q[np.arange(len(q)), np.argmax((unfold_normal(q) * n[:, None]).sum(-1), 1)]
+
+
+def faces(first, rows, cols, flip=0):   # つながり（face3d_data.h の Block）の三角形。raster.cpp の raster_tris と同じ
+    if rows < 2:
+        j = np.arange(cols - 1 + rows)
+        f = np.stack([0 * j, 1 + j, 1 + (j + 1) % cols], 1)
+    else:
+        i, j = np.meshgrid(np.arange(rows - 1), np.arange(cols), indexing="ij")
+        a, b = (i * cols + j).ravel(), (i * cols + (j + 1) % cols).ravel()
+        f = np.concatenate([np.stack([a, b, b + cols], 1), np.stack([a, b + cols, a + cols], 1)])
+    return first + (f[:, ::-1] if flip else f)
+
+
+def inward(p, f, ref):   # 外向きの ref に対して、三角形が裏向きか
+    return np.sum(np.cross(p[f[:, 1]] - p[f[:, 0]], p[f[:, 2]] - p[f[:, 0]]) * ref[f[:, 0]]) < 0
+
+
+def block(p, ref, first, rows, cols):   # 外向きの ref に向きを合わせた、つながり
+    return first, rows, cols, inward(p, faces(first, rows, cols), ref)
 
 
 def bilinear(grid, h, w):
@@ -115,42 +139,44 @@ class Out:
     def __init__(self):
         self.text, self.log = [], []
 
-    def part(self, name, p, n, f, mat, st=None, flat=0):
+    def part(self, name, p, n, blocks, mat, st=None, flat=0):
         """部品を 1 つ書き、部品の表に入れる行を返す。flat が 0 でなければ、明るさはその値で一定。"""
-        st = np.zeros((len(p), 2)) if st is None else st
-        row = np.concatenate([p * 64, (np.zeros_like(p) if n is None else n) * 32767, st * 64], 1)
-        assert np.abs(row).max() < 32768 and f.max() < len(p), name
+        row = np.round(np.concatenate([p * 64, np.zeros((len(p), 2)) if n is None else fold_normal(n)], 1))
+        f = np.concatenate([faces(*b) for b in blocks])
+        assert np.abs(row).max() < 32768 and np.abs(row[:, 2]).max() < 8192 and f.max() < len(p) and max(max(b[1:3]) for b in blocks) < 256, name
         self.text.append(f"static const RigidVert v_{name}[] = {{\n" +
-                         ",\n".join("{" + numbers(r) + "}" for r in np.round(row)) + "};")
-        self.text.append(f"static const uint16_t t_{name}[][3] = {{\n{numbers(f, 60)}}};")
+                         ",\n".join("{" + numbers(r) + "}" for r in row) + "};")
+        if st is not None:
+            self.text.append(f"static const TexPos p_{name}[] = {{\n{numbers(np.round(st * 64), 60)}}};")
+        self.text.append(f"static const Block b_{name}[] = {{" + ", ".join("{%d, %d, %d, %d}" % b for b in blocks) + "};")
         self.log.append(f"{name}: 頂点 {len(p)} 三角形 {len(f)}")
-        return f"{{v_{name}, t_{name}, {len(p)}, {len(f)}, {mat}, {flat}}}"
+        return f"{{v_{name}, {f'p_{name}' if st is not None else 'nullptr'}, b_{name}, {len(p)}, {len(blocks)}, {mat}, {flat}}}"
 
 
 def head_part(out, name, m, rings, step, mat):
     idx = np.concatenate([[0]] + [1 + r * 36 + np.arange(0, 36, step) for r in rings])
     k = 36 // step
-    j, p, n = np.arange(k), m.p[idx], m.n[idx]
-    f = np.concatenate([orient(p, np.stack([np.zeros(k, int), 1 + j, 1 + (j + 1) % k], 1), n),
-                        orient(p, wrap_grid(len(rings), k) + 1, n)])
-    st = np.stack([np.clip((m.local[idx, 1] + 96) / 6, 0, 31), np.zeros(len(idx))], 1)   # 顔の色の表の、高さの段
-    return out.part(name, p, n, f, mat, st)
+    p, n = m.p[idx], m.n[idx]
+    blocks = [block(p, n, 0, 1, k), block(p, n, 1, len(rings), k)]
+    st = None
+    if mat == "HOOD_FACE":
+        st = np.stack([np.clip((m.local[idx, 1] + 96) / 6, 0, 31), np.zeros(len(idx))], 1)   # 顔の色の表の、高さの段
+    return out.part(name, p, n, blocks, mat, st)
 
 
 def tube_part(out, name, m, mat, step):   # 断面が 14 角形の、電池の部品
     k = 14 // step
     p, n = (a.reshape(-1, 14, 3)[:, ::step].reshape(-1, 3) for a in (m.p, m.n))
-    f = [orient(p, wrap_grid(len(p) // k, k), n)]
+    blocks = [block(p, n, 0, len(p) // k, k)]
     for end in (0, len(p) - k):   # 両端のふた
-        cap = np.array([[end, end + a, end + a + 1] for a in range(1, k - 1)])
-        f.append(orient(p, cap, np.tile(p[end:end + k].mean(0) - p.mean(0), (len(p), 1))))
-    return out.part(name, p, n, np.concatenate(f), mat)
+        blocks.append(block(p, np.tile(p[end:end + k].mean(0) - p.mean(0), (len(p), 1)), end, 0, k - 1))
+    return out.part(name, p, n, blocks, mat)
 
 
 def level_part(out, name, m):   # 電池の目盛りは、四角形 1 つ
     lo, hi = m.local.min(0), m.local.max(0)
     pick = [int(np.argmin(np.abs(m.local - [x, y, hi[2]]).sum(1))) for x, y in ((lo[0], lo[1]), (hi[0], lo[1]), (hi[0], hi[1]), (lo[0], hi[1]))]
-    return out.part(name, m.p[pick] + [0, 0, 0.8], None, np.array([[0, 1, 2], [0, 2, 3]]), "LED", flat=170)
+    return out.part(name, m.p[pick] + [0, 0, 0.8], None, [(0, 0, 3, 0)], "LED", flat=170)
 
 
 def inside_part(out, m, rim):
@@ -159,8 +185,8 @@ def inside_part(out, m, rim):
     center = rim.p.reshape(SEGS, 8, 3).mean(1)   # 一番前の輪は、縁の管の中心に合わせる（横から見てもすき間ができない）
     g[0] = center[np.round(cols * SEGS / 36).astype(int)]
     p = g.reshape(-1, 3)
-    f = np.concatenate([wrap_grid(4, 18), np.stack([np.full(16, 54), 55 + np.arange(16), 56 + np.arange(16)], 1)])
-    return out.part("inside", p, None, np.concatenate([f, f[:, ::-1]]), "LINING", flat=40)
+    blocks = [(0, 4, 18, 0), (54, 0, 17, 0), (0, 4, 18, 1), (54, 0, 17, 1)]   # 表と裏
+    return out.part("inside", p, None, blocks, "LINING", flat=40)
 
 
 def fold(cols):   # 列ごとの、折り返す軸からの距離
@@ -175,10 +201,10 @@ def cloth_parts(out, shell, rim, index_of):
     """フードと縁。形と、半分に折った柄の絵。"""
     grid = shell.p.reshape(ROWS, SEGS, 3)[KEEP][:, :: SEGS // COLS]
     p = grid.reshape(-1, 3)
-    f = orient(p, wrap_grid(len(KEEP), COLS), shell.n.reshape(ROWS, SEGS, 3)[KEEP][:, :: SEGS // COLS].reshape(-1, 3))
-    n = normals(p, f)
+    b = block(p, shell.n.reshape(ROWS, SEGS, 3)[KEEP][:, :: SEGS // COLS].reshape(-1, 3), 0, len(KEEP), COLS)
+    n = normals(p, faces(*b))
     rr, cc = np.meshgrid(KEEP, fold(COLS), indexing="ij")
-    parts = [out.part("shell", p, n, f, "SHELL", np.stack([cc.ravel(), rr.ravel() * TH["shell"] / (ROWS - 1)], 1))]
+    parts = [out.part("shell", p, n, [b], "SHELL", np.stack([cc.ravel(), rr.ravel() * TH["shell"] / (ROWS - 1)], 1))]
     # しわ: 元の形の明るさから、粗い形の明るさ（残した行の間は補間）を引いた差
     low = shade(n).reshape(len(KEEP), COLS)
     t = (np.arange(TH["shell"]) + 0.5) / TH["shell"] * (ROWS - 1)
@@ -198,12 +224,12 @@ def cloth_parts(out, shell, rim, index_of):
     # 縁の管は、断面の 1 周目と最後で絵の位置が違うので、頂点を分けて法線だけそろえる
     g = rim.p.reshape(SEGS, 8, 3).transpose(1, 0, 2)[:: 8 // AROUND][:, :: SEGS // COLS]
     p = np.concatenate([g, g[:1]]).reshape(-1, 3)
-    f = orient(p, wrap_grid(AROUND + 1, COLS), p - np.tile(g.mean(0), (AROUND + 1, 1)))
-    n = normals(p, f).reshape(AROUND + 1, COLS, 3)
+    b = block(p, p - np.tile(g.mean(0), (AROUND + 1, 1)), 0, AROUND + 1, COLS)
+    n = normals(p, faces(*b)).reshape(AROUND + 1, COLS, 3)
     n[0] = n[-1] = (n[0] + n[-1]) / np.linalg.norm(n[0] + n[-1], axis=1, keepdims=True)
     n = n.reshape(-1, 3)
     rr, cc = np.meshgrid(np.arange(AROUND + 1), fold(COLS), indexing="ij")
-    parts.append(out.part("rim", p, n, f, "RIM", np.stack([cc.ravel(), rr.ravel() * TH["rim"] / AROUND], 1)))
+    parts.append(out.part("rim", p, n, [b], "RIM", np.stack([cc.ravel(), rr.ravel() * TH["rim"] / AROUND], 1)))
     low = bilinear(shade(n).reshape(AROUND + 1, COLS, 1), TH["rim"], TW)[..., 0]
     u = shade(rim.n).reshape(SEGS, 8, 1).transpose(1, 0, 2)
     high = bilinear(np.concatenate([u, u[:1]]), TH["rim"], TW)[..., 0]
@@ -216,7 +242,7 @@ def cloth_parts(out, shell, rim, index_of):
 
 
 def body_sprite(out, meshes, color_at, cloth, ramp, glow):
-    """肩と胸を、正面から 1 枚の絵にする。色は最大 255 色で、0 は透明。glow の色は、暗くなるエモートでも光って残る。"""
+    """肩と胸を、正面から 1 枚の絵にし、行ごとに透明でない区間だけを書く。色は最大 255 色（番号は 1 から）。glow の色は、暗くなるエモートでも光って残る。"""
     zb, key = np.full((240, 320), -1e9), np.full((240, 320), -1)
     table, ids = [], {}
     for m in meshes:
@@ -250,8 +276,15 @@ def body_sprite(out, meshes, color_at, cloth, ramp, glow):
     yy, xx = np.nonzero(key > 0)
     y0, y1, x0, x1 = yy.min(), yy.max() + 1, xx.min(), xx.max() + 1
     out.text.append(f"const uint8_t kBodyColors[][4] = {{\n{numbers(table, 60)}}};\nconst int kBodyColorCount = {len(table)};")
-    out.text.append(f"const uint8_t kBodyPixels[] = {{\n{numbers(np.maximum(key, 0)[y0:y1, x0:x1], 200)}}};")
-    out.text.append(f"const Box kBody = {{{x0}, {y0}, {x1 - x0}, {y1 - y0}}};")
+    spans, pixels = [], []
+    for row in key[y0:y1]:
+        x = np.nonzero(row > 0)[0]
+        assert len(x) and len(x) == x[-1] - x[0] + 1 and x[-1] < 256, "肩と胸の行が、1 続きでない"
+        spans.append((len(pixels), x[0], len(x)))
+        pixels.extend(row[x])
+    out.text.append(f"const Span kBodySpans[] = {{\n{numbers(spans, 60)}}};")
+    out.text.append(f"const uint8_t kBodyPixels[] = {{\n{numbers(pixels, 200)}}};")
+    out.text.append(f"const int kBodyTop = {y0}, kBodyRows = {y1 - y0};")
     out.log.append(f"肩と胸: {x1 - x0}×{y1 - y0}、{len(table)} 色、左上 ({x0}, {y0})")
 
 
@@ -333,7 +366,7 @@ def main():
     for m in bodies:   # 肩と胸は外向きにそろえる
         if m.mat == "hoodie":
             ref = m.p - m.p.mean(0)
-            m.f = orient(m.p, m.f, ref)
+            m.f = m.f[:, ::-1] if inward(m.p, m.f, ref) else m.f
             m.n = -m.n if np.sum(m.n * ref) < 0 else m.n
     body_sprite(out, bodies, color_at, cloth, ramp, glow)
     m = c.evaluated_get(dg).matrix_world

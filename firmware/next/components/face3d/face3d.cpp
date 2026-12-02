@@ -179,6 +179,27 @@ static void draw_blush(int side, const FaceInput &in) {   // 全体がぼけた�
         }
 }
 
+// 暗いときに、瞳の光が顔に映る（61 番）。外へ向かって薄くなる輪を、目のまわりに重ねる。目は手前にあるので隠れない
+static void draw_glow(int side, const FaceInput &in, float power) {
+    static constexpr int kAround = 16, kRings = 4;
+    static constexpr float kSize[kRings] = {0.55f, 0.85f, 1.2f, 1.7f}, kPower[kRings] = {150, 105, 42, 0};
+    int id[kRings][kAround];
+    const float cx = side * 47 + in.gaze_x * 11, cy = 4 + in.gaze_y * 8;
+    const int mid = raster_put(on_face({cx, cy, 1.2f}), kPower[0] * power);
+    for (int i = 0; i < kAround; i++) {
+        const float a = 2 * kPi * i / kAround, x = cosf(a) * 30, y = sinf(a) * 34;
+        for (int r = 0; r < kRings; r++) id[r][i] = raster_put(on_face({cx + x * kSize[r], cy + y * kSize[r], 1.2f}), kPower[r] * power);
+    }
+    for (int i = 0; i < kAround; i++) {
+        const int j = (i + 1) % kAround;
+        raster_tri(mid, id[0][i], id[0][j], B_GLOW, true);
+        for (int r = 0; r + 1 < kRings; r++) {
+            raster_tri(id[r][i], id[r + 1][i], id[r + 1][j], B_GLOW, true);
+            raster_tri(id[r][i], id[r + 1][j], id[r][j], B_GLOW, true);
+        }
+    }
+}
+
 // ---------- 1 フレーム ----------
 void face3d_init() {
     for (int i = 0; i <= kCols; i++) {
@@ -220,6 +241,7 @@ void face3d_update(const FaceInput &in, float dt) {
     s_edge = 0.9f / scale;
 
     raster_shadow(clamp(in.shadow, 0, 1));
+    raster_flat(B_GLOW, 24, 190, 255);
     raster_flat(B_LINE, 34, 24, 56);
     raster_flat(B_TONGUE, 246, 130, 130);
     raster_flat(B_SHINE, 255, 255, 255);
@@ -236,6 +258,10 @@ void face3d_update(const FaceInput &in, float dt) {
         draw_eye(side, in);
     }
     draw_mouth(in);
+    if (in.shadow > 0.02f && in.blink < 1) {   // 呼吸 1 回の間に、3 回ゆれる
+        const float power = clamp(in.shadow * 1.15f, 0, 1) * (1 - in.blink) * (0.9f + 0.1f * sinf(s_time * kBreath * 3));
+        for (int side = -1; side <= 1; side += 2) draw_glow(side, in, power);
+    }
     for (int i = front; i < count; i++) raster_tris(parts[i], base[i]);
     for (int i = 0; i < kLevelPartCount; i++)
         if (in.battery * kLevelPartCount - i >= 0.01f) raster_tris(kLevelParts[i], raster_verts(kLevelParts[i]));
