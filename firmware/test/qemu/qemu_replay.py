@@ -32,12 +32,17 @@ DEV = re.compile(r"(?:dev|ui): (\w+)=(\w+)")
 
 
 class Uart:
-    def __init__(self, qemu, flash, port=47123):   # 5555 は、この PC では途中で接続が切れた（2026-12-02。相手は不明）
+    def __init__(self, qemu, flash):
+        # 口は空いている所を OS に選ばせる。決め打ちだと、同時に回した別のテストの QEMU とつながってしまう
+        with socket.socket() as a, socket.socket() as b:
+            a.bind(("127.0.0.1", 0))
+            b.bind(("127.0.0.1", 0))
+            port, mon = a.getsockname()[1], b.getsockname()[1]
         # 仮想液晶は、QEMU が画面を更新するまで次の描き込みを待つ。画面なし（-nographic）だと永久に待つので、
         # SDL の画面を「表示先なし」（SDL_VIDEODRIVER=dummy）で持たせる。窓は出ない
         self.proc = subprocess.Popen(
             [qemu, "-display", "sdl", "-machine", "esp32s3",
-             "-monitor", f"tcp:127.0.0.1:{port + 1},server=on,wait=off",
+             "-monitor", f"tcp:127.0.0.1:{mon},server=on,wait=off",
              "-drive", f"file={flash},if=mtd,format=raw",
              "-serial", f"tcp:127.0.0.1:{port},server=on,wait=on"],
             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, env=os.environ | {"SDL_VIDEODRIVER": "dummy"})
@@ -49,7 +54,7 @@ class Uart:
                 time.sleep(0.1)
         else:
             raise SystemExit("QEMU の UART につながらない: " + self.proc.stderr.read().decode(errors="replace"))
-        self.monitor = socket.create_connection(("127.0.0.1", port + 1), timeout=30)
+        self.monitor = socket.create_connection(("127.0.0.1", mon), timeout=30)
         self.buf = b""
         self.log = []                      # 起きなかったときに見せるため
         self.dev = {k: "0" for k in RES} | {k: "NoOwner" for k in OWNERS} | {"guide": "none", "avatar": "0", "mood": "Calm", "outfit": "Bare"}

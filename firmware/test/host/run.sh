@@ -8,7 +8,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 spec="$here/../../spec"
 core="$here/../../components/sc_core"
 console="$here/../../components/sc_console"
-out="$here/build"
+out="${OUT:-$here/build}"   # 同時に別のテストを回すときは OUT で分ける（消し合わないように）
 
 # 過剰設計・過剰実装の検査（budget.json）。ここで落ちたら、テストより先に直す
 python "$here/../../tools/harness/check.py"
