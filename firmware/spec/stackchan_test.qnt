@@ -201,35 +201,41 @@ module stackchan_test {
       .then(tgArrive(Chat)).expect(w.n.pausedDropped == 1 and w.ag.inbox == List())
       .then(tgArrive(CmdResume)).expect(not(w.ag.paused))
 
-  // 「喋る」ツール: いつも積み、ターンが終わってから（エージェントが手すきになってから）Announce に入る。
-  // 読み上げは TTS のために WakeNet と追跡を止める
-  run speakToolAnnouncesTest =
-    tgTurn.then(llm(RTools([Speak]))).then(runTool(TOk))
-      .expect(w.mode == Idle and w.queue == 1 and not(canDrainQueue(w)))
-      .then(llm(RText)).expect(not(canDrainQueue(w)))
-      .then(finish).then(drainQueue(true))
+  // AI の返事（文字）は、宛先に届けたうえで読み上げる。ターンを片づけたときに通知として積み、
+  // エージェントが手すきになってから Announce に入る。読み上げは TTS のために WakeNet と追跡を止める
+  run replyReadAloudTest =
+    tgTurn.then(llm(RText)).expect(w.queue == 0 and not(canDrainQueue(w)))
+      .then(finish).expect(w.queue == 1 and w.n.fired == 1 and canDrainQueue(w))
+      .then(drainQueue(true))
       .expect(w.mode == Announce and w.res.tts and not(w.res.wakenet) and not(w.res.tracker))
       .then(announceEnd(EndDone)).expect(w.mode == Idle and w.n.spoken == 1)
+  run deviceReplyReadAloudTest =
+    homeOnline.then(touch).then(kbdAsk).then(tap(0)).then(enter).then(enter)
+      .then(agentStart).then(llm(RText)).then(finish).expect(w.queue == 1)
+  // 失敗したターン（決まった文を宛先に届けるだけ）と、声の会話（返事はもう喋った）は積まない
+  run failedTurnNotReadTest =
+    tgTurn.then(llm(ErrFatal)).then(finish).expect(w.queue == 0 and w.n.fired == 0)
+  run voiceReplyNotQueuedTest =
+    chatSpeaking.expect(w.queue == 0 and w.n.fired == 0)
 
   // 喋っている間（Announce）はエージェントが進まない: ターンを始めず、Telegram も受け取らない。終われば始める
   run announceHoldsAgentTest =
-    tgTurn.then(llm(RTools([Speak]))).then(runTool(TOk)).then(llm(RText)).then(finish)
+    tgTurn.then(llm(RText)).then(finish)
       .then(tgArrive(Chat)).then(drainQueue(true))
       .expect(w.mode == Announce and w.ag.inbox == [FromTelegram] and not(canAgentStart(w)) and not(canTgArrive(w, Chat)))
       .then(announceEnd(EndTouch)).expect(canAgentStart(w) and canTgArrive(w, Chat))
 
-  // Settings を開いている間の通知は積み、閉じたあとで読み上げる
+  // Settings を開いている間の返事は積み、閉じたあとで読み上げる
   run settingsQueuesNoticeTest =
     homeOnline.then(tgArrive(Chat)).then(settingsOpen).then(agentStart)
-      .then(llm(RTools([Speak]))).then(runTool(TOk))
-      .expect(w.queue == 1 and w.mode == Idle)
-      .then(settingsClose).then(llm(RText)).then(finish).then(drainQueue(true))
+      .then(llm(RText)).then(finish)
+      .expect(w.queue == 1 and w.mode == Idle and not(canDrainQueue(w)))
+      .then(settingsClose).then(drainQueue(true))
       .expect(w.mode == Announce and w.queue == 0)
 
-  // 会話中の通知は Realtime に差し込む
-  run speakDuringTalkInjectsTest =
-    talking.then(tgArrive(Chat)).then(agentStart)
-      .then(llm(RTools([Speak]))).then(runTool(TOk))
+  // 会話中の返事は Realtime に差し込む
+  run replyDuringTalkInjectsTest =
+    talking.then(tgArrive(Chat)).then(agentStart).then(llm(RText)).then(finish)
       .expect(w.mode == Talk and w.n.injected == 1)
 
   // 定期実行の登録と発火。時刻が合う前は発火しない
@@ -740,12 +746,11 @@ module stackchan_test {
   run kbdAskBlockedWhenPausedTest =
     homeOnline.then(tgArrive(CmdStop)).then(touch).then(kbdAsk).expect(not(canKbdSubmit(w)))
 
-  // 打っている間に届いた通知は読み上げずに積む。打ち終わってから読み上げる
+  // 打っている間に届いた返事は読み上げずに積む。打ち終わってから読み上げる
   run kbdNoticeWaitsTest =
-    homeOnline.then(touch).then(kbdAsk).then(tgArrive(Chat)).then(agentStart).then(llm(RTools([Speak]))).then(runTool(TOk))
+    homeOnline.then(touch).then(kbdAsk).then(tgArrive(Chat)).then(agentStart).then(llm(RText)).then(finish)
       .expect(w.mode == Idle and w.kbd == KAsk and w.queue == 1 and not(canDrainQueue(w)))
-      .then(kbdCancel).expect(not(canDrainQueue(w)))   // ターンの途中
-      .then(llm(RText)).then(finish).then(drainQueue(true)).expect(w.mode == Announce)
+      .then(kbdCancel).then(drainQueue(true)).expect(w.mode == Announce)
 
   // 打っている間はツールでも首を動かさない
   run kbdBlocksMotionTest =
@@ -789,11 +794,11 @@ module stackchan_test {
       .then(llm(RTools([Photo]))).then(runTool(TOk))
       .expect(w.ag.history[4] == EToolResult({ id: 1, outcome: TOk, isError: false }))
 
-  // 見張りの間に来た通知は読み上げずに積む（終わったら読む）
+  // 見張りの間に来た返事は読み上げずに積む（終わったら読む）
   run sentryQueuesNoticeTest =
-    sentryOn.then(tgArrive(Chat)).then(agentStart).then(llm(RTools([Speak]))).then(runTool(TOk))
-      .expect(w.queue == 1 and w.mode == Sentry)
-      .then(llm(RText)).then(finish).then(sentryStop).expect(w.mode == Idle and canDrainQueue(w))
+    sentryOn.then(tgArrive(Chat)).then(agentStart).then(llm(RText)).then(finish)
+      .expect(w.queue == 1 and w.mode == Sentry and not(canDrainQueue(w)))
+      .then(sentryStop).expect(w.mode == Idle and canDrainQueue(w))
 
   // ================= 外から届く通知（noticeIn。コンソールの say や、将来の cron の知らせ） =================
   // 待機中に届いた通知は積み、drainQueue で読み上げる。読み上げの間は合成だけがアリーナを持つ（カメラ・待ち受けは落ちている）
@@ -957,7 +962,7 @@ module stackchan_test {
     chatSpeaking.expect(not(canHeard(w)))
       .then(speakEnd(EndTouch)).expect(w.voice.phase == VListening and w.voice.n.interrupted == 1)
 
-  // 声からのツールは Telegram と同じ経路で動く。音と「喋る」は見せない。写真は撮れる（確認パネルは出さない）
+  // 声からのツールは Telegram と同じ経路で動く。音は見せない。写真は撮れる（確認パネルは出さない）
   run chatToolsTest =
     chatThinking.then(agentStart).then(llm(RTools([Photo, Sound]))).then(runTool(TOk)).then(runTool(TOk))
       .expect(w.execs[0].outcome == TOk and w.execs[0].mode == VChat and w.execs[1].outcome == TUnknown and not(w.overlay))
@@ -976,13 +981,11 @@ module stackchan_test {
       .then(agentStart).then(llm(RText)).expect(not(canChatReply(w)))
       .then(finish).expect(canWake(w))
 
-  // 会話の間に届いた通知は、積んでおいて、会話のあとで読み上げる
+  // 声の会話の間に届いた Telegram の返事は、積んでおいて、会話のあとで読み上げる
   run chatQueuesNoticeTest =
-    homeText.then(tgArrive(Chat)).then(wake).then(agentStart)
-      .then(llm(RTools([Speak]))).then(runTool(TOk))
-      .expect(w.mode == VChat and w.queue == 1 and w.n.injected == 0)
-      .then(heardNothing).expect(not(canDrainQueue(w)))   // ターンの途中
-      .then(llm(RText)).then(finish).then(drainQueue(true)).expect(w.mode == Announce)
+    homeText.then(tgArrive(Chat)).then(wake).then(agentStart).then(llm(RText)).then(finish)
+      .expect(w.mode == VChat and w.queue == 1 and w.n.injected == 0 and not(canDrainQueue(w)))
+      .then(heardNothing).then(drainQueue(true)).expect(w.mode == Announce)
 
   // エージェントが止められている間は、聞き取っても渡せない
   run chatPausedTest =

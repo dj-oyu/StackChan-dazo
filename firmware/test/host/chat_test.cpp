@@ -118,6 +118,9 @@ int main() {
             chat_begin(c, "x", true);
             CHECK(chat_accept(c, 200, tool("robot_outfit", in).c_str()) == SC_R_TOOLS && c.call[0].tool == CHAT_OUTFIT && c.call[0].value < 0);
         }
+        // 返事は読み上げるので、喋るツールは渡さない
+        chat_begin(c, "x", true);
+        CHECK(!has(request(c), "robot_speak") && has(request(c), "読み上げ"));
     }
     // stop_reason を見てから中身を使う。断り・打ち切り・空・壊れた JSON では、ツールを動かさず、会話にも残さない
     {

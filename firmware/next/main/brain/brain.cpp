@@ -239,7 +239,9 @@ static void finish_turn() {
         deliver(s_w->ag.source, s_chat.text ? s_chat.text : "");
     }
     s_turn = false;
-    post(SC_EV_FINISH);
+    int queued = (int)s_w->queue;
+    post(SC_EV_FINISH);   // 返事は、仕様が読み上げに積んだ（queue が増えた）ときだけ、文を渡す
+    if ((int)s_w->queue > queued && !s_ports.say(s_chat.text)) ESP_LOGW(TAG, "返事を読み上げに渡せなかった");
 }
 
 void brain_tick(const sc_world_t *w) {

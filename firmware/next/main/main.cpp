@@ -341,7 +341,7 @@ extern "C" void app_main(void) {
 #else
     usb_serial_jtag_driver_config_t uc = USB_SERIAL_JTAG_DRIVER_CONFIG_DEFAULT();
     usb_serial_jtag_driver_install(&uc);
-    brain_init({apply, motion_name, robot_play, show_reply});   // ほかのタスクが cJSON を使い始める前に
+    brain_init({apply, motion_name, robot_play, show_reply, voice_push});   // ほかのタスクが cJSON を使い始める前に
     if (configured) {
         net_tg_start();
         net_start(&cfg, post_async);

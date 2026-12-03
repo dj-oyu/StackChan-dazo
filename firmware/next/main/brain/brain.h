@@ -9,6 +9,7 @@ struct BrainPorts {
     const char *(*motion_name)(int i);      // 頼める動きの名前。なければ nullptr
     void (*play)(int i);                    // その動きをする
     void (*show)(const char *text);         // 本体への返事を画面に出す
+    bool (*say)(const char *text);          // 読み上げる文を積む（返事を、仕様の queue が 1 つ増えたときだけ渡す）
 };
 
 void brain_init(const BrainPorts &ports);

@@ -21,7 +21,7 @@ static const char *OUTFIT[] = {"Bare", "Hacker"};
 static const char *LAYER[] = {"MKana", "MAlpha", "MDigit"};
 static const char *DIR[] = {"DC", "DL", "DU", "DR", "DD"};
 static const char *MSG[] = {"Chat", "CmdStop", "CmdResume"};
-static const char *KIND[] = {"Motion", "Photo", "Sound", "Speak", "CronSet", "Memory", "WearBare", "WearHacker"};
+static const char *KIND[] = {"Motion", "Photo", "Sound", "CronSet", "Memory", "WearBare", "WearHacker"};
 static const char *OUTCOME[] = {"TOk", "TBadArgs", "TUnknown", "TDenied", "TBusy", "TFail", "TTimeout"};
 static const char *LLM[] = {"RText", "RTools", "RTruncated", "ErrRetryable", "ErrFatal", "ErrParse", "RRateLimited"};
 static const char *PHASE[] = {"Ready", "AwaitLlm", "Backoff", "RunTool", "Done"};
@@ -121,7 +121,7 @@ static void dump_can(const sc_world_t *w) {
         case SC_EV_BATTERY_TO: case SC_EV_TG_ARRIVE: xs = ENUM, n = 3; break;
         case SC_EV_KB_MOVE: xs = ENUM, n = 5; break;
         case SC_EV_VOICE_TOOL_RUN: case SC_EV_RUN_TOOL: xs = ENUM, n = 7; break;
-        case SC_EV_VOICE_CALL: xs = ENUM, n = 8; break;
+        case SC_EV_VOICE_CALL: xs = ENUM, n = (int)N(KIND); break;
         }
         for (int i = 0; i < n; i++) {
             sc_event_t e = {0};

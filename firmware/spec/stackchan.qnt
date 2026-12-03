@@ -52,7 +52,7 @@ module stackchan {
   // エージェント
   type Source = FromTelegram | FromCron | FromVoice | FromDevice   // FromDevice: 本体で打った頼みごと（返事は画面に出す）
   type TgMsg = Chat | CmdStop | CmdResume
-  type ToolKind = Motion | Photo | Sound | Speak | CronSet | Memory | WearBare | WearHacker
+  type ToolKind = Motion | Photo | Sound | CronSet | Memory | WearBare | WearHacker
   type ToolOutcome = TOk | TBadArgs | TUnknown | TDenied | TBusy | TFail | TTimeout
   type Call = { id: int, kind: ToolKind }
   type Entry =
@@ -230,7 +230,7 @@ module stackchan {
     })
 
   // 音声（Realtime）に見せるツール
-  pure def voiceOk(k: ToolKind): bool = k != Sound and k != Speak
+  pure def voiceOk(k: ToolKind): bool = k != Sound
 
   // 実行の前の検査（Allow なら実行してよい）
   pure def precheck(w: World, k: ToolKind, src: Source): Pre =
@@ -288,7 +288,7 @@ module stackchan {
   // 許される遷移と引数の一覧（C の sc_can の答え合わせに使う）。引数のない遷移は 0。
   // 列挙型の引数は C の表の番号。範囲の外の引数も試し、断られることを確かめる
   pure val DIR_AT = [DC, DL, DU, DR, DD]
-  pure val KIND_AT = [Motion, Photo, Sound, Speak, CronSet, Memory, WearBare, WearHacker]
+  pure val KIND_AT = [Motion, Photo, Sound, CronSet, Memory, WearBare, WearHacker]
   pure val RAN_AT = [TOk, TBadArgs, TUnknown, TDenied, TBusy, TFail, TTimeout]
   pure val LLM_AT = [RText, RText, RTruncated, ErrRetryable, ErrFatal, ErrParse, RRateLimited]   // 1 番の RTools は道具の数で試す
   pure def canList(w: World): Set[(str, int)] = {
@@ -320,7 +320,7 @@ module stackchan {
       .union(args("kbDown", (-1).to(16), c => canKbDown(w, c)))
       .union(args("kbMove", 0.to(4), i => canKbMove(w, DIR_AT[i])))
       .union(args("kbSlide", (-3).to(3), n => canKbSlide(w, n)))
-      .union(args("voiceCall", 0.to(7), i => canVoiceCall(w, KIND_AT[i])))
+      .union(args("voiceCall", 0.to(KIND_AT.length() - 1), i => canVoiceCall(w, KIND_AT[i])))
       .union(args("voiceToolRun", 0.to(6), i => canVoiceToolRun(w, RAN_AT[i])))
       .union(args("runTool", 0.to(6), i => canRunTool(w, RAN_AT[i])))
       .union(args("tgArrive", 0.to(2), i => canTgArrive(w, [Chat, CmdStop, CmdResume][i])))
@@ -647,8 +647,8 @@ module stackchan {
 
   // ==== mode ====
   // ---------- 通知 ----------
-  // 通知が 1 つ届いた（「喋る」ツールから）。Talk 中は差し込み、ほかは積む（いっぱいなら捨てる）。
-  // 「喋る」はいつもターンの途中なので、読み上げはターンが終わってから（drainQueue）
+  // 通知が 1 つ届いた（AI の返事、コンソールの say）。Talk 中は差し込み、ほかは積む（いっぱいなら捨てる）。
+  // 読み上げは、エージェントが手すきになってから（drainQueue）
   pure def noticeArrive(w: World): World = {
     val n1 = { ...w.n, fired: w.n.fired + 1 }
     if (w.mode == Talk) { ...w, n: { ...n1, injected: n1.injected + 1 } }
@@ -656,7 +656,7 @@ module stackchan {
     else { ...w, n: { ...n1, dropped: n1.dropped + 1 } }
   }
 
-  // 外から通知が 1 つ届いた（コンソールの say、将来は cron の知らせなど）。中身は「喋る」ツールと同じ。
+  // 外から通知が 1 つ届いた（コンソールの say、将来は cron の知らせなど）。中身は AI の返事と同じ。
   // 電源が切れている間は届かない
   pure def canNoticeIn(w: World): bool = w.screen != PowerOff
 
@@ -693,7 +693,6 @@ module stackchan {
     else match k {
       | Motion => { ...w, req: w.req.union(Set((Head, Tool), (Led, Tool), (Face, Tool))) }
       | Photo => if (src == FromVoice and w.mode == Talk) { ...w, overlay: true } else w   // Realtime の会話中の写真は確認パネルを出す
-      | Speak => noticeArrive(w)
       | CronSet => { ...w, cronCount: w.cronCount + 1 }
       | Sound => w
       | Memory => w
@@ -882,7 +881,11 @@ module stackchan {
 
   // 声からのターンは、返事を読み上げに渡して（chatReply）から片づける
   pure def canFinish(w: World): bool = w.ag.phase == Done and not(canChatReply(w))
-  pure def fFinish(w: World): World = { ...w, ag: { ...w.ag, phase: Ready } }
+  // 返事（文字）は宛先に届け、読み上げにも積む。声の会話の返事は、もう喋ったので積まない
+  pure def fFinish(w: World): World = {
+    val w1 = { ...w, ag: { ...w.ag, phase: Ready } }
+    if (w.ag.result == Replied and w.ag.source != FromVoice) noticeArrive(w1) else w1
+  }
   // ==== end agent ====
 
   // ============================================================
@@ -972,7 +975,7 @@ module stackchan {
   action finish = all { canFinish(w), moveTo(fFinish(w), { ...EV0, name: "finish" }) }
 
   // ---------- シミュレーターの 1 歩（どれか 1 つ） ----------
-  pure val KINDS = Set(Motion, Photo, Sound, Speak, CronSet, Memory, WearBare, WearHacker)
+  pure val KINDS = Set(Motion, Photo, Sound, CronSet, Memory, WearBare, WearHacker)
   pure val RAN = Set(TOk, TBadArgs, TUnknown, TFail, TTimeout)
 
   // 引数を選ぶ値（nondet）は、使う動作ごとの塊に分ける。1 つの塊に全部まとめると、

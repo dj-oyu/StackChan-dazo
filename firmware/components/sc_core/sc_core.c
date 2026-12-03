@@ -65,7 +65,7 @@ int sc_owner_of(uint32_t req, sc_channel_t ch) {
 }
 
 bool sc_voice_ok(sc_tool_kind_t k) {
-    return k != SC_K_SOUND && k != SC_K_SPEAK;
+    return k != SC_K_SOUND;
 }
 
 sc_mood_t sc_mood(const sc_agent_t *a) {
@@ -267,7 +267,7 @@ static void net_cut(sc_world_t *w, bool wifi, bool internet, bool tailnet) {
 // ============================================================
 // 通知とツール
 // ============================================================
-// 「喋る」はいつもターンの途中なので、積んでおき、ターンが終わってから読み上げる（drainQueue）
+// AI の返事と外からの通知は積んでおき、エージェントが手すきになってから読み上げる（drainQueue）
 static void notice_arrive(sc_world_t *w) {
     w->n.fired++;
     if (w->mode == SC_TALK) w->n.injected++;
@@ -284,7 +284,6 @@ static void tool_effect(sc_world_t *w, sc_tool_kind_t k, sc_source_t src, sc_too
     case SC_K_PHOTO:
         if (src == SC_FROM_VOICE && w->mode == SC_TALK) w->overlay = true;   // Realtime の会話中だけ、確認パネルを出す
         break;
-    case SC_K_SPEAK: notice_arrive(w); break;
     case SC_K_CRONSET: w->cron_count++; break;
     case SC_K_WEAR_BARE: w->outfit = SC_BARE; break;
     case SC_K_WEAR_HACKER: w->outfit = SC_HACKER; break;
@@ -697,7 +696,10 @@ sc_err_t sc_apply(sc_world_t *w, const sc_event_t *e) {
     case SC_EV_LLM: f_llm(w, e); break;
     case SC_EV_BACKOFF_ELAPSED: a->phase = SC_AWAIT_LLM; break;
     case SC_EV_RUN_TOOL: f_run_tool(w, e->ran); break;
-    case SC_EV_FINISH: a->phase = SC_READY; break;
+    case SC_EV_FINISH:   // 返事（文字）は読み上げにも積む。声の会話の返事は、もう喋った
+        a->phase = SC_READY;
+        if (a->result.kind == SC_REPLIED && a->source != SC_FROM_VOICE) notice_arrive(w);
+        break;
     default: return SC_ERR_NOT_ENABLED;
     }
     return SC_OK;
