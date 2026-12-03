@@ -8,6 +8,8 @@
 #include "esp_netif.h"
 #include "esp_netif_sntp.h"
 #include "esp_wifi.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/idf_additions.h"
 #include "mbedtls/ssl.h"
 #include "nvs.h"
 #include "nvs_flash.h"
@@ -33,6 +35,19 @@ static int ca_without_leak(void *find, const mbedtls_x509_crt *child, mbedtls_x5
 extern "C" void __real_mbedtls_ssl_conf_ca_cb(mbedtls_ssl_config *conf, mbedtls_x509_crt_ca_cb_t find, void *ctx);
 extern "C" void __wrap_mbedtls_ssl_conf_ca_cb(mbedtls_ssl_config *conf, mbedtls_x509_crt_ca_cb_t find, void *) {
     __real_mbedtls_ssl_conf_ca_cb(conf, ca_without_leak, (void *)find);
+}
+
+// よそのコード（microlink・zclaw）が立てるタスクのスタックを PSRAM に置く。内蔵 RAM は読み上げの合成の作業領域に回す。
+// flash に書かないタスクだけ（書いている間はキャッシュが止まり、PSRAM のスタックを読めない）。
+// どれも起動時に 1 回だけ立て、作り直さない（vTaskDelete で終わるので、作り直すとスタックが漏れる）
+extern "C" BaseType_t __real_xTaskCreatePinnedToCore(TaskFunction_t fn, const char *name, uint32_t stack, void *arg,
+                                                     UBaseType_t prio, TaskHandle_t *h, BaseType_t core);
+extern "C" BaseType_t __wrap_xTaskCreatePinnedToCore(TaskFunction_t fn, const char *name, uint32_t stack, void *arg,
+                                                     UBaseType_t prio, TaskHandle_t *h, BaseType_t core) {
+    static const char *const ext[] = {"ml_derp_tx", "ml_coord", "ml_net_io", "tg_send"};   // ml_wg_mgr は相手を NVS に書くので内蔵のまま
+    for (const char *e : ext)
+        if (name && strcmp(name, e) == 0) return xTaskCreatePinnedToCoreWithCaps(fn, name, stack, arg, prio, h, core, MALLOC_CAP_SPIRAM);
+    return __real_xTaskCreatePinnedToCore(fn, name, stack, arg, prio, h, core);
 }
 
 static const char *TAG = "net";

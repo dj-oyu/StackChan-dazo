@@ -27,6 +27,7 @@ static const char *LLM[] = {"RText", "RTools", "RTruncated", "ErrRetryable", "Er
 static const char *PHASE[] = {"Ready", "AwaitLlm", "Backoff", "RunTool", "Done"};
 static const char *FAIL[] = {"FTruncated", "FRejected", "FBadResponse", "FRateLimited", "FUnreachable", "FMaxRounds"};
 static const char *MOOD[] = {"Calm", "Thinking", "Replying", "Sorry"};
+static const char *ARENA[] = {"ANone", "ATts", "AStt", "AListen", "ACamera", "ARealtime"};
 static const char *EVENT[] = {
     "powerOn", "bootDone", "markHealthy", "crash",
     "onboardSubmit", "onboardResult", "onboardRetry", "onboardSkip",
@@ -41,7 +42,7 @@ static const char *EVENT[] = {
     "remoteCmd", "remoteRelease", "ntpSync", "sentryStart", "sentryStop", "sentryFrame",
     "wake", "heard", "heardNothing", "chatReply", "speakEnd", "talkConnected", "talkConnectFail", "userSpoke", "responseDone",
     "bargeIn", "talkEnd", "talkDrop", "voiceCall", "voiceToolRun",
-    "drainQueue", "announceEnd", "personFound", "personLost",
+    "noticeIn", "drainQueue", "announceEnd", "personFound", "personLost",
     "beatOn", "beatOff", "toolLeaseExpire",
     "tgArrive", "cronFire", "agentStart", "llm", "backoffElapsed",
     "runTool", "finish",
@@ -147,7 +148,7 @@ static void dump_obs(const sc_world_t *w) {
     dump_owner("led", sc_owner_of(w->req, SC_CH_LED));
     printf(",");
     dump_owner("face", sc_owner_of(w->req, SC_CH_FACE));
-    printf(",\"mood\":\"%s\",\"voiceTools\":[", MOOD[sc_mood(&w->ag)]);
+    printf(",\"mood\":\"%s\",\"arena\":\"%s\",\"voiceTools\":[", MOOD[sc_mood(&w->ag)], ARENA[sc_arena_owner(w->res)]);
     bool first = true;
     for (int k = 0; k < N(KIND); k++)
         if (sc_voice_ok((sc_tool_kind_t)k)) { printf("%s\"%s\"", first ? "" : ",", KIND[k]); first = false; }

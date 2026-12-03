@@ -93,6 +93,9 @@ typedef struct {
     bool camera;   // セントリーモードの配信と映像の比べ
 } sc_res_t;
 
+// 内蔵 RAM の作業領域（アリーナ）の持ち主（仕様の Arena）。同時に持つのは 1 つだけ
+typedef enum { SC_ARENA_NONE, SC_ARENA_TTS, SC_ARENA_STT, SC_ARENA_LISTEN, SC_ARENA_CAMERA, SC_ARENA_REALTIME } sc_arena_t;
+
 typedef struct { int32_t id; sc_tool_kind_t kind; } sc_call_t;
 
 typedef enum { SC_E_USER, SC_E_TEXT, SC_E_TOOL_USE, SC_E_TOOL_RESULT } sc_entry_kind_t;
@@ -179,7 +182,7 @@ typedef enum {
     SC_EV_REMOTE_CMD, SC_EV_REMOTE_RELEASE, SC_EV_NTP_SYNC, SC_EV_SENTRY_START, SC_EV_SENTRY_STOP, SC_EV_SENTRY_FRAME,
     SC_EV_WAKE, SC_EV_HEARD, SC_EV_HEARD_NOTHING, SC_EV_CHAT_REPLY, SC_EV_SPEAK_END, SC_EV_TALK_CONNECTED, SC_EV_TALK_CONNECT_FAIL, SC_EV_USER_SPOKE, SC_EV_RESPONSE_DONE,
     SC_EV_BARGE_IN, SC_EV_TALK_END, SC_EV_TALK_DROP, SC_EV_VOICE_CALL, SC_EV_VOICE_TOOL_RUN,
-    SC_EV_DRAIN_QUEUE, SC_EV_ANNOUNCE_END, SC_EV_PERSON_FOUND, SC_EV_PERSON_LOST,
+    SC_EV_NOTICE, SC_EV_DRAIN_QUEUE, SC_EV_ANNOUNCE_END, SC_EV_PERSON_FOUND, SC_EV_PERSON_LOST,   // NOTICE: 外から通知が届いた（noticeIn）
     SC_EV_BEAT_ON, SC_EV_BEAT_OFF, SC_EV_TOOL_LEASE_EXPIRE,
     SC_EV_TG_ARRIVE, SC_EV_CRON_FIRE, SC_EV_AGENT_START, SC_EV_LLM, SC_EV_BACKOFF_ELAPSED,
     SC_EV_RUN_TOOL, SC_EV_FINISH,
@@ -188,7 +191,7 @@ typedef enum {
 
 typedef struct {
     sc_event_kind_t kind;
-    bool ok;                         // onboardResult / otaDone / drainQueue(ttsOk) / runTool(ttsOk) / chatReply(ttsOk) / sentryFrame(changed)
+    bool ok;                         // onboardResult / otaDone / drainQueue(ttsOk) / chatReply(ttsOk) / sentryFrame(changed)
     sc_battery_t battery;            // batteryTo
     sc_announce_end_t how;           // announceEnd / speakEnd
     sc_tg_msg_t msg;                 // tgArrive
@@ -211,6 +214,7 @@ sc_err_t sc_apply(sc_world_t *w, const sc_event_t *e);
 int sc_owner_of(uint32_t req, sc_channel_t ch);   // SC_NO_OWNER または sc_req_src_t
 bool sc_voice_ok(sc_tool_kind_t k);
 sc_mood_t sc_mood(const sc_agent_t *a);
+sc_arena_t sc_arena_owner(sc_res_t r);   // 資源 r のときのアリーナの持ち主（仕様の arenaOwner）
 
 // ---------- かな漢字変換（kbd.qnt の cands） ----------
 // イベントのあと変換中なら、呼ぶ側は毎回、辞書の sel 番目の候補 word（送りがなは付けない）と候補の数 n を渡す。

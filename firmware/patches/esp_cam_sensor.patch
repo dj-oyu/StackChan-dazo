@@ -1,0 +1,66 @@
+diff --git a/esp_cam_sensor/src/driver_dvp/esp_cam_ctlr_dvp_cam.c b/esp_cam_sensor/src/driver_dvp/esp_cam_ctlr_dvp_cam.c
+index eb7e1fe..512f6be 100644
+--- a/esp_cam_sensor/src/driver_dvp/esp_cam_ctlr_dvp_cam.c
++++ b/esp_cam_sensor/src/driver_dvp/esp_cam_ctlr_dvp_cam.c
+@@ -881,14 +881,23 @@ esp_err_t esp_cam_new_dvp_ctlr_ext(const esp_cam_ctlr_dvp_config_t *config, esp_
+     ctlr->fb_size_in_bytes = fb_size_in_bytes;
+     ctlr->dvp_fsm = DVP_CAM_FSM_INIT;
+ 
++    /**
++     * Create the event queue before adding the V-SYNC interrupt handler: "gpio_isr_handler_add"
++     * enables the interrupt, and the sensor keeps sending V-SYNC while the controller is
++     * re-created, so "dvp_vsync_isr" can run before "gpio_intr_disable" below.
++     */
++
++    ctlr->event_queue = xQueueCreate(DVP_CAM_EVENT_QUEUE_SIZE, sizeof(dvp_cam_event_t));
++    ESP_GOTO_ON_FALSE(ctlr->event_queue, ESP_ERR_NO_MEM, fail2, TAG, "failed to create event queue");
++
+     /* Ignore result if this calling fails, maybe users call this in previous step */
+ 
+     gpio_install_isr_service(ESP_INTR_FLAG_LOWMED | ESP_INTR_FLAG_IRAM);
+ 
+     /* Initialize DVP V-SYNC interrupt */
+ 
+-    ESP_GOTO_ON_ERROR(gpio_set_intr_type(ctlr->vsync_pin, GPIO_INTR_NEGEDGE), fail2, TAG, "Failed to set V-SYNC GPIO interrupt type");
+-    ESP_GOTO_ON_ERROR(gpio_isr_handler_add(ctlr->vsync_pin, dvp_vsync_isr, ctlr), fail2, TAG, "failed to add V-SYNC interrupt handler");
++    ESP_GOTO_ON_ERROR(gpio_set_intr_type(ctlr->vsync_pin, GPIO_INTR_NEGEDGE), fail_queue, TAG, "Failed to set V-SYNC GPIO interrupt type");
++    ESP_GOTO_ON_ERROR(gpio_isr_handler_add(ctlr->vsync_pin, dvp_vsync_isr, ctlr), fail_queue, TAG, "failed to add V-SYNC interrupt handler");
+     ESP_GOTO_ON_ERROR(gpio_intr_disable(ctlr->vsync_pin), fail3, TAG, "failed to disable V-SYNC interrupt");
+ 
+     /* Initialize DVP controller */
+@@ -909,9 +918,6 @@ esp_err_t esp_cam_new_dvp_ctlr_ext(const esp_cam_ctlr_dvp_config_t *config, esp_
+     };
+     ESP_GOTO_ON_ERROR(gdma_register_rx_event_callbacks(ctlr->dma_chan, &cbs, ctlr), fail5, TAG, "failed to register DMA event callbacks");
+ 
+-    ctlr->event_queue = xQueueCreate(DVP_CAM_EVENT_QUEUE_SIZE, sizeof(dvp_cam_event_t));
+-    ESP_GOTO_ON_FALSE(ctlr->event_queue, ESP_ERR_NO_MEM, fail5, TAG, "failed to create event queue");
+-
+     ctlr->base.del = dvp_cam_ctlr_del;
+     ctlr->base.enable = dvp_cam_ctlr_enable;
+     ctlr->base.start = dvp_cam_ctlr_start;
+@@ -924,7 +930,7 @@ esp_err_t esp_cam_new_dvp_ctlr_ext(const esp_cam_ctlr_dvp_config_t *config, esp_
+     ctlr->base.format_conversion = NULL;
+ 
+     ret = xTaskCreate(dvp_task, DVP_CAM_TASK_NAME, DVP_CAM_TASK_STACK_SIZE, ctlr, DVP_CAM_TASK_PRIORITY, &ctlr->task_handle);
+-    ESP_GOTO_ON_FALSE(ret == pdPASS, ESP_ERR_NO_MEM, fail6, TAG, "failed to create DVP task");
++    ESP_GOTO_ON_FALSE(ret == pdPASS, ESP_ERR_NO_MEM, fail5, TAG, "failed to create DVP task");
+ 
+     *ret_handle = (esp_cam_ctlr_handle_t)ctlr;
+ 
+@@ -932,14 +938,14 @@ esp_err_t esp_cam_new_dvp_ctlr_ext(const esp_cam_ctlr_dvp_config_t *config, esp_
+ 
+     return ESP_OK;
+ 
+-fail6:
+-    vQueueDelete(ctlr->event_queue);
+ fail5:
+     dvp_dma_deinit(ctlr->dma_chan);
+ fail4:
+     cam_hal_deinit(&ctlr->hal);
+ fail3:
+     gpio_isr_handler_remove(ctlr->vsync_pin);
++fail_queue:
++    vQueueDelete(ctlr->event_queue);
+ fail2:
+     heap_caps_free(ctlr->dma_desc);
+ fail1:

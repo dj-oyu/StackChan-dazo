@@ -22,6 +22,7 @@
 #include "robot/robot.h"
 #include "sc_console.h"
 #include "sdkconfig.h"
+#include "voice/voice.h"
 #if CONFIG_SC_BOARD_QEMU
 #include "driver/uart.h"
 #include "driver/uart_vfs.h"
@@ -50,7 +51,7 @@ static void log_summary(const sc_world_t *w) {
 
 // ---------- ログ画面（apps/log） ----------
 static vprintf_like_t s_log_out = vprintf;   // もとの出し先（シリアル）。ログは、ここにも今までどおり出す
-static std::atomic<uint32_t> s_no_mem;       // 確保に失敗した回数。どのタスクでも起きるので、ここでは数えるだけ
+static std::atomic<uint32_t> s_no_mem; static volatile uint32_t s_fail_n, s_fail_caps;   // 確保に失敗した回数と、最後の大きさと種類。どのタスクでも起きるので、ここでは覚えるだけ
 
 static int on_log(const char *fmt, va_list ap) {
     va_list copy;
@@ -65,7 +66,7 @@ static void start_log() {
     if (!mem) { ESP_LOGE("main", "ログ画面のメモリがない"); return; }
     log_init(mem);
     s_log_out = esp_log_set_vprintf(on_log);
-    heap_caps_register_failed_alloc_callback([](size_t, uint32_t, const char *) { s_no_mem++; });
+    heap_caps_register_failed_alloc_callback([](size_t n, uint32_t caps, const char *) { s_no_mem++; s_fail_n = n; s_fail_caps = caps; });
     const char *why = "そのほか";
     esp_log_level_t level = ESP_LOG_WARN;
     switch (esp_reset_reason()) {
@@ -90,7 +91,7 @@ static void note_tick(const sc_world_t *w) {
     internet = w->internet;
     tailnet = w->tailnet;
     uint32_t n = s_no_mem;
-    if (n != no_mem) ESP_LOGW(LOG_NOTE, "メモリの確保に失敗した（%u 回）", (unsigned)(n - no_mem));
+    if (n != no_mem) ESP_LOGW(LOG_NOTE, "メモリの確保に失敗した（%u 回。最後は %u B caps 0x%x、内蔵の空き %u 最大 %u）", (unsigned)(n - no_mem), (unsigned)s_fail_n, (unsigned)s_fail_caps, (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
     no_mem = n;
 }
 
@@ -238,6 +239,15 @@ static void show_reply(const char *text) {   // 本体への返事を、吹き�
     e.arg = ui_set_reply(text);
     if (e.arg > 0) apply(&e);
 }
+
+// 積んだ通知は、仕様が許すとき（待機中でエージェントが手すき）に読み上げ始め、鳴り終わったら知らせる
+static void speak_tick() {
+    sc_event_t e = {};
+    e.kind = mode_world()->mode == SC_ANNOUNCE ? SC_EV_ANNOUNCE_END : SC_EV_DRAIN_QUEUE;
+    e.how = SC_END_DONE, e.ok = voice_ready();
+    if ((e.kind == SC_EV_ANNOUNCE_END && voice_busy()) || !sc_can(mode_world(), &e)) return;
+    apply(&e);
+}
 #endif
 
 static void touched(bool down, int x, int y, int64_t t) {
@@ -254,6 +264,14 @@ static void console_line(char *line) {
         if (value) *value++ = '\0';
         printf("{\"cfg\":\"%s\"}\n", value && net_save_config(key, value) ? "ok" : "bad");
         fflush(stdout);
+        return;
+    }
+    if (strncmp(line, "say ", 4) == 0) {   // 読み上げを試す: say <文>。外から届いた通知として積む（読み上げは speak_tick）
+        sc_event_t e = {};
+        e.kind = SC_EV_NOTICE;
+        int32_t queued = mode_world()->queue;
+        apply(&e);
+        printf("{\"say\":\"%s\"}\n", mode_world()->queue > queued && voice_push(line + 4) ? "ok" : "busy"), fflush(stdout);
         return;
     }
 #endif
@@ -292,6 +310,7 @@ static int read_byte(uint8_t *c) {
 }
 
 extern "C" void app_main(void) {
+    voice_init();   // 内蔵 RAM の大きな連続領域は、ほかより先に取る
     start_log();
     s_events = xQueueCreate(16, sizeof(sc_event_t));
     devices_init();
@@ -373,8 +392,12 @@ extern "C" void app_main(void) {
         int64_t now = esp_timer_get_time();
         float dt = (float)(now - last_tick) * 1e-6f;
         last_tick = now;
+        robot_mouth(kDevice ? voice_level() : 0);   // 読み上げの声の大きさで口を開ける
         robot_tick(dt < 0.5f ? dt : 0.5f);   // 首も顔も、同じ動きから動かす
         draw_tick();
+#if !CONFIG_SC_BOARD_QEMU
+        speak_tick();
+#endif
         uint8_t c;
         if (read_byte(&c) != 1) continue;
 #if CONFIG_SC_BOARD_QEMU   // 仮想液晶は 1 枚に約 350 ms かかる。イベントを待たせないように、1 秒届かなければ描く

@@ -28,10 +28,15 @@ CONFIG_MBEDTLS_CHACHA20_C=y
 CONFIG_MBEDTLS_POLY1305_C=y
 CONFIG_MBEDTLS_CHACHAPOLY_C=y
 CONFIG_MBEDTLS_HKDF_C=y
-# Wi-Fi の送信バッファーを、使うときだけ確保する方式にする。y だと固定の 16 個（約 26KB）が内蔵メモリを占め、受信も 10 個から 16 個に増える。
-# 512 バイトを超える確保は、n でも PSRAM が優先（SPIRAM_MALLOC_ALWAYSINTERNAL）。送信が混むと内蔵メモリを一時的に最大 50KB ほど使う
-# （測った範囲では、空きは最小でも約 90KB）。顔や音声を足したら測り直す
-CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=n
+# Wi-Fi の送信バッファーは、固定の数を使い回す（static）。使うときだけ確保する方式（dynamic）だと、パケットごとに内蔵 RAM の
+# 確保と解放をくり返す。読み上げの作業領域を内蔵に取ると内蔵の空きが数 KB になり、その確保が毎秒何回も失敗した。
+# lwIP と Wi-Fi のそのほかの確保は PSRAM に置き、固定の送信バッファーが空くのを待つパケットも PSRAM の列（cache）にためる。
+# 数は明示する（y の既定は送信 16・受信 16 で、内蔵を約 51KB 取る）。送信 8・受信 8 で、内蔵は約 26KB で固定
+CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
+CONFIG_ESP_WIFI_STATIC_TX_BUFFER=y
+CONFIG_ESP_WIFI_STATIC_TX_BUFFER_NUM=8
+CONFIG_ESP_WIFI_CACHE_TX_BUFFER_NUM=32
+CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM=8
 # 映像の 1 枚（約 6〜8KB）が収まる大きさ。既定の 5760 だと、相手の受信確認（ACK）が遅れると送信が止まる
 CONFIG_LWIP_TCP_SND_BUF_DEFAULT=16384
 # 内蔵メモリを空ける: TLS のバッファを PSRAM に置く
@@ -43,3 +48,19 @@ CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_CROSS_SIGNED_VERIFY=y
 # 1 つのパケットを小さくする。既定の 1440 だと IP で 1480 バイトになり、それより小さいパケットしか通さない回線
 # （上限 1460 バイトの回線で確かめた）では、約 1.4KB を超える要求を送れず、相手に切られる（Claude への要求は必ず超える）
 CONFIG_LWIP_TCP_MSS=1360
+# 内蔵 RAM を空ける（読み上げの合成の作業領域を内蔵に置くため。PSRAM だと合成が音より遅い）。
+# IRAM に置いていたコードを flash に移すと、その分だけ内蔵のヒープが広がる（sanoTTS-jp の M5 構成と同じ）。Wi-Fi は少し遅くなる
+CONFIG_HEAP_PLACE_FUNCTION_INTO_FLASH=y
+CONFIG_ESP_WIFI_IRAM_OPT=n
+CONFIG_ESP_WIFI_RX_IRAM_OPT=n
+CONFIG_ESP_PHY_IRAM_OPT=n
+CONFIG_LOG_IN_IRAM=n
+CONFIG_SPI_MASTER_ISR_IN_IRAM=n
+# カメラの DMA（内蔵）を半分に。1 枚 153,600 B を 15,360 B ずつ 2 面から 7,680 B ずつにする
+CONFIG_CAM_CTRL_DVP_DMA_BUFFER_SIZE=16384
+# EXT_RAM_BSS_ATTR を付けた静的な変数を PSRAM に置けるようにする（読み上げだけが使う表など）
+CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y
+# データキャッシュを 64 KB・64 B の行に（既定は 32 KB・32 B）。読み上げの重みは PSRAM と flash から読むので、合成が速くなる
+# （xRT 1.0 → 0.85）。代わりに内蔵 RAM の 0x3FCF0000 からの 32 KB がキャッシュに取られる
+CONFIG_ESP32S3_DATA_CACHE_64KB=y
+CONFIG_ESP32S3_DATA_CACHE_LINE_64B=y

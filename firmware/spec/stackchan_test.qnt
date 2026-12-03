@@ -132,7 +132,7 @@ module stackchan_test {
   run toolSuccessPathTest =
     tgTurn.then(llm(RTools([Memory])))
       .expect(w.ag.phase == RunTool and w.ag.pending.length() == 1)
-      .then(runTool(TOk, true))
+      .then(runTool(TOk))
       .expect(w.ag.phase == AwaitLlm and w.ag.round == 2)
       .then(llm(RText))
       .expect(w.ag.result == Replied and w.ag.history == [
@@ -144,19 +144,19 @@ module stackchan_test {
 
   // ツールの失敗は is_error 付きで LLM に返り、会話は続く
   run toolFailureReportedTest =
-    tgTurn.then(llm(RTools([Motion]))).then(runTool(TFail, true))
+    tgTurn.then(llm(RTools([Motion]))).then(runTool(TFail))
       .expect(w.ag.history[2] == EToolResult({ id: 0, outcome: TFail, isError: true }))
       .then(llm(RText)).expect(w.ag.result == Replied)
 
   // tool_use が 2 つ: 両方の結果を返すまで次を送らない
   run parallelToolsTest =
-    tgTurn.then(llm(RTools([Motion, Memory]))).then(runTool(TOk, true))
+    tgTurn.then(llm(RTools([Motion, Memory]))).then(runTool(TOk))
       .expect(w.ag.phase == RunTool and w.ag.pending.length() == 1
               and not(canLlm(w, RText)))
 
   // 送り直しで回復する。ツールは再実行されない
   run retryRecoversTest =
-    tgTurn.then(llm(RTools([Memory]))).then(runTool(TOk, true))
+    tgTurn.then(llm(RTools([Memory]))).then(runTool(TOk))
       .then(llm(ErrRetryable)).expect(w.ag.phase == Backoff and w.ag.attempt == 2)
       .then(backoffElapsed).then(llm(RText))
       .expect(w.ag.result == Replied and w.execs.length() == 1)
@@ -181,18 +181,18 @@ module stackchan_test {
   // 5 ラウンドで打ち切り。履歴は戻す
   run maxRoundsTest =
     tgTurn
-      .then(llm(RTools([Memory]))).then(runTool(TOk, true))
-      .then(llm(RTools([Memory]))).then(runTool(TOk, true))
-      .then(llm(RTools([Memory]))).then(runTool(TOk, true))
-      .then(llm(RTools([Memory]))).then(runTool(TOk, true))
-      .then(llm(RTools([Memory]))).then(runTool(TOk, true))
+      .then(llm(RTools([Memory]))).then(runTool(TOk))
+      .then(llm(RTools([Memory]))).then(runTool(TOk))
+      .then(llm(RTools([Memory]))).then(runTool(TOk))
+      .then(llm(RTools([Memory]))).then(runTool(TOk))
+      .then(llm(RTools([Memory]))).then(runTool(TOk))
       .expect(w.ag.result == Failed(FMaxRounds) and w.ag.replies == 1 and w.ag.history == List())
       .then(finish).expect(w.ag.phase == Ready)
 
   // 会話中に Telegram から写真: 撮らずに Busy
   run photoBusyDuringTalkTest =
     talking.then(tgArrive(Chat)).then(agentStart)
-      .then(llm(RTools([Photo]))).then(runTool(TOk, true))
+      .then(llm(RTools([Photo]))).then(runTool(TOk))
       .expect(w.ag.history[2] == EToolResult({ id: 0, outcome: TBusy, isError: true }))
 
   // /stop の間は普通のメッセージを捨てて数える。/resume で戻る
@@ -201,29 +201,40 @@ module stackchan_test {
       .then(tgArrive(Chat)).expect(w.n.pausedDropped == 1 and w.ag.inbox == List())
       .then(tgArrive(CmdResume)).expect(not(w.ag.paused))
 
-  // 「喋る」ツール: Idle なら Announce に入り、TTS のために WakeNet と追跡を止める
+  // 「喋る」ツール: いつも積み、ターンが終わってから（エージェントが手すきになってから）Announce に入る。
+  // 読み上げは TTS のために WakeNet と追跡を止める
   run speakToolAnnouncesTest =
-    tgTurn.then(llm(RTools([Speak]))).then(runTool(TOk, true))
+    tgTurn.then(llm(RTools([Speak]))).then(runTool(TOk))
+      .expect(w.mode == Idle and w.queue == 1 and not(canDrainQueue(w)))
+      .then(llm(RText)).expect(not(canDrainQueue(w)))
+      .then(finish).then(drainQueue(true))
       .expect(w.mode == Announce and w.res.tts and not(w.res.wakenet) and not(w.res.tracker))
       .then(announceEnd(EndDone)).expect(w.mode == Idle and w.n.spoken == 1)
+
+  // 喋っている間（Announce）はエージェントが進まない: ターンを始めず、Telegram も受け取らない。終われば始める
+  run announceHoldsAgentTest =
+    tgTurn.then(llm(RTools([Speak]))).then(runTool(TOk)).then(llm(RText)).then(finish)
+      .then(tgArrive(Chat)).then(drainQueue(true))
+      .expect(w.mode == Announce and w.ag.inbox == [FromTelegram] and not(canAgentStart(w)) and not(canTgArrive(w, Chat)))
+      .then(announceEnd(EndTouch)).expect(canAgentStart(w) and canTgArrive(w, Chat))
 
   // Settings を開いている間の通知は積み、閉じたあとで読み上げる
   run settingsQueuesNoticeTest =
     homeOnline.then(tgArrive(Chat)).then(settingsOpen).then(agentStart)
-      .then(llm(RTools([Speak]))).then(runTool(TOk, true))
+      .then(llm(RTools([Speak]))).then(runTool(TOk))
       .expect(w.queue == 1 and w.mode == Idle)
-      .then(settingsClose).then(drainQueue(true))
+      .then(settingsClose).then(llm(RText)).then(finish).then(drainQueue(true))
       .expect(w.mode == Announce and w.queue == 0)
 
   // 会話中の通知は Realtime に差し込む
   run speakDuringTalkInjectsTest =
     talking.then(tgArrive(Chat)).then(agentStart)
-      .then(llm(RTools([Speak]))).then(runTool(TOk, true))
+      .then(llm(RTools([Speak]))).then(runTool(TOk))
       .expect(w.mode == Talk and w.n.injected == 1)
 
   // 定期実行の登録と発火。時刻が合う前は発火しない
   run cronFiresTurnTest =
-    tgTurn.then(llm(RTools([CronSet]))).then(runTool(TOk, true))
+    tgTurn.then(llm(RTools([CronSet]))).then(runTool(TOk))
       .expect(w.cronCount == 1)
       .then(llm(RText)).then(finish)
       .expect(not(canCronFire(w)))
@@ -234,9 +245,9 @@ module stackchan_test {
   // cron から起きたターンで cron_set: 拒否
   run cronSetDeniedTest =
     homeOnline.then(tgArrive(Chat)).then(agentStart)
-      .then(llm(RTools([CronSet]))).then(runTool(TOk, true))
+      .then(llm(RTools([CronSet]))).then(runTool(TOk))
       .then(llm(RText)).then(finish).then(ntpSync).then(cronFire).then(agentStart)
-      .then(llm(RTools([CronSet]))).then(runTool(TOk, true))
+      .then(llm(RTools([CronSet]))).then(runTool(TOk))
       .expect(w.execs[1].outcome == TDenied and w.cronCount == 1)
 
   // 更新中はターンを始めない
@@ -253,7 +264,7 @@ module stackchan_test {
       .then(agentStart).expect(obs.mood == Thinking)
       .then(llm(ErrRetryable)).expect(obs.mood == Thinking)
       .then(backoffElapsed).then(llm(RTools([Motion]))).expect(obs.mood == Thinking)
-      .then(runTool(TOk, true)).expect(obs.mood == Thinking and ownerOf(w.req, Face) == Owner(Tool))
+      .then(runTool(TOk)).expect(obs.mood == Thinking and ownerOf(w.req, Face) == Owner(Tool))
       .then(llm(RText)).expect(obs.mood == Replying)
       .then(finish).expect(obs.mood == Calm)
 
@@ -321,7 +332,7 @@ module stackchan_test {
   // ツールで首を動かすと、期限まではツールが持つ
   run toolMotionLeaseTest =
     homeOnline.then(personFound).then(tgArrive(Chat)).then(agentStart)
-      .then(llm(RTools([Motion]))).then(runTool(TOk, true))
+      .then(llm(RTools([Motion]))).then(runTool(TOk))
       .expect(ownerOf(w.req, Head) == Owner(Tool))
       .then(toolLeaseExpire).expect(ownerOf(w.req, Head) == Owner(Tracker))
 
@@ -387,7 +398,7 @@ module stackchan_test {
 
   // 初期化: 設定と定期実行を消して、初期設定からやり直す
   run factoryResetTest =
-    tgTurn.then(llm(RTools([CronSet]))).then(runTool(TOk, true)).then(llm(RText)).then(finish)
+    tgTurn.then(llm(RTools([CronSet]))).then(runTool(TOk)).then(llm(RText)).then(finish)
       .then(settingsOpen).then(factoryReset)
       .expect(w.screen == Boot and not(w.configured) and w.cronCount == 0)
       .then(bootDone).expect(w.screen == Onboarding)
@@ -731,13 +742,14 @@ module stackchan_test {
 
   // 打っている間に届いた通知は読み上げずに積む。打ち終わってから読み上げる
   run kbdNoticeWaitsTest =
-    homeOnline.then(touch).then(kbdAsk).then(tgArrive(Chat)).then(agentStart).then(llm(RTools([Speak]))).then(runTool(TOk, true))
+    homeOnline.then(touch).then(kbdAsk).then(tgArrive(Chat)).then(agentStart).then(llm(RTools([Speak]))).then(runTool(TOk))
       .expect(w.mode == Idle and w.kbd == KAsk and w.queue == 1 and not(canDrainQueue(w)))
-      .then(kbdCancel).then(drainQueue(true)).expect(w.mode == Announce)
+      .then(kbdCancel).expect(not(canDrainQueue(w)))   // ターンの途中
+      .then(llm(RText)).then(finish).then(drainQueue(true)).expect(w.mode == Announce)
 
   // 打っている間はツールでも首を動かさない
   run kbdBlocksMotionTest =
-    homeOnline.then(touch).then(kbdAsk).then(tgArrive(Chat)).then(agentStart).then(llm(RTools([Motion]))).then(runTool(TOk, true))
+    homeOnline.then(touch).then(kbdAsk).then(tgArrive(Chat)).then(agentStart).then(llm(RTools([Motion]))).then(runTool(TOk))
       .expect(w.execs[0].outcome == TBusy and ownerOf(w.req, Head) == NoOwner)
 
   // 打っている間は画面を消さない。落ちたら入力も消える
@@ -772,16 +784,45 @@ module stackchan_test {
   run sentryHeadOnlyPhoneTest =
     sentryOn.then(remoteCmd).expect(obs.head == Owner(Remote))
       .then(remoteRelease).then(tgArrive(Chat)).then(agentStart)
-      .then(llm(RTools([Motion]))).then(runTool(TOk, true))
+      .then(llm(RTools([Motion]))).then(runTool(TOk))
       .expect(w.ag.history[2] == EToolResult({ id: 0, outcome: TBusy, isError: true }) and obs.head == NoOwner)
-      .then(llm(RTools([Photo]))).then(runTool(TOk, true))
+      .then(llm(RTools([Photo]))).then(runTool(TOk))
       .expect(w.ag.history[4] == EToolResult({ id: 1, outcome: TOk, isError: false }))
 
   // 見張りの間に来た通知は読み上げずに積む（終わったら読む）
   run sentryQueuesNoticeTest =
-    sentryOn.then(tgArrive(Chat)).then(agentStart).then(llm(RTools([Speak]))).then(runTool(TOk, true))
+    sentryOn.then(tgArrive(Chat)).then(agentStart).then(llm(RTools([Speak]))).then(runTool(TOk))
       .expect(w.queue == 1 and w.mode == Sentry)
-      .then(sentryStop).expect(w.mode == Idle and canDrainQueue(w))
+      .then(llm(RText)).then(finish).then(sentryStop).expect(w.mode == Idle and canDrainQueue(w))
+
+  // ================= 外から届く通知（noticeIn。コンソールの say や、将来の cron の知らせ） =================
+  // 待機中に届いた通知は積み、drainQueue で読み上げる。読み上げの間は合成だけがアリーナを持つ（カメラ・待ち受けは落ちている）
+  run noticeInAnnouncesTest =
+    homeOnline.then(noticeIn).expect(w.mode == Idle and w.queue == 1 and w.n.fired == 1 and canDrainQueue(w))
+      .then(drainQueue(true))
+      .expect(w.mode == Announce and w.res.tts and not(w.res.camera) and not(w.res.wakenet) and not(w.res.tracker) and obs.arena == ATts)
+      .then(announceEnd(EndDone)).expect(w.mode == Idle and w.queue == 0 and w.n.spoken == 1)
+
+  // 積めるのは 3 つまで。あふれた分は捨てて数える
+  run noticeInOverflowTest =
+    homeOnline.then(noticeIn).then(noticeIn).then(noticeIn).then(noticeIn)
+      .expect(w.queue == MAX_QUEUE and w.n.dropped == 1 and w.n.fired == 4)
+
+  // Realtime の会話中は差し込む。見張りの間は積むだけ
+  run noticeInDuringTalkTest =
+    talking.then(noticeIn).expect(w.mode == Talk and w.queue == 0 and w.n.injected == 1)
+  run noticeInDuringSentryTest =
+    sentryOn.then(noticeIn).expect(w.mode == Sentry and w.queue == 1 and not(canDrainQueue(w)))
+      .then(sentryStop).then(drainQueue(true)).expect(w.mode == Announce)
+
+  // ターンの途中に届いた通知は積むだけ。ターンが終わってから読み上げる
+  run noticeInDuringTurnTest =
+    tgTurn.then(noticeIn).expect(w.mode == Idle and w.queue == 1 and not(canDrainQueue(w)))
+      .then(llm(RText)).then(finish).then(drainQueue(true)).expect(w.mode == Announce)
+
+  // 電源が切れている間は届かない
+  run noticeInNeedsPowerTest =
+    homeOnline.then(batteryTo(BCritical)).expect(w.screen == PowerOff and not(canNoticeIn(w)))
 
   // スマホを閉じても、tailnet が落ちても見張りは続く（止まったときの通知は Telegram で届く）
   run sentryOutlivesPhoneTest =
@@ -845,24 +886,24 @@ module stackchan_test {
 
   // エージェントに頼むと着替える。首と顔の持ち主は変わらない。もう着ている服を頼んでも成功
   run outfitToolTest =
-    tgTurn.then(llm(RTools([WearHacker, WearHacker]))).then(runTool(TOk, true))
+    tgTurn.then(llm(RTools([WearHacker, WearHacker]))).then(runTool(TOk))
       .expect(w.outfit == Hacker and w.req.forall(r => r._2 != Tool))
-      .then(runTool(TOk, true))
+      .then(runTool(TOk))
       .expect(w.outfit == Hacker and w.ag.history[4] == EToolResult({ id: 1, outcome: TOk, isError: false }))
-      .then(llm(RTools([WearBare]))).then(runTool(TOk, true)).expect(w.outfit == Bare)
+      .then(llm(RTools([WearBare]))).then(runTool(TOk)).expect(w.outfit == Bare)
 
   // 引数がおかしいときは着替えない
   run outfitToolBadArgsTest =
-    tgTurn.then(llm(RTools([WearHacker]))).then(runTool(TBadArgs, true))
+    tgTurn.then(llm(RTools([WearHacker]))).then(runTool(TBadArgs))
       .expect(w.outfit == Bare and w.ag.history[2] == EToolResult({ id: 0, outcome: TBadArgs, isError: true }))
 
   // 設定画面を開いていても、見張りの間でも、頼めば着替える（顔の画面に戻ると見える）
   run outfitToolInSettingsTest =
     homeOnline.then(tgArrive(Chat)).then(settingsOpen).then(agentStart)
-      .then(llm(RTools([WearHacker]))).then(runTool(TOk, true))
+      .then(llm(RTools([WearHacker]))).then(runTool(TOk))
       .expect(w.outfit == Hacker and w.screen == Settings)
   run outfitToolInSentryTest =
-    sentryOn.then(tgArrive(Chat)).then(agentStart).then(llm(RTools([WearHacker]))).then(runTool(TOk, true))
+    sentryOn.then(tgArrive(Chat)).then(agentStart).then(llm(RTools([WearHacker]))).then(runTool(TOk))
       .expect(w.outfit == Hacker and w.mode == Sentry)
 
   // ================= 音声チャット（AI プロバイダーがテキストだけのとき。本体だけで聞いて、考えて、喋る） =================
@@ -918,7 +959,7 @@ module stackchan_test {
 
   // 声からのツールは Telegram と同じ経路で動く。音と「喋る」は見せない。写真は撮れる（確認パネルは出さない）
   run chatToolsTest =
-    chatThinking.then(agentStart).then(llm(RTools([Photo, Sound]))).then(runTool(TOk, true)).then(runTool(TOk, true))
+    chatThinking.then(agentStart).then(llm(RTools([Photo, Sound]))).then(runTool(TOk)).then(runTool(TOk))
       .expect(w.execs[0].outcome == TOk and w.execs[0].mode == VChat and w.execs[1].outcome == TUnknown and not(w.overlay))
 
   // つながらなくて返事を作れなかったときも、そのことを喋る（返事は必ず 1 つ）
@@ -938,13 +979,32 @@ module stackchan_test {
   // 会話の間に届いた通知は、積んでおいて、会話のあとで読み上げる
   run chatQueuesNoticeTest =
     homeText.then(tgArrive(Chat)).then(wake).then(agentStart)
-      .then(llm(RTools([Speak]))).then(runTool(TOk, true))
+      .then(llm(RTools([Speak]))).then(runTool(TOk))
       .expect(w.mode == VChat and w.queue == 1 and w.n.injected == 0)
-      .then(heardNothing).then(drainQueue(true)).expect(w.mode == Announce)
+      .then(heardNothing).expect(not(canDrainQueue(w)))   // ターンの途中
+      .then(llm(RText)).then(finish).then(drainQueue(true)).expect(w.mode == Announce)
 
   // エージェントが止められている間は、聞き取っても渡せない
   run chatPausedTest =
     homeText.then(tgArrive(CmdStop)).then(wake).expect(not(canHeard(w)) and canHeardNothing(w))
+
+  // 内蔵 RAM の作業領域（アリーナ）の持ち主は 1 つまで。モード・画面・音声チャットの段階で決まる（C の sc_arena_owner と比べる）
+  run arenaOwnerTest =
+    homeOnline.expect(obs.arena == AListen)
+      .then(sleep).expect(obs.arena == AListen)   // 画面が消えていてもウェイクワードは聞く
+      .then(touch).then(wake).expect(obs.arena == ARealtime)
+      .then(talkEnd).then(settingsOpen).expect(obs.arena == ANone)
+      .then(settingsClose).then(tailnetUp).then(remoteConnect).then(sentryStart).expect(obs.arena == ACamera)
+  run chatArenaTest =
+    homeText.then(wake).expect(obs.arena == AStt)
+      .then(heard).expect(obs.arena == ANone)   // 考えている間は誰も持たない（TLS に空ける）
+      .then(agentStart).then(llm(RText)).then(chatReply(true)).expect(obs.arena == ATts)
+      .then(finish).then(speakEnd(EndDone)).expect(obs.arena == AStt)
+
+  // 返事を喋っている間（VSpeaking）は、Telegram を受け取らず、ほかのターンも始めない
+  run chatSpeakingHoldsAgentTest =
+    chatSpeaking.expect(w.res.tts and not(canTgArrive(w, Chat)))
+      .then(speakEnd(EndDone)).expect(canTgArrive(w, Chat))
 
   // 喋っている途中で落ちたら、捨てたと数える
   run chatCrashTest =

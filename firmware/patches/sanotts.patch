@@ -1,0 +1,128 @@
+diff --git a/csrc/jdict.c b/csrc/jdict.c
+index b9a8b4a..9f4e10a 100644
+--- a/csrc/jdict.c
++++ b/csrc/jdict.c
+@@ -182,8 +182,23 @@ int jdict_open(jdict_t *d, const uint8_t *blob, size_t n) {
+     d->records = s.p;
+     d->n_entries = s.len / (d->rec5 ? REC5_SIZE : REC_SIZE);
+     records_len = s.len;
+-    if (find_sec(blob, d->blob_len, "pool", &s) != 0) return -7;
+-    d->pool = s.p; d->pool_len = s.len;
++    {   /* `pool` か `poolz`（StackChan の追加）のどちらか一方。中身の検査は poolck を読んだあと */
++        struct sec sz;
++        const int has_raw = (find_sec(blob, d->blob_len, "pool", &s) == 0);
++        const int has_z   = (find_sec(blob, d->blob_len, "poolz", &sz) == 0);
++        if (has_raw == has_z) return -7;
++        if (has_raw) { d->pool = s.p; d->pool_len = s.len; }
++        else {
++            JD_CHECK(sz.len >= 16u, -7);
++            d->poolz = sz.p;
++            d->poolz_epb = rd32(sz.p); d->poolz_blocks = rd32(sz.p + 4); d->pool_len = rd32(sz.p + 8);
++            JD_CHECK(d->poolz_epb > 0 && d->poolz_epb % CHECKPOINT == 0 && d->poolz_blocks > 0
++                     && 16ull + 4ull * (d->poolz_blocks + 1ull) <= sz.len, -7);
++            d->poolz_idx  = sz.p + 16;
++            d->poolz_data = d->poolz_idx + 4u * (d->poolz_blocks + 1u);
++            JD_CHECK(rd32(d->poolz_idx + 4u * d->poolz_blocks) == sz.len - (uint32_t)(d->poolz_data - sz.p), -7);
++        }
++    }
+     if (find_sec(blob, d->blob_len, "classes", &s) != 0) return -8;
+     JD_CHECK(s.len >= 4u, -8);
+     d->n_classes = rd32(s.p);
+@@ -280,6 +295,18 @@ int jdict_open(jdict_t *d, const uint8_t *blob, size_t n) {
+         for (uint32_t j = base * CHECKPOINT; j < d->n_surfaces; j++) tot += d->counts[j];
+         JD_CHECK(tot == d->n_entries, -6);
+     }
++    /* poolz（StackChan の追加）: 塊の数・位置・展開後の長さが、エントリの数と poolck に合うか。
++     * ⚠️ 展開後の長さを開くときに縛っておく。引くたびに展開先を溢れさせない */
++    if (d->poolz) {
++        if (!d->poolck || d->poolz_blocks != (d->n_entries + d->poolz_epb - 1u) / d->poolz_epb) return -7;
++        for (uint32_t b = 0; b < d->poolz_blocks; b++) {
++            uint32_t r0 = rd32(d->poolck + 4u * (b * d->poolz_epb / CHECKPOINT));
++            uint32_t r1 = b + 1u < d->poolz_blocks
++                        ? rd32(d->poolck + 4u * ((b + 1u) * d->poolz_epb / CHECKPOINT)) : d->pool_len;
++            if (r1 < r0 || r1 - r0 > JDICT_POOLZ_RAW_MAX
++                || rd32(d->poolz_idx + 4u * b) > rd32(d->poolz_idx + 4u * (b + 1u))) return -7;
++        }
++    }
+ 
+     /* ⚠️ **matrix は必須。** かつては任意扱いで、無いと jdict_trans が
+      *    `if (!d->matrix) return 0;` により**全遷移コスト 0 の Viterbi**を
+@@ -689,6 +716,30 @@ static uint32_t pool_offset(const jdict_t *d, uint32_t entry) {
+     return off;
+ }
+ 
++void jdict_set_poolbuf(jdict_t *d, jdict_poolbuf_t *buf) {
++    d->poolbuf = buf;
++    if (buf) buf->block = 0xFFFFFFFFu;
++}
++
++/* entry の値（pool の [off, off+n)）を指す。poolz なら塊を展開してから。読めなければ NULL。 */
++static const uint8_t *pool_at(const jdict_t *d, uint32_t entry, uint32_t off, uint32_t n) {
++    if (d->pool) return d->pool + off;
++    jdict_poolbuf_t *pb = d->poolbuf;
++    if (!pb) return NULL;
++    uint32_t b = entry / d->poolz_epb;
++    uint32_t r0 = rd32(d->poolck + 4u * (b * d->poolz_epb / CHECKPOINT));
++    if (pb->block != b) {
++        uint32_t r1 = b + 1u < d->poolz_blocks
++                    ? rd32(d->poolck + 4u * ((b + 1u) * d->poolz_epb / CHECKPOINT)) : d->pool_len;
++        uint32_t c0 = rd32(d->poolz_idx + 4u * b), c1 = rd32(d->poolz_idx + 4u * (b + 1u));
++        pb->block = 0xFFFFFFFFu;             /* 失敗したら、どの塊も持っていない */
++        if (jdict_inflate(pb->buf, sizeof pb->buf, d->poolz_data + c0, c1 - c0) != (int)(r1 - r0)) return NULL;
++        pb->block = b; pb->len = r1 - r0;
++    }
++    if (off < r0 || (uint64_t)off - r0 + n > pb->len) return NULL;
++    return pb->buf + (off - r0);
++}
++
+ /* モーラ ID 列 → UTF-8。書いたバイト数を返す。 */
+ static size_t mora_decode(const jdict_t *d, const uint8_t *p, size_t n,
+                           char *out, size_t out_n) {
+@@ -725,7 +776,8 @@ int jdict_entry_feature(const jdict_t *d, uint32_t entry,
+     uint16_t p6 = rd16(d->classes + d->cls_stride * cid + 4);
+ 
+     uint32_t off = pool_offset(d, entry);
+-    const uint8_t *pb = d->pool + off;
++    const uint8_t *pb = pool_at(d, entry, off, (uint32_t)pl + el);
++    if (!pb) return -7;
+     const uint8_t *ex = pb + pl;
+ 
+     char pron[256], read[256], orig[256];
+diff --git a/csrc/jdict.h b/csrc/jdict.h
+index b3e5f60..f6fc900 100644
+--- a/csrc/jdict.h
++++ b/csrc/jdict.h
+@@ -44,6 +44,17 @@ typedef struct {
+     uint32_t       cls_stride;   /* 8（records） / 10（rec5） */
+     const uint8_t *pool;
+     uint32_t       pool_len;
++    /* StackChan の追加（patches/sanotts.patch）: 値プールを塊ごとに deflate した形 `poolz`。
++     * ⚠️ **`pool` と排他。** poolz のとき pool は NULL で、pool_len は展開後の長さ。
++     *     epb u32 / n_blocks u32 / raw_len u32 / 予備 u32 / 位置 u32 × (n_blocks + 1) / raw deflate の塊
++     * 塊 b は エントリ [b*epb, (b+1)*epb) の値で、展開すると pool の
++     * [poolck[b*epb/32], 次の塊の先頭（最後は raw_len）) になる。位置は塊のデータの先頭から数える。
++     * 展開先は呼び出し側が jdict_set_poolbuf で渡す（渡すまで素性は作れない）。 */
++    const uint8_t *poolz;
++    uint32_t       poolz_epb, poolz_blocks;
++    const uint8_t *poolz_idx;
++    const uint8_t *poolz_data;
++    struct jdict_poolbuf *poolbuf;
+ 
+     const uint8_t *classes;      /* 8 B: lc u16, rc u16, pos6 u16, posid u16 */
+     uint32_t       n_classes;
+@@ -106,6 +117,15 @@ typedef struct {
+     uint32_t       n_unk;
+ } jdict_t;
+ 
++/* poolz の展開先。最後に展開した塊を覚えておき、同じ塊なら展開し直さない。
++ * ⚠️ 1 つの展開先を 2 つのタスクから同時に使わない。 */
++#define JDICT_POOLZ_RAW_MAX 8192u
++typedef struct jdict_poolbuf { uint32_t block, len; uint8_t buf[JDICT_POOLZ_RAW_MAX]; } jdict_poolbuf_t;
++void jdict_set_poolbuf(jdict_t *d, jdict_poolbuf_t *buf);
++/* raw deflate を dst に展開して、展開したバイト数を返す（壊れている・入りきらないなら負）。
++ * jdict.c は持たない。端末ごとに用意する（本体は ROM の tinfl、PC のテストは Zig）。 */
++int jdict_inflate(uint8_t *dst, size_t dst_n, const uint8_t *src, size_t src_n);
++
+ typedef struct { uint32_t len; uint32_t rank; } jdict_hit_t;
+ /* entry の最上位ビットが立っていたら **未知語**で、下位は unk エントリの番号。 */
+ #define JDICT_UNKNOWN_FLAG 0x80000000u

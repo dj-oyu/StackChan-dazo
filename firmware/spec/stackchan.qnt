@@ -40,6 +40,9 @@ module stackchan {
     display: bool,     // LCD のバックライト
     camera: bool,      // セントリーモードの配信と映像の比べ（カメラの持ち主）
   }
+  // 内蔵 RAM の作業領域（アリーナ。起動の最初に 1 つ取る）の持ち主: なし / 音声合成 / 文字起こし /
+  // 待ち受け（WakeNet と追跡）/ カメラ / Realtime。どれも重いので、同時に動かさず、これを順に渡す
+  type Arena = ANone | ATts | AStt | AListen | ACamera | ARealtime
 
   // 首・LED・表情の取り合い
   type Channel = Head | Led | Face
@@ -190,6 +193,15 @@ module stackchan {
     }
   }
 
+  // アリーナを使っている資源の組（2 つ以上にならない。arenaOneOwner）
+  pure def arenaUsers(r: Res): Set[Arena] =
+    Set((ATts, r.tts), (AStt, r.stt), (AListen, r.wakenet or r.tracker), (ACamera, r.camera), (ARealtime, r.realtime))
+      .filter(p => p._2).map(p => p._1)
+  // アリーナの持ち主（C の sc_arena_owner と同じ）。mode.cpp は止めてから始めるので、前の持ち主が返してから渡る
+  pure def arenaOwner(r: Res): Arena =
+    if (r.tts) ATts else if (r.stt) AStt else if (r.wakenet or r.tracker) AListen
+    else if (r.camera) ACamera else if (r.realtime) ARealtime else ANone
+
   // 優先度: 遠隔操作 > ツール > モードの表示 > 追跡 > 待機の動き・ビート
   pure def prio(s: ReqSrc): int = match s {
     | Remote => 5
@@ -234,6 +246,9 @@ module stackchan {
 
   pure def isExecuted(o: ToolOutcome): bool = o == TOk or o == TFail or o == TTimeout
 
+  // 喋っている（音声合成は重いので、この間は画面と音のほかは何も進めない。エージェントも止める）
+  pure def speaking(w: World): bool = w.res.tts
+
   // エージェントが動いてよい画面（更新中・起動中・セーフモードでは動かさない）
   pure def agentActive(w: World): bool =
     w.configured and (w.screen == Avatar or w.screen == Settings)
@@ -249,6 +264,7 @@ module stackchan {
   // 首・LED・表情を今どれが動かしているか / 音声に見せるツール
   type Obs = {
     head: Own, led: Own, face: Own, voiceTools: Set[ToolKind], mood: Mood,
+    arena: Arena,   // 内蔵 RAM の作業領域の持ち主
     // キーボードの画面に見えるもの: 16 のマスの字 / 押したキーの中の 5 方向の字 / 光っている所 / ⌫ の長押しで選んだ範囲
     kbCells: List[str], kbInner: List[str], kbLitCell: int, kbLitInner: int, kbSel: (int, int), kbCand: List[str],
     kbHints: List[List[str]],   // 英字・数字のモードで、押す前のキーに小さく出す 4 方向の字
@@ -261,7 +277,7 @@ module stackchan {
   }
   pure def observe(w: World): Obs = {
     head: ownerOf(w.req, Head), led: ownerOf(w.req, Led), face: ownerOf(w.req, Face),
-    voiceTools: KINDS.filter(k => voiceOk(k)), mood: moodOf(w.ag),
+    voiceTools: KINDS.filter(k => voiceOk(k)), mood: moodOf(w.ag), arena: arenaOwner(w.res),
     kbCells: 0.to(15).fold([], (l, c) => l.append(shown(w.kb, c))),
     kbInner: DIRS.foldl([], (l, d) => l.append(inner(w.kb, d))),
     kbLitCell: litCell(w.kb), kbLitInner: litInner(w.kb), kbSel: selection(w.kb), kbCand: cand(w.kb),
@@ -291,7 +307,7 @@ module stackchan {
       ("heard", canHeard(w)), ("heardNothing", canHeardNothing(w)), ("chatReply", canChatReply(w)), ("speakEnd", canSpeakEnd(w)),
       ("talkConnected", canTalkConnected(w)), ("talkConnectFail", canTalkConnectFail(w)), ("userSpoke", canUserSpoke(w)),
       ("responseDone", canResponseDone(w)), ("bargeIn", canBargeIn(w)), ("talkEnd", canTalkEnd(w)), ("talkDrop", canTalkDrop(w)),
-      ("drainQueue", canDrainQueue(w)), ("announceEnd", canAnnounceEnd(w)), ("personFound", canPersonFound(w)), ("personLost", canPersonLost(w)),
+      ("noticeIn", canNoticeIn(w)), ("drainQueue", canDrainQueue(w)), ("announceEnd", canAnnounceEnd(w)), ("personFound", canPersonFound(w)), ("personLost", canPersonLost(w)),
       ("beatOn", canBeatOn(w)), ("beatOff", canBeatOff(w)), ("toolLeaseExpire", canToolLeaseExpire(w)), ("cronFire", canCronFire(w)),
       ("agentStart", canAgentStart(w)), ("backoffElapsed", canBackoffElapsed(w)), ("finish", canFinish(w)), ("sentryFrame", canSentryFrame(w, false)),
     ).filter(p => p._2).map(p => (p._1, 0))
@@ -631,19 +647,22 @@ module stackchan {
 
   // ==== mode ====
   // ---------- 通知 ----------
-  // 通知が 1 つ届いた（「喋る」ツールから）。Talk 中は差し込み、Idle のホームなら読み上げ、ほかは積む
-  pure def noticeArrive(w: World, ttsOk: bool): World = {
+  // 通知が 1 つ届いた（「喋る」ツールから）。Talk 中は差し込み、ほかは積む（いっぱいなら捨てる）。
+  // 「喋る」はいつもターンの途中なので、読み上げはターンが終わってから（drainQueue）
+  pure def noticeArrive(w: World): World = {
     val n1 = { ...w.n, fired: w.n.fired + 1 }
-    val w1 = { ...w, n: n1 }
-    if (w.mode == Talk) { ...w1, n: { ...n1, injected: n1.injected + 1 } }
-    else if (w.mode == Idle and w.screen == Avatar and w.kbd == KOff and w.queue == 0)
-      (if (ttsOk) go(w1, Avatar, Announce, false)
-       else { ...w1, n: { ...n1, bannered: n1.bannered + 1 } })   // TTS を始められない: 吹き出しだけ
-    else if (w.queue < MAX_QUEUE) { ...w1, queue: w.queue + 1 }
-    else { ...w1, n: { ...n1, dropped: n1.dropped + 1 } }
+    if (w.mode == Talk) { ...w, n: { ...n1, injected: n1.injected + 1 } }
+    else if (w.queue < MAX_QUEUE) { ...w, queue: w.queue + 1, n: n1 }
+    else { ...w, n: { ...n1, dropped: n1.dropped + 1 } }
   }
 
-  pure def canDrainQueue(w: World): bool = w.screen == Avatar and w.mode == Idle and w.kbd == KOff and w.queue > 0
+  // 外から通知が 1 つ届いた（コンソールの say、将来は cron の知らせなど）。中身は「喋る」ツールと同じ。
+  // 電源が切れている間は届かない
+  pure def canNoticeIn(w: World): bool = w.screen != PowerOff
+
+  // 読み上げを始めるのは、エージェントが手すきのときだけ（喋っている間はエージェントを止めるので）
+  pure def canDrainQueue(w: World): bool =
+    w.screen == Avatar and w.mode == Idle and w.kbd == KOff and w.queue > 0 and w.ag.phase == Ready
   pure def fDrainQueue(w: World, ttsOk: bool): World = {
     val w1 = { ...w, queue: w.queue - 1 }
     if (ttsOk) go(w1, Avatar, Announce, false) else { ...w1, n: { ...w1.n, bannered: w1.n.bannered + 1 } }
@@ -669,12 +688,12 @@ module stackchan {
     }
 
   // 成功したツールが本体に残すもの
-  pure def toolEffect(w: World, k: ToolKind, src: Source, o: ToolOutcome, ttsOk: bool): World =
+  pure def toolEffect(w: World, k: ToolKind, src: Source, o: ToolOutcome): World =
     if (o != TOk) w
     else match k {
       | Motion => { ...w, req: w.req.union(Set((Head, Tool), (Led, Tool), (Face, Tool))) }
       | Photo => if (src == FromVoice and w.mode == Talk) { ...w, overlay: true } else w   // Realtime の会話中の写真は確認パネルを出す
-      | Speak => noticeArrive(w, ttsOk)
+      | Speak => noticeArrive(w)
       | CronSet => { ...w, cronCount: w.cronCount + 1 }
       | Sound => w
       | Memory => w
@@ -756,7 +775,7 @@ module stackchan {
     val c = w.voiceCall[0]
     val o = finalOutcome(w, c.kind, FromVoice, ran)
     val w1 = logExec(w, c, o, FromVoice)
-    { ...toolEffect(w1, c.kind, FromVoice, o, false), voiceCall: List() }
+    { ...toolEffect(w1, c.kind, FromVoice, o), voiceCall: List() }
   }
 
   // ---------- 追跡・ビート・ツールの期限 ----------
@@ -773,9 +792,9 @@ module stackchan {
   // ==== end mode ====
 
   // ==== agent ====
-  // Telegram の受信。ターンの間は受信を止めている（zclaw と同じ）ので、手すきのときだけ届く
+  // Telegram の受信。ターンの間と喋っている間は受信を止めている（zclaw と同じ）ので、手すきのときだけ届く
   pure def canTgArrive(w: World, m: TgMsg): bool = and {
-    agentActive(w), w.internet, w.ag.phase == Ready,
+    agentActive(w), w.internet, w.ag.phase == Ready, not(speaking(w)),
     m == Chat implies w.ag.inbox.length() < MAX_INBOX,
   }
   pure def fTgArrive(w: World, m: TgMsg): World = match m {
@@ -793,8 +812,9 @@ module stackchan {
     else if (w.ag.inbox.length() >= MAX_INBOX) { ...w, n: { ...w.n, inboxDropped: w.n.inboxDropped + 1 } }
     else { ...w, ag: { ...w.ag, inbox: w.ag.inbox.append(FromCron) } }
 
+  // 喋っている間はターンを始めない（Claude につなぐ TLS と Wi-Fi の送受信を、合成と重ねない）
   pure def canAgentStart(w: World): bool =
-    agentActive(w) and w.ag.phase == Ready and w.ag.inbox.length() > 0
+    agentActive(w) and w.ag.phase == Ready and w.ag.inbox.length() > 0 and not(speaking(w))
   pure def fAgentStart(w: World): World = {
     val a = w.ag
     val h = if (a.history.length() >= MAX_HISTORY) List() else a.history
@@ -846,11 +866,11 @@ module stackchan {
   // pending の先頭を 1 つ処理する: 事前の検査 → 実行 → 効いたかの確認（ran）→ 本体への効果
   pure def canRunTool(w: World, ran: ToolOutcome): bool =
     w.ag.phase == RunTool and w.ag.pending.length() > 0 and ranOk(ran)
-  pure def fRunTool(w: World, ran: ToolOutcome, ttsOk: bool): World = {
+  pure def fRunTool(w: World, ran: ToolOutcome): World = {
     val a = w.ag
     val c = a.pending.head()
     val o = finalOutcome(w, c.kind, a.source, ran)
-    val w1 = toolEffect(logExec(w, c, o, a.source), c.kind, a.source, o, ttsOk)
+    val w1 = toolEffect(logExec(w, c, o, a.source), c.kind, a.source, o)
     val h = a.history.append(EToolResult({ id: c.id, outcome: o, isError: o != TOk }))
     val rest = a.pending.tail()
     val a2 =
@@ -934,6 +954,7 @@ module stackchan {
   action talkDrop = all { canTalkDrop(w), moveTo(fTalkDrop(w), { ...EV0, name: "talkDrop" }) }
   action voiceCall(k: ToolKind): bool = all { canVoiceCall(w, k), moveTo(fVoiceCall(w, k), { ...EV0, name: "voiceCall", kind: k }) }
   action voiceToolRun(ran: ToolOutcome): bool = all { canVoiceToolRun(w, ran), moveTo(fVoiceToolRun(w, ran), { ...EV0, name: "voiceToolRun", ran: ran }) }
+  action noticeIn = all { canNoticeIn(w), moveTo(noticeArrive(w), { ...EV0, name: "noticeIn" }) }
   action drainQueue(ttsOk: bool): bool = all { canDrainQueue(w), moveTo(fDrainQueue(w, ttsOk), { ...EV0, name: "drainQueue", ok: ttsOk }) }
   action announceEnd(how: AnnounceEnd): bool = all { canAnnounceEnd(w), moveTo(fAnnounceEnd(w, how), { ...EV0, name: "announceEnd", how: how }) }
   action personFound = all { canPersonFound(w), moveTo(fPersonFound(w), { ...EV0, name: "personFound" }) }
@@ -947,7 +968,7 @@ module stackchan {
   action agentStart = all { canAgentStart(w), moveTo(fAgentStart(w), { ...EV0, name: "agentStart" }) }
   action llm(r: LlmResp): bool = all { canLlm(w, r), moveTo(fLlm(w, r), { ...EV0, name: "llm", llm: r }) }
   action backoffElapsed = all { canBackoffElapsed(w), moveTo(fBackoffElapsed(w), { ...EV0, name: "backoffElapsed" }) }
-  action runTool(ran: ToolOutcome, ttsOk: bool): bool = all { canRunTool(w, ran), moveTo(fRunTool(w, ran, ttsOk), { ...EV0, name: "runTool", ran: ran, ok: ttsOk }) }
+  action runTool(ran: ToolOutcome): bool = all { canRunTool(w, ran), moveTo(fRunTool(w, ran), { ...EV0, name: "runTool", ran: ran }) }
   action finish = all { canFinish(w), moveTo(fFinish(w), { ...EV0, name: "finish" }) }
 
   // ---------- シミュレーターの 1 歩（どれか 1 つ） ----------
@@ -981,7 +1002,7 @@ module stackchan {
       chatReply(ok), speakEnd(how),
       voiceCall(k1), voiceToolRun(ran), tgArrive(m),
       llm(if (useTools) RTools(if (two) [k1, k2] else [k1]) else simple),
-      runTool(ran, ok),
+      runTool(ran),
     }
   }
 
@@ -992,7 +1013,7 @@ module stackchan {
     wifiUp, wifiDown, internetUp, internetDown, tailnetUp, tailnetDown,
     remoteConnect, remoteDisconnect, remoteCmd, remoteRelease, ntpSync, sentryStart, sentryStop,
     wake, talkConnected, talkConnectFail, userSpoke, responseDone, bargeIn, talkEnd, talkDrop, heard, heardNothing,
-    personFound, personLost, beatOn, beatOff, toolLeaseExpire,
+    personFound, personLost, beatOn, beatOff, toolLeaseExpire, noticeIn,
     cronFire, agentStart, backoffElapsed, finish,
     logOpen, logSwitch, logClose, stepKb, stepItem, stepLog, stepBubble, stepParam,
   }
@@ -1004,9 +1025,9 @@ module stackchan {
 
   // --- 資源 ---
   val resMatchesTable = w.res == wantRes(w.screen, w.mode, w.asleep, w.kbd, w.voice.phase)
-  // 内蔵 RAM を取り合うもの: 音声合成と文字起こしは、互いにも、WakeNet・追跡とも同時に動かない
-  val sramExclusive = (w.res.tts or w.res.stt) implies
-    (not(w.res.wakenet) and not(w.res.tracker) and not(w.res.tts and w.res.stt))
+  // 内蔵 RAM のアリーナを使うもの（音声合成・文字起こし・待ち受け・カメラ・Realtime）は、同時に 1 つだけ。
+  // カメラは追跡（待ち受けの組）とも取り合わない
+  val arenaOneOwner = arenaUsers(w.res).size() <= 1
   // --- 音声チャット ---
   val chatMatchesMode = (w.mode == VChat) iff (w.voice.phase != VIdle)
   // 返事を待っている頼みごとは、受信キューかターンのどちらかにある（待ったまま止まらない）
@@ -1067,9 +1088,13 @@ module stackchan {
   val draftOk = kbOk(w.draft) and w.draft.press == PNone and (w.kbd == KAsk implies w.draft == KB_CLOSED)
   val headStillWhileTyping = w.kbd != KOff implies w.req.forall(r => r._1 == Head implies r._2 == Remote)
   // --- セントリーモード ---
-  val cameraOneOwner = not(w.res.tracker and w.res.camera)
   val sentryHeadOnlyPhone = w.mode == Sentry implies w.req.forall(r => r._1 == Head implies r._2 == Remote)
   val sentryCountOk = w.still >= 0 and w.still <= STALL_CHECKS and (w.mode != Sentry implies (w.still == 0 and not(w.sawMotion)))
+
+  // --- 喋っている間 ---
+  // エージェントは進まない（手すきか、声のターンの返事を渡し終えたところ）
+  val agentQuietWhileSpeaking =
+    speaking(w) implies (w.ag.phase == Ready or (w.ag.phase == Done and w.ag.source == FromVoice))
 
   // --- 通知 ---
   val noticeConserved =
@@ -1137,12 +1162,12 @@ module stackchan {
   val cronNeedsConfig = w.cronCount > 0 implies w.configured
 
   val safety = and {
-    resMatchesTable, sramExclusive, chatMatchesMode, chatTurnTracked, chatNothingLost,
+    resMatchesTable, arenaOneOwner, chatMatchesMode, chatTurnTracked, chatNothingLost,
     modesOnlyOnHome, talkPhaseMatchesMode, realtimeNeedsNet,
     awakeWhenSpeaking, quietOffHome, powerOffIsOff, netLayered,
     reqSourcesAlive, statusShown, personOnlyWhenTracking, overlayOnlyHome, guideOnlyInForm, kbdWhereAllowed, kbConsistent, fieldOnlyHome, logOnlyHome, bubbleOk, draftOk, headStillWhileTyping,
-    cameraOneOwner, sentryHeadOnlyPhone, sentryCountOk,
-    noticeConserved, queueBounded,
+    sentryHeadOnlyPhone, sentryCountOk,
+    agentQuietWhileSpeaking, noticeConserved, queueBounded,
     toolUsePaired, pendingIsExactlyUnanswered, resultAfterUse, noSilentToolFailure,
     exactlyOneReply, failureRollsBack, successEndsWithText, agentBounded, agentOnlyWhenActive,
     execsFollowPolicy, eachCallHandledOnce, voiceCallOnlyResponding,

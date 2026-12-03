@@ -76,7 +76,36 @@ static void axis(const Motion &m, MotionAxis &a, float look, float share, float 
     a.eye += (face - a.eye) * (1 - expf(-dt * kEyeRate));
 }
 
+// ---------- 口 ----------
+// 読み上げの声の大きさで開く。速く開いてゆっくり閉じ、小さな声は閉じ、大きな声でも開ききらない。
+// 同じ大きさの声が続いても固まらないよう、音節くらいの長さ（90〜210 ms）で開け閉めし、その長さと大きさを乱数で決める。
+// 周期がないので、くり返しには見えない。話しはじめの 1 回は大きく開ける
+static constexpr float kGate = 0.06f, kFull = 0.7f, kOpenMax = 0.85f, kAttack = 0.025f, kRelease = 0.09f;
+void motion_voice(Motion &m, float level) { m.voice = level; }
+static float rnd(Motion &m) {
+    m.rng = m.rng * 1664525u + 1013904223u;
+    return (float)(m.rng >> 8) / 16777216.0f;
+}
+static void syllable(Motion &m, float k) {
+    m.syl_len = 0.09f + 0.12f * rnd(m);
+    m.syl_k = k;
+    m.syl_left += m.syl_len;
+}
+static void mouth(Motion &m, float dt) {
+    float want = 0;
+    if (m.voice > kGate) {
+        if (m.mouth == 0) { m.syl_left = 0; syllable(m, 1); m.syl_left *= 0.6f; }   // 話しはじめは、開いていくところから
+        if ((m.syl_left -= dt) <= 0) syllable(m, 0.45f + 0.55f * rnd(m));
+        if (m.syl_left <= 0) m.syl_left = m.syl_len;   // dt が長すぎたとき
+        const float open = sinf(3.14159265f * (1 - m.syl_left / m.syl_len));
+        want = kOpenMax * fminf((m.voice - kGate) / (kFull - kGate), 1) * m.syl_k * (0.3f + 0.7f * open);
+    }
+    m.mouth += (want - m.mouth) * (1 - expf(-dt / (want > m.mouth ? kAttack : kRelease)));
+    if (want == 0 && m.mouth < 0.02f) m.mouth = 0;   // 黙ったら閉じきる
+}
+
 void motion_step(Motion &m, float dt) {
+    mouth(m, dt);
     float total = 0;
     for (int i = 0; i < kClips[m.clip].n; i++) total += kClips[m.clip].keys[i].sec;
     m.t += dt;
@@ -129,6 +158,7 @@ FaceInput motion_face(const Motion &m) {
     in.gaze_y = -m.pitch.eye * kGaze;
     in.hood = m.hood;
     in.battery = 1;   // 残量はまだ読んでいない
+    in.mouth = m.mouth;
     if (m.blink_t < kBlinkSec) in.blink = sinf(3.14159265f * m.blink_t / kBlinkSec);
     return in;
 }

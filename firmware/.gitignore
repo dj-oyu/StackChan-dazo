@@ -89,6 +89,10 @@ next/zclaw/
 next/skk/
 next/skk_prep/
 next/dict/
+# 読み上げ sanoTTS-jp（コードは MIT。fetch_repos.py が取ってきて patches/sanotts.patch を当てる）
+next/sanotts/
+# カメラのドライバー esp_cam_sensor（Apache-2.0。fetch_repos.py が取ってきて patches/esp_cam_sensor.patch を当てる）
+next/esp-video-components/
 # 音声の部品のモデルと辞書（next/voice_data.ps1 が取ってくる。配布元のライセンスのまま。Git に入れない）
 next/voice_data/
 # quint verify（Apalache）が書き出すもの

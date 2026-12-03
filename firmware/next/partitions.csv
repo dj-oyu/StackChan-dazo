@@ -8,9 +8,13 @@ factory,  app,  factory, 0x20000, 4M
 skk_dict, data, 0x40,    0x420000, 2M
 # 音声の部品のモデルと辞書（next/voice_data.ps1 で書く）。mmap で読むので 64 KB の境目に置く。（）は中身の大きさ
 stt,      data, 0x42,    0x620000, 0x430000
-# ↑ 文字起こし Ralomi（4,334,768 B）。↓ 音声合成 sanoTTS-jp の重み（654,032 B）と読みの辞書（3,006,656 B）
+# ↑ 文字起こし Ralomi（4,334,768 B）。↓ 音声合成 sanoTTS-jp の重み（654,032 B）と読みの辞書（1,898,592 B。
+#   配布の 3,006,656 B を next/tts_dict_pack.py で詰め直したもの: レコードは rec5、値プールは塊ごとの deflate）
 tts_model, data, 0x43,   0xa50000, 0xa0000
-tts_dict, data, 0x44,    0xaf0000, 0x2e0000
+tts_dict, data, 0x44,    0xaf0000, 0x1e0000
 # ウェイクワード WakeNet（291,070 B）。esp-sr は "model" という名前の区画から読む
-model,    data, spiffs,  0xdd0000, 0x50000
-# 0xe20000 から後ろの 1.875 MB は空き
+model,    data, spiffs,  0xcd0000, 0x50000
+# 英単語 → カタカナの読み（754,968 B。VOICEVOX の kanalizer-dataset 117,659 語と next/en_kana_extra.tsv を
+#   next/en_kana_pack.py で 256 語ずつの deflate にまとめたもの）。読み上げの辞書を引く前に、英単語を読みに置き換える
+en_kana,  data, 0x45,    0xd20000, 0xc0000
+# 0xde0000 から後ろの 2.125 MB は空き

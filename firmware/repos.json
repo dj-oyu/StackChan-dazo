@@ -45,5 +45,17 @@
         "url": "https://github.com/dj-oyu/esp32p4-mqjs.git",
         "path": "next/skk_prep",
         "branch": "a901d0e685dbc4cf48c505dabeaeb46532cc8679"
+    },
+    {
+        "url": "https://github.com/ayutaz/sanoTTS-jp.git",
+        "path": "next/sanotts",
+        "branch": "b98a08eb958dcb2c753d43ca8ecd165ae6e2a390",
+        "patch": "patches/sanotts.patch"
+    },
+    {
+        "url": "https://github.com/espressif/esp-video-components.git",
+        "path": "next/esp-video-components",
+        "branch": "f9414be3aad71589cdbe4fb963e4a6ffeb080f75",
+        "patch": "patches/esp_cam_sensor.patch"
     }
 ]

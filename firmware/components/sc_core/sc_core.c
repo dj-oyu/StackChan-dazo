@@ -34,6 +34,18 @@ static sc_res_t want_res(sc_screen_t s, sc_mode_t m, bool asleep, sc_kbd_t k, sc
     return r;
 }
 
+sc_arena_t sc_arena_owner(sc_res_t r) {
+    if (r.tts) return SC_ARENA_TTS;
+    if (r.stt) return SC_ARENA_STT;
+    if (r.wakenet || r.tracker) return SC_ARENA_LISTEN;
+    if (r.camera) return SC_ARENA_CAMERA;
+    if (r.realtime) return SC_ARENA_REALTIME;
+    return SC_ARENA_NONE;
+}
+
+// 喋っている（この間は画面と音のほかは何も進めない。エージェントも止める）
+static bool speaking(const sc_world_t *w) { return w->res.tts; }
+
 static int prio(sc_req_src_t s) {
     switch (s) {
     case SC_SRC_REMOTE: return 5;
@@ -255,17 +267,15 @@ static void net_cut(sc_world_t *w, bool wifi, bool internet, bool tailnet) {
 // ============================================================
 // 通知とツール
 // ============================================================
-static void notice_arrive(sc_world_t *w, bool tts_ok) {
+// 「喋る」はいつもターンの途中なので、積んでおき、ターンが終わってから読み上げる（drainQueue）
+static void notice_arrive(sc_world_t *w) {
     w->n.fired++;
     if (w->mode == SC_TALK) w->n.injected++;
-    else if (w->mode == SC_IDLE && w->screen == SC_AVATAR && w->kbd == SC_KOFF && w->queue == 0) {
-        if (tts_ok) go(w, SC_AVATAR, SC_ANNOUNCE, false);
-        else w->n.bannered++;
-    } else if (w->queue < SC_MAX_QUEUE) w->queue++;
+    else if (w->queue < SC_MAX_QUEUE) w->queue++;
     else w->n.dropped++;
 }
 
-static void tool_effect(sc_world_t *w, sc_tool_kind_t k, sc_source_t src, sc_tool_outcome_t o, bool tts_ok) {
+static void tool_effect(sc_world_t *w, sc_tool_kind_t k, sc_source_t src, sc_tool_outcome_t o) {
     if (o != SC_TOK) return;
     switch (k) {
     case SC_K_MOTION:
@@ -274,7 +284,7 @@ static void tool_effect(sc_world_t *w, sc_tool_kind_t k, sc_source_t src, sc_too
     case SC_K_PHOTO:
         if (src == SC_FROM_VOICE && w->mode == SC_TALK) w->overlay = true;   // Realtime の会話中だけ、確認パネルを出す
         break;
-    case SC_K_SPEAK: notice_arrive(w, tts_ok); break;
+    case SC_K_SPEAK: notice_arrive(w); break;
     case SC_K_CRONSET: w->cron_count++; break;
     case SC_K_WEAR_BARE: w->outfit = SC_BARE; break;
     case SC_K_WEAR_HACKER: w->outfit = SC_HACKER; break;
@@ -340,13 +350,13 @@ static void f_llm(sc_world_t *w, const sc_event_t *e) {
     }
 }
 
-static void f_run_tool(sc_world_t *w, sc_tool_outcome_t ran, bool tts_ok) {
+static void f_run_tool(sc_world_t *w, sc_tool_outcome_t ran) {
     sc_agent_t *a = &w->ag;
     sc_call_t c = a->pending[0];
     sc_source_t src = a->source;
     sc_tool_outcome_t o = final_outcome(w, c.kind, src, ran);
     log_exec(w, c, o, src);
-    tool_effect(w, c.kind, src, o, tts_ok);
+    tool_effect(w, c.kind, src, o);
     history_push(a, (sc_entry_t){.kind = SC_E_TOOL_RESULT, .result_id = c.id, .outcome = o, .is_error = o != SC_TOK});
     for (int i = 1; i < a->pending_len; i++) a->pending[i - 1] = a->pending[i];
     a->pending_len--;
@@ -458,7 +468,9 @@ bool sc_can(const sc_world_t *w, const sc_event_t *e) {
     case SC_EV_TALK_DROP: return w->mode == SC_TALK && w->talk != SC_TCONNECTING;
     case SC_EV_VOICE_CALL: return w->talk == SC_TRESPONDING && w->voice_call_len == 0;
     case SC_EV_VOICE_TOOL_RUN: return w->voice_call_len > 0 && ran_ok(e->ran);
-    case SC_EV_DRAIN_QUEUE: return w->screen == SC_AVATAR && w->mode == SC_IDLE && w->kbd == SC_KOFF && w->queue > 0;
+    case SC_EV_NOTICE: return w->screen != SC_POWEROFF;   // 電源が切れている間は届かない
+    case SC_EV_DRAIN_QUEUE:   // 読み上げを始めるのは、エージェントが手すきのときだけ
+        return w->screen == SC_AVATAR && w->mode == SC_IDLE && w->kbd == SC_KOFF && w->queue > 0 && a->phase == SC_READY;
     case SC_EV_ANNOUNCE_END: return w->mode == SC_ANNOUNCE;
     case SC_EV_PERSON_FOUND: return w->res.tracker && !w->person;
     case SC_EV_PERSON_LOST: return w->person;
@@ -467,10 +479,10 @@ bool sc_can(const sc_world_t *w, const sc_event_t *e) {
     case SC_EV_TOOL_LEASE_EXPIRE: return (w->req & req_src_mask(SC_SRC_TOOL)) != 0;
 
     case SC_EV_TG_ARRIVE:
-        return agent_active(w) && w->internet && a->phase == SC_READY &&
+        return agent_active(w) && w->internet && a->phase == SC_READY && !speaking(w) &&
                (e->msg != SC_MSG_CHAT || a->inbox_len < SC_MAX_INBOX);
     case SC_EV_CRON_FIRE: return agent_active(w) && w->time_synced && w->cron_count > 0;
-    case SC_EV_AGENT_START: return agent_active(w) && a->phase == SC_READY && a->inbox_len > 0;
+    case SC_EV_AGENT_START: return agent_active(w) && a->phase == SC_READY && a->inbox_len > 0 && !speaking(w);
     case SC_EV_LLM:
         return a->phase == SC_AWAIT_LLM && (w->internet || e->llm == SC_R_ERR_RETRYABLE) &&
                (e->llm != SC_R_TOOLS || (e->tools_len >= 1 && e->tools_len <= SC_MAX_TOOLS_PER_RESP));
@@ -635,10 +647,11 @@ sc_err_t sc_apply(sc_world_t *w, const sc_event_t *e) {
         sc_call_t c = w->voice_call;
         sc_tool_outcome_t o = final_outcome(w, c.kind, SC_FROM_VOICE, e->ran);
         log_exec(w, c, o, SC_FROM_VOICE);
-        tool_effect(w, c.kind, SC_FROM_VOICE, o, false);
+        tool_effect(w, c.kind, SC_FROM_VOICE, o);
         w->voice_call_len = 0;
         break;
     }
+    case SC_EV_NOTICE: notice_arrive(w); break;
     case SC_EV_DRAIN_QUEUE:
         w->queue--;
         if (e->ok) go(w, SC_AVATAR, SC_ANNOUNCE, false);
@@ -683,7 +696,7 @@ sc_err_t sc_apply(sc_world_t *w, const sc_event_t *e) {
         break;
     case SC_EV_LLM: f_llm(w, e); break;
     case SC_EV_BACKOFF_ELAPSED: a->phase = SC_AWAIT_LLM; break;
-    case SC_EV_RUN_TOOL: f_run_tool(w, e->ran, e->ok); break;
+    case SC_EV_RUN_TOOL: f_run_tool(w, e->ran); break;
     case SC_EV_FINISH: a->phase = SC_READY; break;
     default: return SC_ERR_NOT_ENABLED;
     }

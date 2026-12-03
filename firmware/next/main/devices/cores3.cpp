@@ -3,6 +3,7 @@
 //   I2C(1) SDA=12 SCL=11: AXP2101 0x34（電源・バックライト）/ AW9523 0x58（液晶・アンプのリセット）/ FT6336 0x38（タッチ）/
 //                         GC0308（カメラ。esp_video が使う）/ 胴体の PY32 0x6F（サーボの電源）
 //   液晶 ILI9342: SPI3 MOSI=37 SCLK=36 CS=3 DC=35、40 MHz / サーボ: UART1 TX=6 RX=7、1 Mbps
+//   スピーカー: アンプ AW88298 0x36（I2C）、I2S BCK=34 WS=33 DOUT=13（レジスターの値は M5Unified の CoreS3 と同じ）
 #include <fcntl.h>
 #include <stdlib.h>
 #include <string.h>
@@ -11,6 +12,7 @@
 #include <unistd.h>
 #include "devices/devices.h"
 #include "driver/i2c_master.h"
+#include "driver/i2s_std.h"
 #include "driver/spi_master.h"
 #include "driver/uart.h"
 #include "esp_heap_caps.h"
@@ -18,6 +20,7 @@
 #include "esp_lcd_ili9341.h"
 #include "esp_lcd_panel_io.h"
 #include "esp_lcd_panel_ops.h"
+#include "esp_attr.h"
 #include "esp_log.h"
 #include "esp_partition.h"
 #include "esp_timer.h"
@@ -34,7 +37,7 @@ static constexpr int kW = 320, kH = 240;
 
 // ---------- I2C ----------
 static i2c_master_bus_handle_t s_bus;
-static i2c_master_dev_handle_t s_axp, s_aw, s_touch, s_py32;
+static i2c_master_dev_handle_t s_axp, s_aw, s_touch, s_py32, s_amp;
 
 static i2c_master_dev_handle_t add(uint8_t addr, uint32_t hz) {
     i2c_device_config_t c = {};
@@ -238,7 +241,7 @@ static uint8_t *s_cam_buf;
 static size_t s_cam_len;
 static bool s_cam_on;
 static SemaphoreHandle_t s_cam_lock;
-static jpeg_enc_handle_t s_enc;   // 内蔵 RAM を約 6.4 KB 使う。1 枚ごとに開け閉めすると断片化の元になるので、開いたままにする（s_cam_lock の中で使う）
+static jpeg_enc_handle_t s_enc;   // 内蔵 RAM を約 6.4 KB 使う。つけている間だけ作業領域から借りて開いておく（s_cam_lock の中で使う）
 static int64_t s_cam_returned;   // 前にバッファを返した時刻（写真・配信・動き検知で共通）
 
 static void camera_init() {
@@ -271,19 +274,10 @@ static void camera_init() {
     b.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
     b.memory = V4L2_MEMORY_MMAP;
     b.index = 0;
-    int type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
     if (ioctl(fd, VIDIOC_REQBUFS, &req) || ioctl(fd, VIDIOC_QUERYBUF, &b)) { ESP_LOGE(TAG, "camera: buffers"); close(fd); return; }
     s_cam_buf = (uint8_t *)mmap(nullptr, b.length, PROT_READ | PROT_WRITE, MAP_SHARED, fd, b.m.offset);
     assert(((uintptr_t)s_cam_buf & 15) == 0);   // JPEG の符号器に直接渡すので、16 バイト境界が要る
     s_cam_len = b.length;
-    if (ioctl(fd, VIDIOC_QBUF, &b) || ioctl(fd, VIDIOC_STREAMON, &type)) { ESP_LOGE(TAG, "camera: stream"); close(fd); return; }
-    jpeg_enc_config_t cfg = DEFAULT_JPEG_ENC_CONFIG();
-    cfg.width = kW;
-    cfg.height = kH;
-    cfg.src_type = JPEG_PIXEL_FORMAT_YCbYCr;
-    cfg.subsampling = JPEG_SUBSAMPLE_420;
-    cfg.quality = 60;
-    if (jpeg_enc_open(&cfg, &s_enc) != JPEG_ERR_OK) { ESP_LOGE(TAG, "camera: jpeg"); close(fd); return; }
     s_cam = fd;
     s_cam_lock = xSemaphoreCreateMutex();
     ESP_LOGI(TAG, "camera: ready (%u bytes)", (unsigned)s_cam_len);
@@ -293,8 +287,9 @@ static void camera_init() {
 // 返すまでが 50 ms（センサーの 1 枚分）を超えると、1 枚 100 ms が 150 ms になる。
 // 取り出せるのは前に返した直後の 1 枚なので、0.5 秒以上たっていたら古い。捨てて撮り直す（50〜100 ms 待つ）
 template <typename F> static bool capture(F fn) {
-    if (s_cam < 0 || !s_cam_on) return false;
+    if (s_cam < 0) return false;
     xSemaphoreTake(s_cam_lock, portMAX_DELAY);
+    if (!s_cam_on) return xSemaphoreGive(s_cam_lock), false;
     v4l2_buffer b = {};
     b.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
     b.memory = V4L2_MEMORY_MMAP;
@@ -345,6 +340,63 @@ const uint8_t *devices_dict(size_t *bytes) {
     return (const uint8_t *)base;
 }
 
+// ---------- スピーカー ----------
+static i2s_chan_handle_t s_tx;
+
+static void amp(uint8_t reg, uint16_t v) {   // AW88298 のレジスターは 16 bit（上位が先）
+    uint8_t b[3] = {reg, (uint8_t)(v >> 8), (uint8_t)v};
+    i2c_master_transmit(s_amp, b, sizeof b, 100);
+}
+
+static void speaker_init(int rate) {
+    i2s_chan_config_t cc = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_1, I2S_ROLE_MASTER);
+    cc.dma_desc_num = kSpeakerQueue / 512;
+    cc.dma_frame_num = 512;
+    cc.auto_clear = true;   // 送るものがないあいだは無音
+    ESP_ERROR_CHECK(i2s_new_channel(&cc, &s_tx, nullptr));
+    i2s_std_config_t sc = {};
+    sc.clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG((uint32_t)rate);
+    sc.slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_MONO);
+    sc.slot_cfg.slot_mask = I2S_STD_SLOT_BOTH;   // 左右に同じ音
+    sc.gpio_cfg.mclk = I2S_GPIO_UNUSED;
+    sc.gpio_cfg.bclk = GPIO_NUM_34;
+    sc.gpio_cfg.ws = GPIO_NUM_33;
+    sc.gpio_cfg.dout = GPIO_NUM_13;
+    sc.gpio_cfg.din = I2S_GPIO_UNUSED;
+    ESP_ERROR_CHECK(i2s_channel_init_std_mode(s_tx, &sc));
+    ESP_ERROR_CHECK(i2s_channel_enable(s_tx));
+    amp(0x61, 0x0673);       // ブーストを使わない
+    amp(0x04, 0x4040);       // I2S を受ける、電源を入れる
+    amp(0x05, 0x0008);       // ミュートしない
+    amp(0x06, 0x14C5);       // BCK は 16 bit × 2、サンプリングレートは 24 kHz の設定（25 kHz で鳴らす）
+    amp(0x0C, 0x0064);       // 音量
+    ESP_LOGI(TAG, "speaker=%d Hz", rate);
+}
+
+// アンプ（AW88298）の PLL は I2S の BCK に合わせる。S3 には APLL がなく、160 MHz を端数で割るレート（22.05 kHz・44.1 kHz）では
+// BCK が揺れて PLL がロックしたり外れたりし、音が出ない。160 MHz をちょうど割り切れる 25 kHz（MCLK 6.4 MHz = 160 MHz / 25）で鳴らし、
+// ほかのレートの音は線形補間で 25 kHz に直して送る
+static constexpr int kOutRate = 25000;
+
+void devices_play(int rate, const int16_t *pcm, size_t n) {
+    if (!s_tx) speaker_init(kOutRate);
+    EXT_RAM_BSS_ATTR static int16_t buf[1024];   // I2S が DMA の領域に写すので PSRAM でよい
+    static int16_t last;
+    static uint32_t phase;   // 前のサンプル last から次のサンプルまでの位置（16 bit の小数）
+    const uint32_t step = (uint32_t)((uint64_t)rate * 65536 / kOutRate);
+    for (size_t i = 0; i < n;) {
+        size_t m = 0;
+        while (i < n && m < sizeof buf / sizeof *buf) {
+            if (phase >= 65536) { phase -= 65536; last = pcm[i++]; continue; }
+            buf[m++] = (int16_t)(last + ((int32_t)(pcm[i] - last) * (int32_t)phase >> 16));
+            phase += step;
+        }
+        if (m == 0) break;
+        size_t done = 0;
+        i2s_channel_write(s_tx, buf, m * sizeof *buf, &done, portMAX_DELAY);
+    }
+}
+
 void devices_init() {
     i2c_master_bus_config_t bc = {};
     bc.i2c_port = I2C_NUM_1;
@@ -359,6 +411,7 @@ void devices_init() {
     s_touch = add(0x38, 400000);
     touch_init();
     s_py32 = add(0x6F, 100000);
+    s_amp = add(0x36, 400000);
     power_init();
     lcd_init();
     camera_init();
@@ -372,7 +425,41 @@ void devices_display(bool on) {
     backlight(on ? 80 : 0);
 }
 
+// 映像を流し始める（DVP の制御器・DMA・タスクができる）。流している間に要る内蔵 RAM は、作業領域から借りる
+// 作り直しで割り込みが早く入る不具合は、ドライバーのパッチ（patches/esp_cam_sensor.patch）で直した
+static bool camera_start() {
+    v4l2_buffer b = {};
+    b.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+    b.memory = V4L2_MEMORY_MMAP;
+    int type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+    jpeg_enc_config_t cfg = DEFAULT_JPEG_ENC_CONFIG();
+    cfg.width = kW;
+    cfg.height = kH;
+    cfg.src_type = JPEG_PIXEL_FORMAT_YCbYCr;
+    cfg.subsampling = JPEG_SUBSAMPLE_420;
+    cfg.quality = 60;
+    arena_lend(true);
+    ioctl(s_cam, VIDIOC_QBUF, &b);   // 止めたときに戻ったバッファを入れ直す
+    bool ok = ioctl(s_cam, VIDIOC_STREAMON, &type) == 0 && jpeg_enc_open(&cfg, &s_enc) == JPEG_ERR_OK;
+    arena_lend(false);
+    return ok;
+}
+
+// 止める。DVP の制御器とタスクは STREAMOFF で消える。消えたタスクの片付けを少し待ってから、作業領域を返す
+static void camera_stop() {
+    int type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+    ioctl(s_cam, VIDIOC_STREAMOFF, &type);
+    if (s_enc) jpeg_enc_close(s_enc), s_enc = nullptr;
+    vTaskDelay(pdMS_TO_TICKS(20));
+    arena_return();
+}
+
 void devices_camera(bool on) {
     ESP_LOGI(TAG, "camera=%d", on);
-    s_cam_on = on;
+    if (s_cam < 0) return;
+    xSemaphoreTake(s_cam_lock, portMAX_DELAY);   // 撮っている途中では止めない
+    if (on && !s_cam_on) s_cam_on = camera_start();
+    if (on && !s_cam_on) ESP_LOGE(TAG, "camera: 始められなかった");
+    if (s_cam_on != on) camera_stop(), s_cam_on = false;   // 止めるときと、始められなかったとき
+    xSemaphoreGive(s_cam_lock);
 }

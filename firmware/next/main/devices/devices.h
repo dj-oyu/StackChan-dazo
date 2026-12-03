@@ -13,7 +13,15 @@ void devices_display(bool on);
 static constexpr int kBandRows = 10;
 uint16_t *devices_band();
 void devices_send_band(int y, uint16_t *px);
-// セントリーモードのカメラ（ブラウザへの配信と、止まったかを見る映像の比べ）。追跡（robot_tracker）とは同時に使わない
+// 内蔵 RAM の作業領域（devices/arena.cpp。実機だけ）。起動の最初に n バイトを連続で取って返す（読み上げが丸ごと使う）。
+// arena_lend(true) から false までの間、呼んだタスクが内蔵に取る 1 KB 以上の塊を作業領域から貸す。
+// 借りたものを止めたら arena_return で返す（全部返っていなければ false）。arena_free は、だれにも貸していないか
+uint8_t *arena_init(size_t n);
+void arena_lend(bool on);
+bool arena_return();
+bool arena_free();
+// セントリーモードのカメラ（ブラウザへの配信と、止まったかを見る映像の比べ）。追跡（robot_tracker）とは同時に使わない。
+// 実機では、つけている間だけ DMA・タスク・JPEG の符号器を作業領域から借りる（読み上げとは同時に動かない）
 void devices_camera(bool on);
 // カメラがついているときだけ撮れる
 static constexpr size_t kJpegMax = 64 * 1024;
@@ -26,6 +34,10 @@ void devices_servo(int id, int raw, int ms);
 int devices_servo_zero(int id);   // 真ん中の raw（元のファームが NVS "servo" に残した値。なければ既定値）
 // Flash の skk_dict 領域（かな漢字変換の辞書）を、読める場所に割り当てて返す。領域がなければ nullptr
 const uint8_t *devices_dict(size_t *bytes);
+// スピーカー（AW88298。I2S、16 bit モノラル）。rate（Hz）の pcm を n サンプル送る（25 kHz に直して鳴らす）。
+// DMA に空きができるまで待つ。DMA には kSpeakerQueue サンプルまでたまる（送ったものが鳴るまでの遅れ）
+static constexpr int kSpeakerQueue = 4 * 512;
+void devices_play(int rate, const int16_t *pcm, size_t n);
 // タッチ（1 本目の指だけ）。触れた・動いた・離したときの記録を古い順に 1 つ返す。なければ false。t は esp_timer の時刻
 struct TouchSample { bool down; int16_t x, y; int64_t t; };
 bool devices_touch(TouchSample *out);

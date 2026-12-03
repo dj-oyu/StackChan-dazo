@@ -3,6 +3,7 @@
 //   目、頭、首の順に追いかける。首が動いた分だけ画面の頭は正面に戻るので、合わせて狙った向きになる。
 //   角度は度。左右は、向かい合って見たときの右が正。上下は上が正（顔とサーボの向きの違いは、外に出すときに直す）。
 #pragma once
+#include <stdint.h>
 #include "face3d.h"
 
 // 動きの番号。MOTION_TOOLS から後ろは、エージェントが名前で頼む動き（robot_motion）。足すときは、motion.cpp の表に足す
@@ -29,6 +30,9 @@ struct Motion {
     FaceEmotion emotion;
     float blink_t;
     bool hood;                // ハッカーの服を着る
+    float voice = 0, mouth = 0;       // 今の声の大きさと、口の開き
+    float syl_left = 0, syl_len = 1, syl_k = 1;   // 口の開け閉め 1 回分（音節のつもり）の残りと長さと大きさ
+    uint32_t rng = 1;                 // 音節の長さと大きさを決める乱数
 };
 
 void motion_step(Motion &m, float dt);
@@ -42,6 +46,8 @@ bool motion_acting(const Motion &m);   // 頼まれた動きの途中か
 const char *motion_name(int i);        // 頼める動きの名前。なければ nullptr
 // 首の向きを決め、動きの中心にする。範囲の外なら、範囲の端にする。clip が首を動かしていなければ、すぐそこへ向かう
 void motion_aim(Motion &m, float yaw, float pitch);
+// 読み上げの声の大きさ（0..1）。毎回の motion_step の前に入れる。黙っている間は 0
+void motion_voice(Motion &m, float level);
 // 首を減速して止める
 void motion_stop(Motion &m);
 // 今の顔（首の角度は m.yaw.neck と m.pitch.neck）

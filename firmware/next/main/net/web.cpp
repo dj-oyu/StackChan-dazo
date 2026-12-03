@@ -118,6 +118,7 @@ static httpd_handle_t start(uint16_t port, uint16_t ctrl, const httpd_uri_t *uri
     cfg.server_port = port;
     cfg.ctrl_port = ctrl;
     cfg.stack_size = 6144;
+    cfg.task_caps = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT;   // 内蔵 RAM を空ける（ハンドラーは flash に書かないので PSRAM でよい）
     httpd_handle_t h = nullptr;
     if (httpd_start(&h, &cfg) != ESP_OK) return nullptr;
     for (int i = 0; i < n; i++) httpd_register_uri_handler(h, &uris[i]);

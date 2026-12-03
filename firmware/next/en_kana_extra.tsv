@@ -1,0 +1,35 @@
+# 英単語 → カタカナの読みの上書きと追加（next/en_kana_pack.py が kanalizer-dataset のあとに読む）。
+# kanalizer-dataset の読みは機械で付けたもので、略語をローマ字のように読む誤りがある（api → アピ）。
+# ここに書いた語はそちらより優先する。語は英小文字、読みはカタカナ（長音は「ー」）。
+# 全部大文字で書いた語（API・USB）はこの辞書を引かず、読み上げの辞書が 1 字ずつ読む。ここは小文字や先頭だけ大文字で書かれたとき用
+# 配布の誤り
+image	イメージ
+api	エーピーアイ
+ok	オーケー
+usb	ユーエスビー
+id	アイディー
+url	ユーアールエル
+html	エイチティーエムエル
+http	エイチティーティーピー
+ios	アイオーエス
+cpu	シーピーユー
+pdf	ピーディーエフ
+# 配布にない語
+https	エイチティーティーピーエス
+css	シーエスエス
+gpu	ジーピーユー
+ssh	エスエスエイチ
+esp	イーエスピー
+json	ジェイソン
+yaml	ヤムル
+typescript	タイプスクリプト
+javascript	ジャバスクリプト
+async	エイシンク
+await	アウェイト
+vscode	ブイエスコード
+chatgpt	チャットジーピーティー
+openai	オープンエーアイ
+anthropic	アンソロピック
+logout	ログアウト
+stackchan	スタックチャン
+tailscale	テイルスケール

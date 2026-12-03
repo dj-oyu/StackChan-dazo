@@ -17,7 +17,8 @@ static_assert(DRIVER_REMOTE == SC_SRC_REMOTE + 1 && DRIVER_BEAT == SC_SRC_BEAT +
 // 資源をどうしたいかは仕様の表（sc_core の res）で決まっていて、ここは順番だけを決める
 static void sync() {
     const sc_res_t &want = s_w.res;
-    // 1. 先に止める。TTS は内部 SRAM を WakeNet・追跡と取り合うので、止めてから始める（§14.3）
+    // 1. 先に止める。内蔵 RAM の作業領域（アリーナ）を使うもの（sc_arena_owner。仕様の arenaOneOwner で 1 つまで）は、
+    //    止める関数が使い終わるまで待つので、止めてから始めれば持ち主が重ならない（§14.3）
     if (s_on.idle_motion && !want.idle_motion) robot_idle_motion(false);
     if (s_on.beat && !want.beat) robot_beat(false);
     if (s_on.tracker && !want.tracker) robot_tracker(false);

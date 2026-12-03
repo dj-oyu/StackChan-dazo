@@ -206,6 +206,54 @@ int main() {
         run(m, 20);
         CHECK(motion_face(m).hood);
     }
+    // 口: 声の大きさで開き、速く開いてゆっくり閉じる。小さな声と無音は閉じ、大きな声でも開きすぎない
+    {
+        Motion m = {};
+        run(m, 1);
+        CHECK(motion_face(m).mouth == 0);
+        motion_voice(m, 0.03f);   // 息や雑音くらい
+        run(m, 0.5f);
+        CHECK(motion_face(m).mouth == 0);
+        motion_voice(m, 0.6f);
+        run(m, 0.06f, 0.0116f);
+        CHECK(motion_face(m).mouth > 0.3f);
+        float hi = 0;
+        motion_voice(m, 1);
+        for (int i = 0; i < 300; i++) { motion_step(m, 0.0116f); hi = fmaxf(hi, motion_face(m).mouth); }
+        CHECK(hi > 0.6f && hi <= 0.9f);
+        float open = motion_face(m).mouth;
+        motion_voice(m, 0);
+        motion_step(m, 0.0116f);
+        CHECK(motion_face(m).mouth > open * 0.6f);   // 閉じるのはゆっくり
+        run(m, 0.5f, 0.0116f);
+        CHECK(motion_face(m).mouth == 0);            // 黙ったら確実に閉じる
+    }
+    // 同じ大きさの声が続いても口は固まらず、決まった周期で同じ動きをくり返さない
+    {
+        Motion m = {};
+        motion_voice(m, 0.5f);
+        static float x[400];
+        float lo = 1, hi = 0;
+        for (float &v : x) { motion_step(m, 0.02f); v = motion_face(m).mouth; }
+        for (int i = 50; i < 400; i++) { lo = fminf(lo, x[i]); hi = fmaxf(hi, x[i]); }
+        CHECK(hi - lo > 0.2f);
+        float closest = 1;   // 0.2〜3 秒ずらしたとき、いちばん重なる場合でも食い違いが残る
+        for (int lag = 10; lag <= 150; lag++) {
+            float d = 0;
+            for (int i = 50; i + lag < 400; i++) d += fabsf(x[i] - x[i + lag]);
+            closest = fminf(closest, d / (350 - lag));
+        }
+        CHECK(closest > 0.05f);
+    }
+    // 大きい声ほど大きく開く
+    {
+        Motion a = {}, b = {};
+        motion_voice(a, 0.25f);
+        motion_voice(b, 0.7f);
+        float sa = 0, sb = 0;
+        for (int i = 0; i < 300; i++) { motion_step(a, 0.02f); motion_step(b, 0.02f); sa += motion_face(a).mouth; sb += motion_face(b).mouth; }
+        CHECK(sb > sa * 1.5f);
+    }
     printf("motion: %s\n", s_bad ? "NG" : "ok");
     return s_bad != 0;
 }

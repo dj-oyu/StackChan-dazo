@@ -1,0 +1,277 @@
+// 読み上げ（sanoTTS-jp。実機だけ）。文 → 英単語を読みに・全角に（tts_text_prep）→ 文ごとに辞書で ids（saan_kanji_to_ids）
+// → 合成（saan_stream）→ スピーカー。重みと辞書は flash の区画を mmap したまま読む（next/voice_data.ps1 で書く）。
+// 1 文が長すぎる（形態素 44 個・ids 350 個を超える）ときは、読点で区切り直す
+#include <math.h>
+#include <string.h>
+#include "devices/devices.h"
+#include "esp_heap_caps.h"
+#include "esp_attr.h"
+#include "esp_log.h"
+#include "esp_partition.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
+#include "voice/voice.h"
+#include "en_kana.h"
+#include "tts_text.h"
+extern "C" {
+#include "jdict.h"
+#include "saan_kanji.h"
+#include "saanotts.h"
+#include "saanotts_stream.h"
+}
+
+static const char *TAG = "tts";
+static constexpr size_t kArena = 136 * 1024;   // 漢字の経路の作業領域（sanoTTS-jp の M5 構成と同じ）。PSRAM
+static constexpr float kSlow = 1.15f;          // 話す速さ（音素の長さに掛ける。ユーザー: 早口に聞こえる）。声の高さは変わらない
+static constexpr int kMaxIds = 350;            // 学習した長さの上限（sanoTTS-jp の SAAN_MAX_IDS）
+static constexpr int kIdsCap = 2 * kSayMax + 3;
+static constexpr size_t kTmp = 4 * kSayMax, kFull = 8 * kSayMax;
+static constexpr int kChunk = 2048;            // スピーカーに 1 回で送るサンプルの数
+
+static QueueHandle_t s_fifo, s_q;   // 積んだ文（読み上げを待つ。仕様の queue と同じ順）/ 合成のタスクに渡した文
+static bool s_ok;   // 起動時の準備がそろった
+static volatile bool s_busy, s_stop;   // 渡した文を鳴らし終えていない / 止めてほしい
+static saan_weights s_w;
+static jdict_t s_dict;
+static en_kana_t s_ek;
+static uint8_t *s_karena, *s_arena;   // 漢字の経路（PSRAM）/ 合成（内蔵。voice_init で起動の最初に取る）
+static size_t s_arena_n;
+static char *s_tmp, *s_full;
+EXT_RAM_BSS_ATTR static int32_t s_ids[kIdsCap];   // 読み上げだけが使う表は PSRAM に置く（内蔵は作業領域に回す）
+
+// 合成した音をためる輪（PSRAM）。合成は音とほぼ同じ速さ（音の 0.7〜0.85 倍）なので、
+// 文を 1 つ合成し終えてから鳴らし、鳴らしている間に次の文を合成する。数は起動からのサンプル数（2^32 で一周しても輪とずれない）
+static constexpr uint32_t kRing = 1u << 19;   // 約 24 秒
+static int16_t *s_ring;
+EXT_RAM_BSS_ATTR static uint8_t s_level[kRing / SAAN_HOP];     // 256 サンプルごとの声の大きさ（口の開き具合）
+static uint32_t s_head;                       // 合成したところ（合成のタスクだけが書く）
+static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
+static uint32_t s_ready, s_sent;              // 鳴らしてよいところ / スピーカーに送ったところ
+static uint32_t s_skip, s_skip_to;            // 1 なら s_skip_to まで鳴らさずに飛ばす（止めたとき。鳴らすタスクが飛ばして 0 に戻す）
+static uint32_t s_from;                       // 途切れずに鳴らし始めたところと、その時刻
+static int64_t s_from_at;
+
+static uint32_t get(uint32_t *v) {
+    portENTER_CRITICAL(&s_mux);
+    uint32_t x = *v;
+    portEXIT_CRITICAL(&s_mux);
+    return x;
+}
+
+static const void *map(const char *label, size_t *n) {
+    const esp_partition_t *p = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, label);
+    const void *base = nullptr;
+    esp_partition_mmap_handle_t h;
+    if (!p || esp_partition_mmap(p, 0, p->size, ESP_PARTITION_MMAP_DATA, &base, &h) != ESP_OK) return nullptr;
+    *n = p->size;
+    return base;
+}
+
+static bool open_all() {
+    size_t nw = 0, nd = 0, ne = 0;
+    const void *w = map("tts_model", &nw), *d = map("tts_dict", &nd), *e = map("en_kana", &ne);
+    bool fast = s_arena != nullptr;
+    if (!s_arena) s_arena = (uint8_t *)heap_caps_aligned_alloc(16, s_arena_n, MALLOC_CAP_SPIRAM);   // 内蔵に取れなかったら PSRAM（遅い）
+    s_karena = (uint8_t *)heap_caps_aligned_alloc(16, kArena, MALLOC_CAP_SPIRAM);
+    auto *pool = (jdict_poolbuf_t *)heap_caps_malloc(sizeof(jdict_poolbuf_t), MALLOC_CAP_SPIRAM);
+    auto *ebuf = (en_kana_buf_t *)heap_caps_malloc(sizeof(en_kana_buf_t), MALLOC_CAP_SPIRAM);
+    s_tmp = (char *)heap_caps_malloc(kTmp, MALLOC_CAP_SPIRAM);
+    s_full = (char *)heap_caps_malloc(kFull, MALLOC_CAP_SPIRAM);
+    s_ring = (int16_t *)heap_caps_malloc(kRing * sizeof(int16_t), MALLOC_CAP_SPIRAM);
+    if (!w || !d || !e || !s_arena || !s_karena || !pool || !ebuf || !s_tmp || !s_full || !s_ring) {
+        ESP_LOGE(TAG, "区画か作業領域がない（model=%d dict=%d en_kana=%d）", w != nullptr, d != nullptr, e != nullptr);
+        return false;
+    }
+    if (saan_weights_open(&s_w, w, nw) != SAAN_OK || jdict_open(&s_dict, (const uint8_t *)d, nd) != 0 ||
+        en_kana_open(&s_ek, (const uint8_t *)e, ne, ebuf) != 0) {
+        ESP_LOGE(TAG, "重みか辞書が読めない（next/voice_data.ps1 で書いたか）");
+        return false;
+    }
+    jdict_set_poolbuf(&s_dict, pool);
+    ESP_LOGI(TAG, "ready: 合成の作業領域 %u B (%s), en_kana %u 語, 内蔵の空き %u B（最大 %u B）", (unsigned)s_arena_n, fast ? "内蔵" : "PSRAM",
+             (unsigned)s_ek.n_words, (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
+    return true;
+}
+
+// 合成した float の音を int16 にして輪にためる。音の大きさも覚える。輪がいっぱいなら、鳴って空くまで待つ
+static void store(const float *x, int n) {
+    while (s_head + n - get(&s_sent) > kRing) {
+        if (s_stop) return;
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+    for (int i = 0; i < n; i += SAAN_HOP) {
+        float sq = 0;
+        for (int j = 0; j < SAAN_HOP; j++) sq += x[i + j] * x[i + j];
+        float lv = sqrtf(sq / SAAN_HOP) * 5.0f;   // 話し声の RMS はおよそ 0.02〜0.2
+        s_level[(s_head + i) / SAAN_HOP % (kRing / SAAN_HOP)] = (uint8_t)(lv > 1 ? 255 : lv * 255);
+    }
+    for (int i = 0; i < n; i++) {
+        float v = x[i] * 32767.0f;
+        s_ring[(s_head + i) % kRing] = (int16_t)(v > 32767 ? 32767 : v < -32768 ? -32768 : v);
+    }
+    s_head += n;
+}
+
+// 鳴らしてよいところまでを、スピーカーに送り続ける
+static void player(void *) {
+    for (;;) {
+        portENTER_CRITICAL(&s_mux);   // 止めたなら、鳴らしていない音を捨てる（送っている途中の塊はないので、ここで動かしてよい）
+        if (s_skip) s_sent = s_ready = s_from = s_skip_to, s_from_at = esp_timer_get_time(), s_skip = 0;
+        portEXIT_CRITICAL(&s_mux);
+        uint32_t t = get(&s_sent), r = get(&s_ready);
+        if (t == r) {
+            vTaskDelay(pdMS_TO_TICKS(10));
+            continue;
+        }
+        int64_t now = esp_timer_get_time();
+        portENTER_CRITICAL(&s_mux);   // 前の音が鳴り終わっていたら、ここから鳴り始める
+        if ((int64_t)(t - s_from) * 1000000 / SAAN_SR <= now - s_from_at) s_from = t, s_from_at = now;
+        portEXIT_CRITICAL(&s_mux);
+        uint32_t i = t % kRing, n = r - t;
+        if (n > kRing - i) n = kRing - i;
+        if (n > (uint32_t)kChunk) n = kChunk;
+        devices_play(SAAN_SR, s_ring + i, n);
+        portENTER_CRITICAL(&s_mux);
+        s_sent = t + n;
+        portEXIT_CRITICAL(&s_mux);
+    }
+}
+
+float voice_level() {
+    portENTER_CRITICAL(&s_mux);
+    int64_t pos = s_from + (esp_timer_get_time() - s_from_at) * SAAN_SR / 1000000;
+    uint32_t sent = s_sent;
+    portEXIT_CRITICAL(&s_mux);
+    if (pos >= (int64_t)s_from + (uint32_t)(sent - s_from)) return 0;   // 鳴り終わった
+    return s_level[(uint32_t)pos / SAAN_HOP % (kRing / SAAN_HOP)] / 255.0f;
+}
+
+// 1 文を合成して鳴らす。長すぎれば false（区切り直す）
+static bool speak_piece(const char *s, size_t n) {
+    int32_t n_ids = 0;
+    int n_tok = 0;
+    saan_kanji_status k = saan_kanji_to_ids(&s_dict, s, n, s_karena, kArena, s_ids, kIdsCap, &n_ids, &n_tok);
+    if (k == SAAN_KANJI_ERR_TOO_LONG || (k == SAAN_KANJI_OK && n_ids > kMaxIds)) return false;
+    if (k != SAAN_KANJI_OK) {
+        ESP_LOGW(TAG, "読めない（%s）: %.*s", saan_kanji_strerror(k), (int)n, s);
+        return true;
+    }
+    saan_arena a;
+    saan_arena_init(&a, s_arena, s_arena_n);
+    saan_stream st;
+    int64_t t0 = esp_timer_get_time();
+    if (saan_stream_init(&st, &s_w, &a, s_ids, n_ids, SAAN_S_V * kSlow) != SAAN_OK || a.used != saan_stream_arena_used(n_ids)) {
+        ESP_LOGE(TAG, "合成を始められない: %.*s", (int)n, s);
+        return true;
+    }
+    const float *x = nullptr;
+    int32_t got = 0;
+    int frames = 0;
+    int64_t rest = t0;
+    while (!s_stop && saan_stream_pull_ptr(&st, &x, &got) == SAAN_OK && got > 0) {
+        store(x, got * SAAN_HOP);
+        frames += got;
+        if (esp_timer_get_time() - rest > 1000000) vTaskDelay(1), rest = esp_timer_get_time();   // 1 秒に 1 回、core 1 のアイドルにも回す（5 秒回さないとウォッチドッグが鳴る。1 回 10 ms なので、毎回だと遅くなる）
+    }
+    portENTER_CRITICAL(&s_mux);
+    s_ready = s_head;   // 文を合成し終えたら鳴らす
+    portEXIT_CRITICAL(&s_mux);
+    double audio = (double)frames * SAAN_HOP / SAAN_SR, ms = (esp_timer_get_time() - t0) / 1000.0;
+    ESP_LOGI(TAG, "%d ids / %.2f s を %.0f ms（xRT %.2f、作業領域 %u B、スタックの残り %u B）: %.*s", (int)n_ids, audio, ms, ms / 1000.0 / audio,
+             (unsigned)a.peak, (unsigned)uxTaskGetStackHighWaterMark(nullptr), (int)n, s);
+    return true;
+}
+
+// s の先頭から、区切り（。！？ と改行、weak なら 、， も）までの長さ。区切りも含める
+static size_t cut(const char *s, size_t n, bool weak) {
+    static const char *strong[] = {"。", "！", "？", "\n"}, *soft[] = {"、", "，"};
+    for (size_t i = 0; i < n; i++) {
+        for (const char *t : strong) if (strncmp(s + i, t, strlen(t)) == 0) return i + strlen(t);
+        if (weak) for (const char *t : soft) if (strncmp(s + i, t, strlen(t)) == 0) return i + strlen(t);
+    }
+    return n;
+}
+
+static void speak(const char *text) {
+    if (tts_text_prep(&s_ek, text, s_tmp, kTmp, s_full, kFull) != 0) {
+        ESP_LOGW(TAG, "長すぎる");
+        return;
+    }
+    for (const char *p = s_full, *end = s_full + strlen(s_full); p < end && !s_stop;) {
+        size_t n = cut(p, end - p, false);
+        if (!speak_piece(p, n))   // 長すぎる文は読点で区切る。それでも長い句は飛ばす
+            for (const char *q = p; q < p + n && !s_stop;) {
+                size_t m = cut(q, p + n - q, true);
+                if (!speak_piece(q, m)) ESP_LOGW(TAG, "句が長すぎる: %.*s", (int)m, q);
+                q += m;
+            }
+        p += n;
+    }
+}
+
+static void task(void *) {
+    static char text[kSayMax];
+    // 最初の文を受け取ったら、合成の前にスピーカーを起こす（アンプの PLL がロックするまで少しかかる。起動の時点ではまだ I2C がない）
+    for (bool awake = false; xQueueReceive(s_q, text, portMAX_DELAY) == pdTRUE; awake = true) {
+        if (!awake) devices_play(SAAN_SR, nullptr, 0);
+        speak(text);
+        while (!s_stop && get(&s_sent) != get(&s_ready)) vTaskDelay(pdMS_TO_TICKS(20));   // 鳴り終わるまで
+        if (s_stop) {   // 鳴らしていない音を捨て、鳴らすタスクが捨て終えるのを待つ
+            portENTER_CRITICAL(&s_mux);
+            s_skip_to = s_head, s_skip = 1;
+            portEXIT_CRITICAL(&s_mux);
+            while (get(&s_skip)) vTaskDelay(1);
+        }
+        s_busy = false;
+    }
+}
+
+// 起動の最初に、要るものを全部取って開き、合成と再生のタスクを立てる。あとから確保と解放をくり返さない。
+// 作業領域は内蔵 RAM に連続で取るので、ほかの部品が内蔵 RAM を細かく使い始める前でないと取れない。
+// 区画の mmap はキャッシュを止めるので、スタックが内蔵にある起動のタスクで行う（合成のタスクのスタックは PSRAM）
+void voice_init() {
+    s_arena_n = (saan_stream_arena_peak(kMaxIds) + 1024 + 15) & ~(size_t)15;   // 学習した長さの上限での最大と、少しの余裕
+    s_arena = arena_init(s_arena_n);   // 作業領域は読み上げがいちばん大きく使うので、その大きさで取る
+    s_q = xQueueCreateWithCaps(1, kSayMax, MALLOC_CAP_SPIRAM);
+    s_fifo = xQueueCreateWithCaps(4, kSayMax, MALLOC_CAP_SPIRAM);   // 仕様の queue は 3 まで
+    // 合成は重いので、描画とネットワークのある core 0 とは別の core 1 で回す
+    s_ok = s_q && s_fifo && open_all() &&
+           xTaskCreatePinnedToCoreWithCaps(task, "tts", 16384, nullptr, 5, nullptr, 1, MALLOC_CAP_SPIRAM) == pdPASS &&
+           xTaskCreatePinnedToCoreWithCaps(player, "speaker", 4096, nullptr, 6, nullptr, 0, MALLOC_CAP_SPIRAM) == pdPASS;
+}
+
+bool voice_ready() { return s_ok; }
+bool voice_busy() { return s_busy; }
+
+bool voice_push(const char *text) {
+    if (!s_ok) return false;
+    char buf[kSayMax];
+    size_t n = strlcpy(buf, text, sizeof buf);
+    if (n >= sizeof buf) {   // 長すぎて切ったとき、最後の字が途中で切れていたら、その字ごと落とす（前処理が NUL を越えて読まないように）
+        size_t end = sizeof buf - 1, j = end - 1;
+        while (j > 0 && ((uint8_t)buf[j] & 0xC0) == 0x80) j--;
+        uint8_t c = (uint8_t)buf[j];
+        if (j + (c >= 0xF0 ? 4 : c >= 0xE0 ? 3 : c >= 0xC0 ? 2 : 1) > end) buf[j] = '\0';
+    }
+    return xQueueSend(s_fifo, buf, 0) == pdTRUE;
+}
+
+// 仕様が tts を立てたら、積んだ文の先頭を喋り始める。下ろしたら、合成が作業領域を使い終えて、鳴らしていない音を捨てるまで待つ
+// （次に作業領域を使うものは、このあとで始まる。mode.cpp の sync が止めてから始める）
+void voice_tts(bool on) {
+    ESP_LOGI(TAG, "tts=%d", on);
+    static char text[kSayMax];
+    if (on) {
+        s_stop = false;
+        if (!arena_free()) {   // 仕様では起きない（arenaOneOwner）。起きたら、合成で借り手の領域を壊さないよう喋らない
+            ESP_LOGE(TAG, "作業領域がまだ貸してあるので喋らない");
+            return;
+        }
+        s_busy = s_ok && xQueueReceive(s_fifo, text, 0) == pdTRUE && xQueueSend(s_q, text, 0) == pdTRUE;
+        return;
+    }
+    s_stop = true;
+    while (s_busy) vTaskDelay(1);
+}

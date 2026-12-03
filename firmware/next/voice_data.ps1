@@ -14,6 +14,7 @@ $files = @(   # 区画, ファイル, URL, SHA256
     @("tts_model", "saanotts-jp-v4-int8.bin", "$sanotts/saanotts-jp-v4-int8.bin", "a1eb6b0812e2ad2a228836088a3e34160cb66731492fb957a5891605db2fa1b6"),
     @("tts_dict", "k1-dict-135000-4mb.bin", "$sanotts/k1-dict-135000-4mb.bin", "5010ed9fd100914333cb1f3b973f0fb2a5c746f5c14841f42beb08f3fb0dbc2c"),
     @("", "LICENSE-MODEL.md", "$sanotts/LICENSE-MODEL.md", ""),
+    @("", "kanalizer-dataset.jsonl", "https://huggingface.co/datasets/VOICEVOX/kanalizer-dataset/resolve/9920e8f5503e17a8b0647e0265e47923255df5dd/dataset/dataset.jsonl", "554dcec40d62afa1a482174c62ba503b1c9b875278f307d91afa4c1a4770dbeb"),
     @("", "wn9_histackchan_tts3\_MODEL_INFO_", "$espsr/wakenet_model/wn9_histackchan_tts3/_MODEL_INFO_", "96b2615dc51d471796fd5da91330c33733a8ff45ee465692cc630fddbda4572a"),
     @("", "wn9_histackchan_tts3\wn9_data", "$espsr/wakenet_model/wn9_histackchan_tts3/wn9_data", "dbba353b4b5cb923984de753012671aa122cd4373739173956d2071ba9618eb3"),
     @("", "wn9_histackchan_tts3\wn9_index", "$espsr/wakenet_model/wn9_histackchan_tts3/wn9_index", "5810ee84beac8e73b4080a7b765e09900627ff973f2654811dd6a8557f0769b4")
@@ -32,7 +33,19 @@ Copy-Item "$dl\wn9_histackchan_tts3\*" "$models\wn9_histackchan_tts3\" -Force
 python -I "$next\voice_data_pack.py" $models "$next\voice_data\srmodels.bin"
 if ($LASTEXITCODE -ne 0) { Write-Host "srmodels.bin を作れなかった"; exit 1 }
 
-$write = @($files | Where-Object { $_[0] } | ForEach-Object { , @($_[0], "$dl\$($_[1])") }) + , @("model", "$next\voice_data\srmodels.bin")
+# 読み上げの辞書は詰め直して書く（レコードは 5 B の rec5、値プールは塊ごとの deflate。中身は変わらない）。
+# 読むのは patches/sanotts.patch を当てた jdict.c（next/components/tts_dict）
+python -I "$next\tts_dict_pack.py" "$dl\k1-dict-135000-4mb.bin" "$next\voice_data\tts_dict.bin"
+if ($LASTEXITCODE -ne 0) { Write-Host "読み上げの辞書を詰め直せなかった"; exit 1 }
+
+# 英単語 → カタカナの読み。VOICEVOX の kanalizer-dataset（MIT）に、誤りを直して足りない語を足す表（en_kana_extra.tsv）を重ね、
+# 256 語ずつ deflate する。読むのは next/components/tts_dict/en_kana.c
+python -I "$next\en_kana_pack.py" "$next\voice_data\en_kana.bin" "$dl\kanalizer-dataset.jsonl" "$next\en_kana_extra.tsv"
+if ($LASTEXITCODE -ne 0) { Write-Host "英単語の読みの辞書を作れなかった"; exit 1 }
+
+$write = @($files | Where-Object { $_[0] -and $_[0] -ne "tts_dict" } | ForEach-Object { , @($_[0], "$dl\$($_[1])") }) +
+    , @("tts_dict", "$next\voice_data\tts_dict.bin") + , @("model", "$next\voice_data\srmodels.bin") +
+    , @("en_kana", "$next\voice_data\en_kana.bin")
 foreach ($w in $write) { "{0,-10} {1,10:N0} B  {2}" -f $w[0], (Get-Item $w[1]).Length, (Split-Path $w[1] -Leaf) }
 if (-not $Port) { exit 0 }
 

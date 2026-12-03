@@ -12,14 +12,17 @@
     "FailReason": 6,
     "Mood": 4,
     "ReqSrc": 6,
-    "Channel": 3
+    "Channel": 3,
+    "Arena": 6
   },
-  "spec_max_events": 77,
+  "spec_max_events": 78,
   "files": {
     "_doc": "ファイルごとの行数の上限（空行・コメントも数える）",
-    "firmware/spec/stackchan.qnt": 1170,
-    "firmware/components/sc_core/sc_core.c": 695,
-    "firmware/components/sc_core/include/sc_core.h": 235,
+    "firmware/spec/stackchan.qnt": 1190,
+    "firmware/components/sc_core/sc_core.c": 705,
+    "firmware/components/sc_core/include/sc_core.h": 240,
+    "firmware/next/main/devices/cores3.cpp": 470,
+    "firmware/next/main/main.cpp": 420,
     "firmware/next/components/face3d/face3d_data.cpp": 2020
   },
   "default_max_lines_c": 400,
@@ -30,8 +33,8 @@
       "max_files": 5
     },
     "firmware/test/host": {
-      "max_lines": 1215,
-      "max_files": 8
+      "max_lines": 1615,
+      "max_files": 10
     },
     "firmware/tools/harness": {
       "max_lines": 400,
@@ -42,8 +45,8 @@
       "max_files": 2
     },
     "firmware/next/main": {
-      "max_lines": 3115,
-      "max_files": 32
+      "max_lines": 3705,
+      "max_files": 34
     },
     "firmware/next/components/zclaw": {
       "max_lines": 160,
@@ -52,6 +55,10 @@
     "firmware/next/components/face3d": {
       "max_lines": 2650,
       "max_files": 6
+    },
+    "firmware/next/components/tts_dict": {
+      "max_lines": 315,
+      "max_files": 5
     },
     "firmware/next/components/ui_font": {
       "max_lines": 80,
@@ -152,6 +159,19 @@
     "2026-12-02: 3D の顔の服を着替えられるようにした（ユーザーの希望: 設定画面と会話から替え、再起動しても残す）。服装 Outfit（2 つ）、遷移 outfitNext、ツール WearBare / WearHacker の 2 つを足した。服を引数にせずツールを分けたのは、イベントと実行の記録の形を変えないため。上限は stackchan.qnt +10、sc_core.c +5、test/host +30、next/main +60 行",
     "2026-12-02: 本体だけで聞いて喋る音声チャット（ユーザーの希望と選択: Realtime の会話と両方残し、AI プロバイダーで選ぶ）。モード VChat、プロバイダー Provider（2 つ）、資源 stt、遷移 5 つ（providerNext / heard / heardNothing / chatReply / speakEnd）を足した。呼びかけ（wake）と会話の終わり（talkEnd）は Talk と共用。段階と数は spec/voice.qnt に分け、stackchan.qnt はそれを呼ぶ。上限は stackchan.qnt +60、sc_core.c +55、sc_core.h +10、next/main +10 行（資源 stt の切り替えと、起動時のプロバイダー）",
     "2026-12-02: AI プロバイダーの切り替えを設定画面に足し、NVS に残すようにした（ユーザーの希望）。下の段のボタンを 4 つ（戻る・服装・音声・再起動）にし、服装の保存と同じ関数（net_load_choice / net_save_choice）を使う。next/main の上限を +5 行。状態と遷移は増やしていない",
-    "2026-12-02: 仕様が禁じる遷移を C が許していないかを確かめるため（ユーザーの希望）、観測 obs に許される遷移と引数の一覧 can（canList）を足し、sc_console も sc_can で同じ一覧を出す。再生とQEMU で毎歩比べる。範囲の外の引数も試す。上限は stackchan.qnt +50、sc_console +30、test/host +5 行。状態と遷移は増やしていない"
+    "2026-12-02: 仕様が禁じる遷移を C が許していないかを確かめるため（ユーザーの希望）、観測 obs に許される遷移と引数の一覧 can（canList）を足し、sc_console も sc_can で同じ一覧を出す。再生とQEMU で毎歩比べる。範囲の外の引数も試す。上限は stackchan.qnt +50、sc_console +30、test/host +5 行。状態と遷移は増やしていない",
+    "2026-12-03: 読み上げの辞書を詰め直した（ユーザーの希望: SKK は速さを優先して今のまま、読み上げの辞書は圧縮する）。3.0 MB → 1.9 MB。辞書引き sanoTTS-jp の jdict は next/sanotts に取ってきて patches/sanotts.patch で塊ごとの deflate（poolz）を読めるようにする（数えない）。展開は ROM の tinfl（next/components/tts_dict、+1 ファイル）。全エントリの読みが配布の辞書と一致するかの PC のテスト test/host/tts_dict_test.c を足した（+1 ファイル・+115 行。展開は test/host/inflate.zig）。状態と遷移は増やしていない",
+    "2026-12-03: 読み上げの辞書を引く前に、半角の英数字・記号・カナを全角に直す（ユーザーの希望）。辞書の英字の見出し語は全角しかなく、半角の英単語は読みが付かずに音から消えていた。直すのは sanoTTS-jp に入っている Open JTalk の text2mecab（数えない）。PC のテストに、直し方と、直した文の読み（PC → ピーシー など）の確かめを足した。test/host +55 行",
+    "2026-12-03: 英単語をカタカナの読みに置き換える（ユーザーの希望: VOICEVOX の kanalizer-dataset を取り込む）。全角に直すだけだと英単語は 1 字ずつ読まれる。辞書を引いて置き換える en_kana.c・en_kana.h（next/components/tts_dict、+2 ファイル・+160 行。mmap したまま引き、動的メモリを使わない）と、PC のテスト test/host/en_kana_test.c（+1 ファイル・+110 行）を足した。辞書は next/en_kana_pack.py が作り、Flash の区画 en_kana（1.3 MB）に置く。状態と遷移は増やしていない",
+    "2026-12-03: 英単語の置き換えと全角に直す処理の順番が逆にならないように（ユーザーの指摘）、2 つを順に呼ぶ tts_text_prep（tts_text.c・tts_text.h、+2 ファイル・+30 行）を足し、呼ぶ側はこれだけを使う。逆の順を落とすテストを tts_dict_test.c に足した（test/host +30 行）",
+    "2026-12-03: 数字と ' の入った英単語を、辞書に足さずに規則で読む（ユーザーの指摘: 辞書に足していくと際限がない。k8s はケーエイトエスでよい）。英字に挟まれた 1 桁の数字は英語で読み、その語の 1 文字・全部大文字の片は英字の名前で読む。's は ' を抜いて引き、短縮（n't など 6 つ）は音を足す。en_kana.c +70 行、test/host +15 行",
+    "2026-12-03: 英単語の辞書を 256 語ずつの deflate にした（ユーザーの希望: データの持ち方のもったいない所を直す）。1,324,461 B → 754,968 B で、区画は 0x150000 → 0xc0000。頭の語は展開せずに読めるようにして二分探索し、塊を 1 つだけ展開して使い回す。展開は読み上げの辞書と同じ jdict_inflate。壊れた語で作業領域からはみ出す穴も塞いだ。tts_dict +30 行、test/host +25 行（壊れた塊・頭の語・展開の長さの検査）",
+    "2026-12-03: 読み上げを本体で鳴らす（ユーザーの希望: 会話の前に読み上げだけを試す）。sanoTTS-jp の合成と漢字の読み（next/sanotts のまま。数えない）を tts_dict の部品に入れ、voice/tts.cpp（+1 ファイル・約 190 行。文に区切って辞書で ids にし、合成しながらスピーカーに送る）と、スピーカー AW88298・I2S の devices_play（cores3.cpp +40 行。上限 430 行）を足した。シリアルの口の say <文> で試す（状態は変えない）。next/main 3440 行・33 ファイル。作業領域が内蔵 RAM に取れず PSRAM で合成が音より遅いため、文を合成し終えてから鳴らす輪（PSRAM）と、鳴らすタスクを分けた",
+    "2026-12-03: 読み上げ中の口パク（ユーザーの希望: 音と合っていなくてよいが、ループに見えないこと）。motion.cpp の口の動き: 声の大きさで開き、乱数で長さを決めた音節ごとに開け閉めして、周期を見せない。そのテスト（test/host +50 行）",
+    "2026-12-03: スピーカーから音が出なかった（ユーザーの指摘）。S3 には APLL がなく、22.05 kHz・44.1 kHz の I2S は 160 MHz を端数で割るので BCK が揺れ、アンプ AW88298 の PLL がロックしたり外れたりしていた。160 MHz を割り切れる 25 kHz で鳴らし、合成の 22.05 kHz を線形補間で直して送る（cores3.cpp 上限 440 行、next/main 3455 行）",
+    "2026-12-03: 音声合成は重いので、喋っている間は画面と音のほかを進めない（ユーザーの方針: 同時に動かすことは考えず、状態遷移を単純にして RAM の取り合いを調停する）。「喋る」ツールの通知はいつも積み、エージェントが手すきのときだけ読み上げる（noticeArrive の Announce への分かれ道と runTool の ttsOk を消した）。喋っている間はターンを始めず Telegram も受け取らない（不変条件 agentQuietWhileSpeaking）。sramExclusive と cameraOneOwner は、内蔵 RAM の作業領域の持ち主 Arena（6 つ。arenaOwner / sc_arena_owner、観測 obs.arena で再生と比べる）の arenaOneOwner にまとめた。遷移は増やしていない。上限は stackchan.qnt +20、sc_core.c +10、sc_core.h +5 行",
+    "2026-12-03: 外から通知が 1 つ届く遷移 noticeIn（C は SC_EV_NOTICE）を足した（ユーザーの希望: コンソールの say から、文を積む → drainQueue → Announce → announceEnd の流れを実機で回す。将来は cron の知らせにも使う）。中身は「喋る」ツールと同じ noticeArrive で、電源が切れている間だけ届かない。シミュレーターの 1 歩にも入れ、ランダムなトレースでも Announce に届くようにした。遷移の上限 77 → 78。行数の上限は変えていない",
+    "2026-12-03: 読み上げの合成の作業領域（116 KB）を内蔵 RAM に置いた（ユーザーの希望: 合成を音より速く。PSRAM では xRT 1.4、今は 0.7〜0.85）。内蔵が足りず Wi-Fi のパケットごとの確保が失敗し続けたので、Wi-Fi の送信を固定のプールにし（sdkconfig）、よそのタスクのスタックを PSRAM に置く xTaskCreatePinnedToCore の差し替え（net.cpp +15 行）を足した。合成の準備は起動時に済ませる（tts.cpp）。コンソールの say は仕様を通す（外から届いた通知 noticeIn として積み、drainQueue → Announce → announceEnd。main.cpp の speak_tick。合成中はエージェントが進まない）。確保の失敗の大きさと種類もログに出す。next/main 3550 行、main.cpp 上限 420 行。say の文を 512 バイトで切るときは字の頭で切る",
+    "2026-12-03: カメラの内蔵 RAM（DVP の DMA バッファー・記述子、JPEG の符号器。約 29 KB）を、つけている間だけ読み上げの作業領域から借りる（ユーザーの希望: カメラ一式をアリーナから貸す）。待機中の内蔵の空き 22 KB → 49 KB。確保と解放の関数を --wrap で差し替えて、借りているタスクの 1 KB 以上の確保を作業領域から切り出す devices/arena.cpp（+1 ファイル・約 115 行）と、映像をつけるとき・消すときに作り直す camera_start / camera_stop（cores3.cpp 上限 470 行）。作り直すと esp_cam_sensor 2.7.0 の DVP の制御器が、キューを作る前に VSYNC の割り込みを有効にして落ちるので、ドライバーを repos.json で取ってきてパッチ（patches/esp_cam_sensor.patch。キューを先に作る）を当てたコピーに差し替えた（数えない）。next/main 3705 行・34 ファイル"
   ]
 }

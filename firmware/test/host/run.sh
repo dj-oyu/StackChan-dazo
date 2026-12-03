@@ -61,6 +61,33 @@ skk="$next/skk/components/skk_core"
  zig c++ -std=c++17 -O1 -g -Wall -Wextra -Werror -I"$next/main" -I"$core/include" -I"$skk/include" "$next/main/dict.cpp" "$here/dict_test.cpp" "$out"/d_*.o -o "$out/dict_test.exe" && "$out/dict_test.exe" "$out/test_dict.bin") >"$log/dict.txt" 2>&1 &
 pids+=("$!:dict")
 
+# 読み上げの辞書引き: 前処理（半角 → 全角）と、詰め直した辞書（rec5 と poolz）の全エントリが配布の辞書と一致するか。
+# 配布の辞書は大きいので Git に入れていない。next/voice_data.ps1 で取ってきたときだけ辞書も試す
+sano="$next/sanotts/csrc"
+[ -f "$sano/jdict.c" ] || { echo "sanoTTS-jp がない。firmware で python fetch_repos.py next/sanotts を実行する"; exit 1; }
+tdict="$next/components/tts_dict"
+python "$next/en_kana_pack.py" --chunk 16 "$out/en_kana_test.bin" "$here/en_kana_test.tsv" >/dev/null ||
+  { echo "英単語のテスト用の辞書を作れない"; exit 1; }
+zig build-obj -O ReleaseSafe -fno-emit-h "$here/inflate.zig" -femit-bin="$out/inflate.o" || { echo "inflate.zig を作れない"; exit 1; }
+tts="$next/voice_data/dl/k1-dict-135000-4mb.bin"
+targs=(); [ -f "$tts" ] && targs=("$tts" "$out/tts_dict.bin") || echo "読み上げの辞書は試さない（pwsh -File next/voice_data.ps1 が要る）"
+( { [ ${#targs[@]} -eq 0 ] || python "$next/tts_dict_pack.py" "$tts" "$out/tts_dict.bin"; } &&
+ zig cc -std=c11 -O1 -DCHARSET_UTF_8 -c "$sano/openjtalk/text2mecab.c" -o "$out/text2mecab.o" &&
+ zig cc -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-trap=undefined -I"$sano" -I"$sano/openjtalk" \
+   -I"$tdict/include" "$here/tts_dict_test.c" "$sano/jdict.c" "$tdict/en_kana.c" "$tdict/tts_text.c" \
+   "$out/text2mecab.o" "$out/inflate.o" -o "$out/tts_dict_test.exe" &&
+ "$out/tts_dict_test.exe" "$out/en_kana_test.bin" "${targs[@]}") >"$log/tts.txt" 2>&1 &
+pids+=("$!:tts")
+
+# 英単語 → カタカナの読み: テスト用の小さい辞書で引き方と置き換えを確かめ、取ってきたデータがあれば本物の辞書でも試す
+kana="$next/voice_data/dl/kanalizer-dataset.jsonl"
+eargs=(); [ -f "$kana" ] && eargs=("$out/en_kana.bin")
+( { [ ${#eargs[@]} -eq 0 ] || python "$next/en_kana_pack.py" "$out/en_kana.bin" "$kana" "$next/en_kana_extra.tsv"; } &&
+  zig cc -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-trap=undefined \
+    -I"$tdict/include" "$here/en_kana_test.c" "$tdict/en_kana.c" "$out/inflate.o" -o "$out/en_kana_test.exe" &&
+  "$out/en_kana_test.exe" "$out/en_kana_test.bin" "${eargs[@]}") >"$log/en_kana.txt" 2>&1 &
+pids+=("$!:en_kana")
+
 mapfile -t names < <(sed -n 's/^  run \([A-Za-z0-9_]*Test\) *=.*/\1/p' "$spec/stackchan_test.qnt")
 for ((j = 0; j < jobs; j++)); do
   pick=()
