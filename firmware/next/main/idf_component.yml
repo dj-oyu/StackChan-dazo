@@ -1,6 +1,5 @@
 dependencies:
   idf: ">=6.0"
-  espressif/cjson: "1.7.19~2"   # Claude と Telegram の JSON（元からほかの部品が使っているもの）
   espressif/qrcode: "0.2.0"   # 見張りの画面の QR コード
   # QEMU の仮想液晶（テスト用）
   espressif/esp_lcd_qemu_rgb: "^1"

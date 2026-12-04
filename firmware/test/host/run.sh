@@ -37,10 +37,11 @@ next="$here/../../next"
 (zig c++ -std=c++17 -O1 -g -Wall -Wextra -Werror -I"$next/main/robot" -I"$next/components/face3d/include"   "$next/main/robot/motion.cpp" "$here/motion_test.cpp" -o "$out/motion_test.exe" && "$out/motion_test.exe") >"$log/motion.txt" 2>&1 &
 pids+=("$!:motion")
 
-# Claude との会話の組み立て（jscan で読み書きする）。cJSON は答え合わせにだけ使う。next を 1 回ビルドすると managed_components に入る
-cjson="$next/managed_components/espressif__cjson/cJSON"
+# Claude との会話の組み立て（jscan で読み書きする）。cJSON は答え合わせにだけ使う（ファームには入らない）。
+# repos.json で test/cjson に取ってくる（ファームが使っていたのと同じ v1.7.19）
+cjson="$here/../cjson"
 jscan="$next/components/jscan"
-[ -f "$cjson/cJSON.c" ] || { echo "cJSON がない。先に next を idf.py でビルドする"; exit 1; }
+[ -f "$cjson/cJSON.c" ] || { echo "cJSON がない。先に python fetch_repos.py test/cjson で取ってくる"; exit 1; }
 (zig cc -O1 -I"$cjson" -c "$cjson/cJSON.c" -o "$out/cjson.o" &&
  for c in jscan jscan_cls; do zig cc -std=c11 -O1 -I"$jscan/include" -c "$jscan/$c.c" -o "$out/c_$c.o" || exit 1; done &&
  zig c++ -std=c++17 -O1 -g -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-trap=undefined -I"$next/main/brain" -I"$core/include" -I"$cjson" -I"$jscan/include" \
