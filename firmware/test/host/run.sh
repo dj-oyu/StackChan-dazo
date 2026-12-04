@@ -39,10 +39,17 @@ pids+=("$!:motion")
 
 # Claude との会話の組み立て。cJSON は、next を 1 回ビルドすると managed_components に入る
 cjson="$next/managed_components/espressif__cjson/cJSON"
+jscan="$next/components/jscan"
 [ -f "$cjson/cJSON.c" ] || { echo "cJSON がない。先に next を idf.py でビルドする"; exit 1; }
 (zig cc -O1 -I"$cjson" -c "$cjson/cJSON.c" -o "$out/cjson.o" &&
  zig c++ -std=c++17 -O1 -g -Wall -Wextra -Werror -I"$next/main/brain" -I"$core/include" -I"$cjson"    "$next/main/brain/chat.cpp" "$here/chat_test.cpp" "$out/cjson.o" -o "$out/chat_test.exe" && "$out/chat_test.exe") >"$log/chat.txt" 2>&1 &
 pids+=("$!:chat")
+
+# JSON の読み書き（jscan）。素直な構文解析と cJSON を答え合わせの相手にする（docs/jscan-spec.md の 8 章）
+(zig cc -O1 -I"$cjson" -c "$cjson/cJSON.c" -o "$out/j_cjson.o" &&
+ for c in jscan jscan_cls; do zig cc -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-trap=undefined -I"$jscan/include" -c "$jscan/$c.c" -o "$out/j_$c.o" || exit 1; done &&
+ zig c++ -std=c++17 -O1 -g -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-trap=undefined -I"$jscan/include" -I"$cjson"    "$here/jscan_test.cpp" "$out/j_jscan.o" "$out/j_jscan_cls.o" "$out/j_cjson.o" -o "$out/jscan_test.exe" && "$out/jscan_test.exe") >"$log/jscan.txt" 2>&1 &
+pids+=("$!:jscan")
 
 # 指の動きからイベントを決める処理（キーボード・設定画面）
 (zig cc -std=c11 -O1 -I"$core/include" -c "$core/sc_core.c" -o "$out/t_core.o" && zig cc -std=c11 -O1 -I"$core/include" -c "$core/kbd.c" -o "$out/t_kbd.o" &&

@@ -16,6 +16,7 @@
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "face3d.h"
+#include "jscan_cls.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "mode.h"
@@ -258,6 +259,7 @@ static void touched(bool down, int x, int y, int64_t t) {
 }
 
 static void console_line(char *line) {
+    if (strcmp(line, "jscan") == 0) { jscan_probe_start(); return; }   // PIE の分類を試す（docs/jscan-spec.md の 8 章）
 #if !CONFIG_SC_BOARD_QEMU
     if (strncmp(line, "cfg ", 4) == 0) {   // 設定を書く: cfg <key> <value>（next/provision.ps1 が送る）
         char *key = line + 4, *value = strchr(key, ' ');

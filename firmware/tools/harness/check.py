@@ -26,7 +26,7 @@ SPEC_TEST = ROOT / "firmware/spec/stackchan_test.qnt"
 REPLAY_C = ROOT / "firmware/components/sc_console/sc_console.c"   # 遷移の名前の表
 # PC のテスト（sc_replay）にリンクされるもの。公開関数はここから呼ばれていなければならない
 HOST_SRCS = sorted((ROOT / "firmware/test/host").glob("*.c")) + [REPLAY_C]
-CODE_EXT = {".c", ".h", ".cpp", ".hpp", ".cc"}
+CODE_EXT = {".c", ".h", ".cpp", ".hpp", ".cc", ".S"}   # .S: PIE のアセンブリも数える
 
 errors = []
 
