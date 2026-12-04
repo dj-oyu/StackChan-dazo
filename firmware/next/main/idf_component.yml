@@ -15,5 +15,9 @@ dependencies:
     version: "2.7.0"
     override_path: "../esp-video-components/esp_cam_sensor"
   espressif/esp_new_jpeg: "^0.6.1"
-  # Tailscale（計画書 §11）。実機だけが使う
-  camm2325/microlink: "2.3.0"
+  # Tailscale（計画書 §11）。実機だけが使う。
+  # 元の 2.3.0 を python fetch_repos.py next/microlink で取ってきて、cJSON を jscan に置き換えるパッチ
+  # （patches/microlink.patch。docs/jscan-spec.md 10.9）を当てたコピーに差し替える
+  camm2325/microlink:
+    version: "2.3.0"
+    override_path: "../microlink/components/microlink"

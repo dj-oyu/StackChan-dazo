@@ -93,6 +93,8 @@ next/dict/
 next/sanotts/
 # カメラのドライバー esp_cam_sensor（Apache-2.0。fetch_repos.py が取ってきて patches/esp_cam_sensor.patch を当てる）
 next/esp-video-components/
+# Tailscale microlink（MIT AND BSD-3-Clause。fetch_repos.py が取ってくる。v2.3.0。patches/microlink.patch で cJSON を jscan にする）
+next/microlink/
 # 音声の部品のモデルと辞書（next/voice_data.ps1 が取ってくる。配布元のライセンスのまま。Git に入れない）
 next/voice_data/
 # quint verify（Apalache）が書き出すもの

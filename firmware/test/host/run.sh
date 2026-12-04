@@ -62,6 +62,34 @@ zc="$next/components/zclaw"
    "$here/tg_test.cpp" "$out/tg_json.o" "$out/t_cjson.o" "$out/t_jscan.o" "$out/t_jscan_cls.o" -o "$out/tg_test.exe" && "$out/tg_test.exe") >"$log/tg.txt" 2>&1 &
 pids+=("$!:tg")
 
+# microlink（Tailscale）の JSON（ml_json）。今の microlink の cJSON の読み方を答え合わせの相手にする（docs/jscan-spec.md 10.9）
+mj="$next/components/ml_json"
+(zig cc -O1 -I"$cjson" -c "$cjson/cJSON.c" -o "$out/m_cjson.o" &&
+ for c in jscan jscan_cls; do zig cc -std=c11 -O1 -I"$jscan/include" -c "$jscan/$c.c" -o "$out/m_$c.o" || exit 1; done &&
+ zig cc -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-trap=undefined -I"$jscan/include" -I"$mj/include" -c "$mj/ml_json.c" -o "$out/ml_json.o" &&
+ zig c++ -std=c++17 -O1 -g -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-trap=undefined -I"$mj/include" -I"$cjson" -I"$jscan/include" \
+   "$here/ml_json_test.cpp" "$out/ml_json.o" "$out/m_cjson.o" "$out/m_jscan.o" "$out/m_jscan_cls.o" -o "$out/ml_json_test.exe" && "$out/ml_json_test.exe") >"$log/ml_json.txt" 2>&1 &
+pids+=("$!:ml_json")
+
+# microlink のパケットのフィルター。cJSON で読む元の版（v2.3.0 を git から取り出す）と、jscan で読む版（パッチ後）を比べる
+ml="$next/microlink/components/microlink"
+[ -f "$ml/src/ml_filter.c" ] || { echo "microlink がない。firmware で python fetch_repos.py next/microlink を実行する"; exit 1; }
+mo="$out/ml_orig"; mkdir -p "$mo"
+o_names="init reset update_from_map set_local set_local6 check_inbound note_outbound get_stats"
+o_defs=""; for f in $o_names; do o_defs="$o_defs -Dml_filter_$f=o_ml_filter_$f"; done
+mflags="-std=c11 -O1 -g -Wall -Wextra -Werror -Wno-unused-parameter -fsanitize=undefined -fno-sanitize-trap=undefined -I$here/shim"   # PC ではログが空なので、使われない引数がある
+(git -C "$next/microlink" show b454b16:components/microlink/src/ml_filter.c >"$mo/ml_filter.c" &&
+ git -C "$next/microlink" show b454b16:components/microlink/include/ml_filter.h >"$mo/ml_filter.h" &&
+ zig cc -O1 -I"$cjson" -c "$cjson/cJSON.c" -o "$out/f_cjson.o" &&
+ for c in jscan jscan_cls; do zig cc -std=c11 -O1 -I"$jscan/include" -c "$jscan/$c.c" -o "$out/f_$c.o" || exit 1; done &&
+ zig cc $mflags -I"$ml/include" -c "$ml/src/ml_routes.c" -o "$out/f_routes.o" &&
+ zig cc $mflags -I"$mo" -I"$ml/include" -I"$cjson" $o_defs -c "$mo/ml_filter.c" -o "$out/f_orig.o" &&
+ zig cc $mflags -I"$ml/include" -I"$jscan/include" -c "$ml/src/ml_filter.c" -o "$out/f_new.o" &&
+ zig c++ -std=c++17 -O1 -g -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-trap=undefined -I"$here/shim" -I"$ml/include" -I"$jscan/include" -I"$cjson" \
+   "$here/ml_filter_test.cpp" "$out/f_orig.o" "$out/f_new.o" "$out/f_routes.o" "$out/f_cjson.o" "$out/f_jscan.o" "$out/f_jscan_cls.o" -lws2_32 -o "$out/ml_filter_test.exe" &&
+ "$out/ml_filter_test.exe") >"$log/ml_filter.txt" 2>&1 &
+pids+=("$!:ml_filter")
+
 # 指の動きからイベントを決める処理（キーボード・設定画面）
 (zig cc -std=c11 -O1 -I"$core/include" -c "$core/sc_core.c" -o "$out/t_core.o" && zig cc -std=c11 -O1 -I"$core/include" -c "$core/kbd.c" -o "$out/t_kbd.o" &&
  zig c++ -std=c++17 -O1 -g -Wall -Wextra -Werror -I"$next/main" -I"$core/include" "$next/main/apps/touch.cpp" "$here/touch_test.cpp" "$out/t_core.o" "$out/t_kbd.o" -o "$out/touch_test.exe" && "$out/touch_test.exe") >"$log/touch.txt" 2>&1 &

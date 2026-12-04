@@ -57,5 +57,11 @@
         "path": "next/esp-video-components",
         "branch": "f9414be3aad71589cdbe4fb963e4a6ffeb080f75",
         "patch": "patches/esp_cam_sensor.patch"
+    },
+    {
+        "url": "https://github.com/CamM2325/microlink.git",
+        "path": "next/microlink",
+        "branch": "b454b160c47c33d2c59f0230964bfbda0a409945",
+        "patch": "patches/microlink.patch"
     }
 ]

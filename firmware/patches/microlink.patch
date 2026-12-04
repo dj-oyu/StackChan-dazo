@@ -1,0 +1,2017 @@
+diff --git a/components/microlink/CMakeLists.txt b/components/microlink/CMakeLists.txt
+index a867393..9e85297 100644
+--- a/components/microlink/CMakeLists.txt
++++ b/components/microlink/CMakeLists.txt
+@@ -61,16 +61,12 @@ set(REQUIRES
+     app_update
+     esp_app_format
+     vfs
++    # StackChan: JSON is read in place and written into the frame (jscan), see
++    # docs/jscan-spec.md 10.9 of the StackChan firmware
++    ml_json
++    jscan
+ )
+ 
+-# ESP-IDF 6 no longer ships cJSON as the built-in `json` component; it comes
+-# from the component registry instead (see idf_component.yml).
+-if(IDF_VERSION_MAJOR GREATER_EQUAL 6)
+-    list(APPEND REQUIRES espressif__cjson)
+-else()
+-    list(APPEND REQUIRES json)
+-endif()
+-
+ idf_component_register(
+     SRCS ${SRCS}
+     INCLUDE_DIRS
+diff --git a/components/microlink/Kconfig b/components/microlink/Kconfig
+index 71ee2ad..83e611f 100644
+--- a/components/microlink/Kconfig
++++ b/components/microlink/Kconfig
+@@ -127,10 +127,9 @@ menu "MicroLink V2 Configuration"
+         default 512
+         range 64 2048
+         help
+-            Size of the PSRAM-allocated buffer for parsing JSON MapResponse
+-            data. cJSON builds an in-memory DOM tree that uses 2-3x the
+-            raw JSON size, so this should be at least as large as the
+-            HTTP/2 buffer.
++            Size of the PSRAM-allocated buffer for long-poll MapResponse
++            messages. The JSON is read in place (jscan), so this only has
++            to hold the largest message, like the HTTP/2 buffer.
+ 
+             Match this to ML_H2_BUFFER_SIZE_KB unless you have a reason
+             to set them differently.
+@@ -614,6 +613,10 @@ menu "MicroLink V2 Configuration"
+ 
+         config ML_ENABLE_CONFIG_HTTPD
+             bool "Enable HTTP configuration server"
++            # StackChan: off for good. ml_config_httpd.c still writes its JSON
++            # with cJSON, which this build no longer links (the rest of
++            # microlink uses jscan).
++            depends on n
+             default n
+             help
+                 Enable an HTTP server accessible via the Tailscale VPN IP
+diff --git a/components/microlink/idf_component.yml b/components/microlink/idf_component.yml
+index 45ccdab..e3c414b 100644
+--- a/components/microlink/idf_component.yml
++++ b/components/microlink/idf_component.yml
+@@ -25,8 +25,3 @@ files:
+     - "**/.*"
+ dependencies:
+   idf: ">=5.3"
+-  # ESP-IDF 6 dropped its built-in `json` component; ESP-IDF 5 keeps it.
+-  espressif/cjson:
+-    version: "^1.7.19"
+-    rules:
+-      - if: "idf_version >=6.0"
+diff --git a/components/microlink/include/microlink_internal.h b/components/microlink/include/microlink_internal.h
+index 6639ef3..65d6f03 100644
+--- a/components/microlink/include/microlink_internal.h
++++ b/components/microlink/include/microlink_internal.h
+@@ -18,6 +18,9 @@
+ #include "microlink.h"
+ #include "ml_config_httpd.h"
+ #include "ml_routes.h"
++#include "ml_json.h"   /* StackChan: JSON is read and written with jscan */
++#include <stdint.h>
++#include <string.h>
+ #include "sdkconfig.h"
+ #include "freertos/FreeRTOS.h"
+ #include "freertos/task.h"
+@@ -392,22 +395,12 @@ typedef struct {
+ #define ML_MAX_DERP_REGIONS     32
+ #define ML_MAX_DERP_NODES       4
+ 
+-typedef struct {
+-    char hostname[64];
+-    char ipv4[16];
+-    char ipv6[46];
+-    uint16_t stun_port;     /* 0 = default 3478 */
+-    uint16_t derp_port;     /* 0 = default 443 */
+-    bool stun_only;         /* true if node only serves STUN, not DERP */
+-} ml_derp_node_t;
+-
+-typedef struct {
+-    uint16_t region_id;
+-    char code[8];           /* e.g. "dfw", "nyc", "sfo" */
+-    ml_derp_node_t nodes[ML_MAX_DERP_NODES];
+-    uint8_t node_count;
+-    bool avoid;             /* true if region should be avoided */
+-} ml_derp_region_t;
++/* StackChan: the same layout as ml_json's, which reads them from the DERPMap
++ * (hostname, ipv4, ipv6, stun_port / derp_port with 0 = default, stun_only;
++ * region_id, code, nodes, node_count, avoid) */
++_Static_assert(ML_MAX_DERP_NODES == ML_JSON_MAX_DERP_NODES, "DERP nodes per region");
++typedef ml_json_derp_node_t ml_derp_node_t;
++typedef ml_json_derp_region_t ml_derp_region_t;
+ 
+ /* ============================================================================
+  * Noise Protocol State (owned exclusively by coord task)
+@@ -939,16 +932,21 @@ static inline ssize_t ml_read_sock(int fd, void *buf, size_t len) {
+ #define ml_read_sock    read
+ #endif /* CONFIG_ML_ENABLE_CELLULAR */
+ 
+-/* PSRAM allocation helper */
++/* PSRAM allocation helper. StackChan: 16-byte aligned and rounded up to 16
++ * bytes, so jscan can read any JSON inside the block (docs/jscan-spec.md 4.7).
++ * Freed with free() like before; nothing reallocs these blocks. */
+ static inline void *ml_psram_malloc(size_t size) {
+-    void *ptr = heap_caps_malloc(size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+-    if (!ptr) ptr = malloc(size);
++    size_t n = (size + 15) & ~(size_t)15;
++    if (n < size) return NULL;
++    void *ptr = heap_caps_aligned_alloc(16, n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
++    if (!ptr) ptr = heap_caps_aligned_alloc(16, n, MALLOC_CAP_8BIT);
+     return ptr;
+ }
+ 
+ static inline void *ml_psram_calloc(size_t n, size_t size) {
+-    void *ptr = heap_caps_calloc(n, size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+-    if (!ptr) ptr = calloc(n, size);
++    if (size && n > SIZE_MAX / size) return NULL;
++    void *ptr = ml_psram_malloc(n * size);
++    if (ptr) memset(ptr, 0, n * size);
+     return ptr;
+ }
+ 
+diff --git a/components/microlink/include/ml_filter.h b/components/microlink/include/ml_filter.h
+index c13f2ef..9617f09 100644
+--- a/components/microlink/include/ml_filter.h
++++ b/components/microlink/include/ml_filter.h
+@@ -19,7 +19,7 @@
+  * "destination not allowed". This keeps a peer from using a subnet router
+  * to reach addresses it does not advertise.
+  *
+- * The core is pure C (plus cJSON) so it can be unit-tested on a PC.
++ * The core is pure C (plus jscan) so it can be unit-tested on a PC.
+  */
+ #ifndef ML_FILTER_H
+ #define ML_FILTER_H
+@@ -28,6 +28,7 @@
+ #include <stddef.h>
+ #include <stdint.h>
+ #include "ml_routes.h"
++#include "jscan.h"
+ 
+ #ifdef __cplusplus
+ extern "C" {
+@@ -46,8 +47,6 @@ typedef struct {
+     bool     configured;        /* a policy has been received */
+ } ml_filter_stats_t;
+ 
+-struct cJSON;
+-
+ /* Set up the filter (idempotent). */
+ void ml_filter_init(ml_filter_mode_t mode);
+ /* Free the policy and flow state (e.g. on microlink_destroy). */
+@@ -60,7 +59,7 @@ void ml_filter_reset(void);
+  * Returns true if the active policy changed. A policy that cannot be
+  * parsed or exceeds limits leaves the previous one in place.
+  */
+-bool ml_filter_update_from_map(const struct cJSON *map_response);
++bool ml_filter_update_from_map(js_val map_response);   /* read in place with jscan */
+ 
+ /*
+  * Addresses the device accepts traffic for: its tailnet IP (host byte
+diff --git a/components/microlink/src/microlink.c b/components/microlink/src/microlink.c
+index 3dce3a1..399925c 100644
+--- a/components/microlink/src/microlink.c
++++ b/components/microlink/src/microlink.c
+@@ -18,7 +18,6 @@
+ #include "esp_heap_caps.h"
+ #include "nvs_flash.h"
+ #include "nvs.h"
+-#include "cJSON.h"
+ #include <string.h>
+ #include <stdio.h>
+ #include <fcntl.h>
+@@ -117,14 +116,6 @@ static esp_err_t load_or_generate_keys(microlink_t *ml) {
+     return ESP_OK;
+ }
+ 
+-/* ============================================================================
+- * cJSON PSRAM Hooks
+- * ========================================================================== */
+-
+-static void *cjson_psram_malloc(size_t size) {
+-    return ml_psram_malloc(size);
+-}
+-
+ /* ============================================================================
+  * Factory Reset
+  * ========================================================================== */
+@@ -423,13 +414,6 @@ microlink_t *microlink_init(const microlink_config_t *config) {
+     ml_filter_init(ML_FILTER_MODE_OFF);
+ #endif
+ 
+-    /* Route cJSON to PSRAM */
+-    cJSON_Hooks hooks = {
+-        .malloc_fn = cjson_psram_malloc,
+-        .free_fn = free
+-    };
+-    cJSON_InitHooks(&hooks);
+-
+     /* Allocate context from PSRAM */
+     microlink_t *ml = ml_psram_calloc(1, sizeof(microlink_t));
+     if (!ml) {
+diff --git a/components/microlink/src/ml_coord.c b/components/microlink/src/ml_coord.c
+index 8ac0635..411340b 100644
+--- a/components/microlink/src/ml_coord.c
++++ b/components/microlink/src/ml_coord.c
+@@ -28,7 +28,8 @@
+ #include "esp_timer.h"
+ #include "esp_random.h"
+ #include "esp_netif.h"
+-#include "cJSON.h"
++#include "jscan.h"     /* StackChan: JSON is read in place and written into the frame */
++#include "ml_json.h"
+ #include "lwip/sockets.h"
+ #include "lwip/netdb.h"
+ #include "lwip/ip6_addr.h"
+@@ -105,15 +106,6 @@ static int hex_to_bytes(const char *hex, uint8_t *bytes, size_t max_len) {
+     return hex_len / 2;
+ }
+ 
+-/* Decode a 32-byte key. Only an exact 64-digit hex string counts: on any
+- * other input the key is zeroed and false is returned, so a malformed key
+- * is never mistaken for a (rotated) key. */
+-static bool parse_key32(const char *hex, uint8_t key[32]) {
+-    if (hex_to_bytes(hex, key, 32) == 32) return true;
+-    memset(key, 0, 32);
+-    return false;
+-}
+-
+ /* ============================================================================
+  * TCP I/O helpers for coord socket (owned exclusively by this task)
+  * ========================================================================== */
+@@ -878,25 +870,21 @@ static void process_proactive_frames(microlink_t *ml, ml_noise_state_t *noise) {
+ 
+         if (json_start) {
+             ESP_LOGI(TAG, "EarlyNoise JSON: %.80s", json_start);
+-            cJSON *early_json = cJSON_Parse(json_start);
+-            if (early_json) {
+-                cJSON *challenge = cJSON_GetObjectItem(early_json, "nodeKeyChallenge");
+-                if (challenge && cJSON_IsString(challenge)) {
+-                    const char *chal_str = challenge->valuestring;
+-                    ESP_LOGI(TAG, "Found nodeKeyChallenge: %.40s...", chal_str);
+-
+-                    /* Parse "chalpub:hex..." format (v1 lines 1402-1424) */
+-                    if (strncmp(chal_str, "chalpub:", 8) == 0) {
+-                        const char *hex = chal_str + 8;
+-                        if (parse_key32(hex, ml->coord_st.node_key_challenge)) {
+-                            ml->coord_st.has_node_key_challenge = true;
+-                            ESP_LOGI(TAG, "NodeKeyChallenge decoded (32 bytes)");
+-                        } else {
+-                            ESP_LOGW(TAG, "NodeKeyChallenge malformed, ignored");
+-                        }
+-                    }
++            /* StackChan: jscan reads exactly one value and the old parser the
++             * first one, so try each '}' until a whole object ends there. */
++            size_t n = strlen(json_start);
++            for (size_t i = 0; i < n; i++) {
++                if (json_start[i] != '}') continue;
++                js_val early = js_parse(json_start, i + 1);
++                if (!early.p) continue;
++                int r = ml_json_challenge(early, ml->coord_st.node_key_challenge);
++                if (r > 0) {
++                    ml->coord_st.has_node_key_challenge = true;
++                    ESP_LOGI(TAG, "NodeKeyChallenge decoded (32 bytes)");
++                } else if (r < 0) {
++                    ESP_LOGW(TAG, "NodeKeyChallenge malformed, ignored");
+                 }
+-                cJSON_Delete(early_json);
++                break;
+             }
+         }
+     }
+@@ -1022,103 +1010,118 @@ static bool auth_url_ok(const char *url) {
+     return true;
+ }
+ 
+-/* The IPv6 entry of a node's Addresses ("fd7a:.../128"), if any. */
+-static bool addresses_ip6(const cJSON *addresses, uint8_t out[16]) {
+-    const cJSON *a;
+-    cJSON_ArrayForEach(a, addresses) {
+-        if (!cJSON_IsString(a) || !strchr(a->valuestring, ':')) continue;
+-        char buf[48];
+-        size_t n = strcspn(a->valuestring, "/");
+-        if (n == 0 || n >= sizeof(buf)) continue;
+-        memcpy(buf, a->valuestring, n);
+-        buf[n] = '\0';
+-        ip6_addr_t ip6;
+-        if (!ip6addr_aton(buf, &ip6)) continue;
+-        memcpy(out, ip6.addr, 16);
+-        return true;
+-    }
+-    return false;
++/* "fd7a:..." (the part of an Addresses entry before '/') to 16 bytes, for ml_json */
++static bool ip6_of(const char *text, uint8_t out[16]) {
++    ip6_addr_t ip6;
++    if (!ip6addr_aton(text, &ip6)) return false;
++    memcpy(out, ip6.addr, 16);
++    return true;
+ }
+ 
+-/* Hostinfo, sent in RegisterRequest and every MapRequest. The control plane
+- * reads NetInfo.PreferredDERP from inside it to set Node.HomeDERP for the
+- * other peers, and RoutableIPs for subnet routes / exit node. */
+-static void add_hostinfo(microlink_t *ml, cJSON *root) {
+-    cJSON *hostinfo = cJSON_CreateObject();
+-    if (!hostinfo) return;
+-    const char *dev_name = (ml->config.device_name && ml->config.device_name[0])
+-                               ? ml->config.device_name : microlink_default_device_name();
+-    cJSON_AddStringToObject(hostinfo, "Hostname", dev_name);
+-    cJSON_AddStringToObject(hostinfo, "OS", ML_HOSTINFO_OS);
+-    cJSON_AddStringToObject(hostinfo, "OSVersion", "ESP-IDF");
+-    cJSON_AddStringToObject(hostinfo, "GoArch", "arm");
+-
+-    cJSON *netinfo = cJSON_CreateObject();
+-    if (netinfo) {
+-        cJSON_AddNumberToObject(netinfo, "PreferredDERP", ML_DERP_REGION);
+-        if (ml->stun_nat_checked) {
+-            cJSON_AddBoolToObject(netinfo, "MappingVariesByDestIP", ml->nat_mapping_varies);
+-        }
+-        cJSON_AddItemToObject(hostinfo, "NetInfo", netinfo);
+-    }
++/* StackChan: what a request refers to. ml_json_request writes the body from
++ * it straight into the H2 DATA frame (docs/jscan-spec.md 10.9), so no JSON
++ * tree or second copy of the body is built. Allocated in PSRAM per request. */
++typedef struct {
++    char node_key[80], disco_key[80], chalresp[80];
++    char routes[2 * ML_MAX_ROUTES + 1][48];
++    const char *route_p[2 * ML_MAX_ROUTES + 1];
++    char eps[3][64];
++    const char *ep_p[3];
++    int ep_types[3];
++    ml_json_req_t r;
++} ml_req_t;
++
++/* The fields every request has, and Hostinfo, sent in RegisterRequest and
++ * every MapRequest. The control plane reads NetInfo.PreferredDERP from inside
++ * it to set Node.HomeDERP for the other peers, and RoutableIPs for subnet
++ * routes / exit node. */
++static void req_init(microlink_t *ml, ml_req_t *q, ml_json_req_kind_t kind) {
++    memset(q, 0, sizeof(*q));
++    char key_hex[65];
++    bytes_to_hex(ml->wg_public_key, 32, key_hex);
++    snprintf(q->node_key, sizeof(q->node_key), "nodekey:%s", key_hex);
++    bytes_to_hex(ml->disco_public_key, 32, key_hex);
++    snprintf(q->disco_key, sizeof(q->disco_key), "discokey:%s", key_hex);
++    q->r.kind = kind;
++    q->r.version = ML_CTRL_PROTOCOL_VER;
++    q->r.node_key = q->node_key;
++    q->r.disco_key = q->disco_key;
++    q->r.hostname = (ml->config.device_name && ml->config.device_name[0])
++                        ? ml->config.device_name : microlink_default_device_name();
++    q->r.os = ML_HOSTINFO_OS;
++    q->r.preferred_derp = ML_DERP_REGION;
++    q->r.mapping_varies = ml->stun_nat_checked ? ml->nat_mapping_varies : -1;
+ 
+     if (ml->route_count > 0 || ml->route6_count > 0) {
+-        cJSON *routes = cJSON_CreateArray();
+-        if (routes) {
+-            for (int i = 0; i < ml->route_count; i++) {
+-                char cidr[20];
+-                ml_routes_format(&ml->routes[i], cidr, sizeof(cidr));
+-                cJSON_AddItemToArray(routes, cJSON_CreateString(cidr));
+-            }
+-            for (int i = 0; i < ml->route6_count; i++) {
+-                char cidr[48];
+-                ml_routes6_format(&ml->routes6[i], cidr, sizeof(cidr));
+-                cJSON_AddItemToArray(routes, cJSON_CreateString(cidr));
+-            }
+-            /* Tailscale treats a node as an exit node only when it
+-             * advertises both default routes (tsaddr.ContainsExitRoutes),
+-             * as `tailscale up --advertise-exit-node` does. The tunnel is
+-             * IPv4-only, so IPv6 sent to it is dropped. */
+-            if (ml_routes_is_exit_node(ml->routes, ml->route_count)) {
+-                cJSON_AddItemToArray(routes, cJSON_CreateString("::/0"));
+-            }
+-            cJSON_AddItemToObject(hostinfo, "RoutableIPs", routes);
+-        }
++        int n = 0;
++        for (int i = 0; i < ml->route_count; i++) {
++            ml_routes_format(&ml->routes[i], q->routes[n], sizeof(q->routes[n]));
++            n++;
++        }
++        for (int i = 0; i < ml->route6_count; i++) {
++            ml_routes6_format(&ml->routes6[i], q->routes[n], sizeof(q->routes[n]));
++            n++;
++        }
++        /* Tailscale treats a node as an exit node only when it
++         * advertises both default routes (tsaddr.ContainsExitRoutes),
++         * as `tailscale up --advertise-exit-node` does. The tunnel is
++         * IPv4-only, so IPv6 sent to it is dropped. */
++        if (ml_routes_is_exit_node(ml->routes, ml->route_count)) {
++            strcpy(q->routes[n++], "::/0");
++        }
++        for (int i = 0; i < n; i++) q->route_p[i] = q->routes[i];
++        q->r.routes = q->route_p;
++        q->r.n_routes = n;
+     }
++}
+ 
+-    cJSON_AddItemToObject(root, "Hostinfo", hostinfo);
++/* Write the body of q right behind the HEADERS frame's DATA frame header and
++ * send both as one Noise frame. Returns the body length, or -1. */
++static int send_request(microlink_t *ml, ml_noise_state_t *noise, const ml_json_req_t *r,
++                        const char *path, uint32_t sid, int *h2_len) {
++    int32_t json_len = ml_json_request(NULL, 0, r);
++    if (json_len < 0) return -1;
++    size_t cap = (size_t)json_len + 512;
++    uint8_t *h2_buf = ml_psram_malloc(cap);
++    if (!h2_buf) return -1;
++
++    int hdr_len = ml_h2_build_headers_frame(h2_buf, cap, "POST", path,
++                                              CTRL_HOST(ml), "application/json",
++                                              sid, false);
++    if (hdr_len < 0 || (size_t)hdr_len + 9 + (size_t)json_len + 1 > cap ||
++        ml_json_request((char *)h2_buf + hdr_len + 9, (size_t)json_len + 1, r) != json_len) {
++        free(h2_buf);
++        return -1;
++    }
++    /* data == NULL: only the DATA frame header is written (the body is already there) */
++    if (ml_h2_build_data_frame(h2_buf + hdr_len, cap - hdr_len, NULL, (size_t)json_len,
++                               sid, true) < 0) {
++        free(h2_buf);
++        return -1;
++    }
++    int h2_pos = hdr_len + 9 + json_len;
++    int rc = noise_send(ml, noise, h2_buf, h2_pos);
++    free(h2_buf);
++    if (rc < 0) return -1;
++    if (h2_len) *h2_len = h2_pos;
++    return json_len;
+ }
+ 
+ static int do_register(microlink_t *ml, ml_noise_state_t *noise) {
+     int64_t t_reg_start = esp_timer_get_time();
+ 
+-    /* Build RegisterRequest JSON */
+-    cJSON *root = cJSON_CreateObject();
+-    if (!root) return -1;
+-
+-    cJSON_AddNumberToObject(root, "Version", ML_CTRL_PROTOCOL_VER);
+-
+-    /* NodeKey: "nodekey:" + hex(wg_public_key) */
+-    char key_hex[65];
+-    char key_str[80];
+-    bytes_to_hex(ml->wg_public_key, 32, key_hex);
+-    snprintf(key_str, sizeof(key_str), "nodekey:%s", key_hex);
+-    cJSON_AddStringToObject(root, "NodeKey", key_str);
++    /* Build RegisterRequest (written by ml_json) */
++    ml_req_t *q = ml_psram_malloc(sizeof(ml_req_t));
++    if (!q) return -1;
++    req_init(ml, q, ML_JSON_REGISTER);
+ 
+     /* Interactive login in progress: ask the server to answer once the
+      * user has finished (it holds the request until then). Otherwise send
+      * the auth key, if there is one; without it the server replies with an
+      * AuthURL. */
+     bool followup = ml->auth_url[0] != '\0';
+-    if (followup) {
+-        cJSON_AddStringToObject(root, "Followup", ml->auth_url);
+-    } else if (ml->config.auth_key && strlen(ml->config.auth_key) > 0) {
+-        cJSON *auth = cJSON_CreateObject();
+-        cJSON_AddStringToObject(auth, "AuthKey", ml->config.auth_key);
+-        cJSON_AddItemToObject(root, "Auth", auth);
+-    }
+-
+-    add_hostinfo(ml, root);
++    q->r.followup = ml->auth_url;
++    q->r.auth_key = ml->config.auth_key;
+ 
+     /* NodeKeyChallengeResponse - prove we own the WireGuard private key
+      * Server sends challenge public key in EarlyNoise; we respond with
+@@ -1137,49 +1140,19 @@ static int do_register(microlink_t *ml, ml_noise_state_t *noise) {
+         /* Encode as "chalresp:hex..." */
+         char chalresp_hex[65];
+         bytes_to_hex(challenge_response, 32, chalresp_hex);
+-        char chalresp_str[80];
+-        snprintf(chalresp_str, sizeof(chalresp_str), "chalresp:%s", chalresp_hex);
+-        cJSON_AddStringToObject(root, "NodeKeyChallengeResponse", chalresp_str);
++        snprintf(q->chalresp, sizeof(q->chalresp), "chalresp:%s", chalresp_hex);
++        q->r.challenge = q->chalresp;
+         ESP_LOGI(TAG, "Added NodeKeyChallengeResponse");
+     } else {
+         ESP_LOGI(TAG, "No nodeKeyChallenge from server (normal for Ionscale)");
+     }
+ 
+-    char *json_str = cJSON_PrintUnformatted(root);
+-    cJSON_Delete(root);
+-    if (!json_str) return -1;
+-
+-    size_t json_len = strlen(json_str);
+-    ESP_LOGI(TAG, "RegisterRequest: %d bytes", (int)json_len);
+-
+-    /* Build HTTP/2 HEADERS + DATA frames */
+-    uint8_t *h2_buf = ml_psram_malloc(json_len + 512);
+-    if (!h2_buf) { free(json_str); return -1; }
+-
++    /* HEADERS (POST /machine/register) + DATA (END_STREAM) on stream 1 */
+     int h2_pos = 0;
+-
+-    /* HEADERS frame (POST /machine/register) */
+-    int hdr_len = ml_h2_build_headers_frame(h2_buf + h2_pos, json_len + 512 - h2_pos,
+-                                              "POST", "/machine/register",
+-                                              CTRL_HOST(ml), "application/json",
+-                                              1, false);
+-    if (hdr_len < 0) { free(json_str); free(h2_buf); return -1; }
+-    h2_pos += hdr_len;
+-
+-    /* DATA frame (JSON body, END_STREAM) */
+-    int data_len = ml_h2_build_data_frame(h2_buf + h2_pos, json_len + 512 - h2_pos,
+-                                            (uint8_t *)json_str, json_len,
+-                                            1, true);
+-    free(json_str);
+-    if (data_len < 0) { free(h2_buf); return -1; }
+-    h2_pos += data_len;
+-
+-    /* Encrypt and send as one Noise frame */
+-    if (noise_send(ml, noise, h2_buf, h2_pos) < 0) {
+-        free(h2_buf);
+-        return -1;
+-    }
+-    free(h2_buf);
++    int json_len = send_request(ml, noise, &q->r, "/machine/register", 1, &h2_pos);
++    free(q);
++    if (json_len < 0) return -1;
++    ESP_LOGI(TAG, "RegisterRequest: %d bytes", json_len);
+ 
+     int64_t t_reg_sent = esp_timer_get_time();
+     ESP_LOGI(TAG, "RegisterRequest sent (%d H2 bytes) [TIMING] send: %ld ms",
+@@ -1330,20 +1303,15 @@ static int do_register(microlink_t *ml, ml_noise_state_t *noise) {
+         return 0;
+     }
+ 
+-    /* Null-terminate for cJSON */
+-    char saved = parse_start[parse_len];
+-    parse_start[parse_len] = '\0';
+-
+-    cJSON *resp_json = cJSON_Parse(parse_start);
+-    if (!resp_json) {
++    /* StackChan: read in place with jscan; resp_buf is freed once read */
++    js_val resp_json = js_parse(parse_start, parse_len);
++    if (!resp_json.p) {
+         ESP_LOGW(TAG, "Failed to parse RegisterResponse JSON (len=%d)", (int)parse_len);
+-        ESP_LOGW(TAG, "First 100 chars: %.100s", parse_start);
+-        parse_start[parse_len] = saved;
+         free(resp_buf);
+         return 0;  /* Not fatal - we'll get peers in MapResponse */
+     }
+-    parse_start[parse_len] = saved;
+-    free(resp_buf);
++    ml_json_register_t reg;
++    ml_json_register(resp_json, &reg);
+ 
+     /* The control plane reports auth problems in-band: a non-empty Error or
+      * MachineAuthorized=false means the auth key was rejected (expired,
+@@ -1351,37 +1319,37 @@ static int do_register(microlink_t *ml, ml_noise_state_t *noise) {
+      * registration looks like success and the client spins in the reconnect
+      * loop with no way for the host app to tell the user. Return
+      * ML_REG_AUTH_FAILED so the coordinator can raise ML_STATE_AUTH_FAILED. */
+-    cJSON *reg_err = cJSON_GetObjectItem(resp_json, "Error");
+-    if (reg_err && cJSON_IsString(reg_err) && reg_err->valuestring[0]) {
+-        ESP_LOGE(TAG, "Registration rejected by control plane: %s", reg_err->valuestring);
+-        cJSON_Delete(resp_json);
++    if (reg.error.p) {
++        char err[128];
++        js_str(reg.error, err, sizeof(err));
++        ESP_LOGE(TAG, "Registration rejected by control plane: %s", err);
++        free(resp_buf);
+         set_auth_url(ml, NULL);   /* e.g. an expired login: start over */
+         return ML_REG_AUTH_FAILED;
+     }
+-    cJSON *authorized = cJSON_GetObjectItem(resp_json, "MachineAuthorized");
+-    bool is_authorized = authorized && cJSON_IsTrue(authorized);
+ 
+     /* Interactive login (no auth key): the server sends the URL the user
+      * must open, as Tailscale's direct.go handles resp.AuthURL. */
+-    cJSON *auth_url = cJSON_GetObjectItem(resp_json, "AuthURL");
+-    if (!is_authorized && cJSON_IsString(auth_url) && auth_url->valuestring[0]) {
++    if (reg.authorized != 1 && reg.auth_url.p) {
++        char url[MICROLINK_AUTH_URL_MAX];
++        int32_t n = js_str(reg.auth_url, url, sizeof(url));
+         int rc;
+-        if (!auth_url_ok(auth_url->valuestring)) {
++        if (n < 0 || n >= (int32_t)sizeof(url) || !auth_url_ok(url)) {
+             ESP_LOGE(TAG, "Control plane sent an unusable login URL (%u bytes)",
+-                     (unsigned)strlen(auth_url->valuestring));
++                     (unsigned)(n < 0 ? 0 : n));
+             set_auth_url(ml, NULL);
+             rc = ML_REG_AUTH_FAILED;
+-        } else if (strcmp(ml->auth_url, auth_url->valuestring) != 0) {
+-            set_auth_url(ml, auth_url->valuestring);
++        } else if (strcmp(ml->auth_url, url) != 0) {
++            set_auth_url(ml, url);
+             rc = ML_REG_NEEDS_LOGIN;
+         } else {
+             rc = ML_REG_PENDING;
+         }
+-        cJSON_Delete(resp_json);
++        free(resp_buf);
+         return rc;
+     }
+-    if (authorized && cJSON_IsFalse(authorized)) {
+-        cJSON_Delete(resp_json);
++    if (reg.authorized == 0) {
++        free(resp_buf);
+         if (followup) {
+             ESP_LOGI(TAG, "Login not completed yet");
+             return ML_REG_PENDING;
+@@ -1394,58 +1362,39 @@ static int do_register(microlink_t *ml, ml_noise_state_t *noise) {
+         set_auth_url(ml, NULL);
+     }
+ 
+-    /* Extract our VPN IP from Node.Addresses */
+-    cJSON *node = cJSON_GetObjectItem(resp_json, "Node");
+-    if (node) {
+-        cJSON *addresses = cJSON_GetObjectItem(node, "Addresses");
+-        if (addresses && addresses_ip6(addresses, ml->vpn_ip6)) ml->has_vpn_ip6 = true;
+-        if (addresses && cJSON_GetArraySize(addresses) > 0) {
+-            const char *addr = cJSON_GetArrayItem(addresses, 0)->valuestring;
+-            if (addr) {
+-                unsigned a, b, c, d;
+-                if (sscanf(addr, "%u.%u.%u.%u", &a, &b, &c, &d) == 4) {
+-                    ml->vpn_ip = (a << 24) | (b << 16) | (c << 8) | d;
+-                    char ip_str[16];
+-                    microlink_ip_to_str(ml->vpn_ip, ip_str);
+-                    ESP_LOGI(TAG, "Our VPN IP: %s", ip_str);
+-                }
+-            }
++    /* Our VPN IP and home DERP region from Node */
++    if (reg.node.p) {
++        ml_json_self_t self;
++        ml_json_self(reg.node, ip6_of, &self);
++        if (self.has_ip6) {
++            memcpy(ml->vpn_ip6, self.ip6, 16);
++            ml->has_vpn_ip6 = true;
+         }
+-        /* Parse self-node DERP region — try modern HomeDERP (int) first,
+-         * then fall back to legacy DERP string (format: "127.3.3.40:REGION") */
+-        cJSON *home_derp = cJSON_GetObjectItem(node, "HomeDERP");
+-        if (home_derp && cJSON_IsNumber(home_derp) && home_derp->valueint > 0) {
+-            ml->derp_home_region = (uint16_t)home_derp->valueint;
+-            ESP_LOGI(TAG, "Home DERP region: %d (from server, HomeDERP)", ml->derp_home_region);
+-        } else {
+-            cJSON *self_derp = cJSON_GetObjectItem(node, "DERP");
+-            if (self_derp && self_derp->valuestring) {
+-                ESP_LOGI(TAG, "Self-Node DERP: %s", self_derp->valuestring);
+-                const char *colon = strrchr(self_derp->valuestring, ':');
+-                if (colon) {
+-                    int region = atoi(colon + 1);
+-                    if (region > 0) {
+-                        ml->derp_home_region = (uint16_t)region;
+-                        ESP_LOGI(TAG, "Home DERP region: %d (from server, legacy DERP)", region);
+-                    }
+-                }
+-            }
++        if (self.vpn_ip) {
++            ml->vpn_ip = self.vpn_ip;
++            char ip_str[16];
++            microlink_ip_to_str(ml->vpn_ip, ip_str);
++            ESP_LOGI(TAG, "Our VPN IP: %s", ip_str);
++        }
++        /* HomeDERP (int), else the legacy DERP string ("127.3.3.40:REGION") */
++        if (self.home_derp) {
++            ml->derp_home_region = self.home_derp;
++            ESP_LOGI(TAG, "Home DERP region: %d (from server)", ml->derp_home_region);
+         }
+         /* Fallback: if server didn't assign a DERP region, use our configured default */
+         if (ml->derp_home_region == 0) {
+             ml->derp_home_region = ML_DERP_REGION;
+             ESP_LOGI(TAG, "Home DERP region: %d (default)", ML_DERP_REGION);
+         }
+-        cJSON *self_key = cJSON_GetObjectItem(node, "Key");
+-        if (self_key && self_key->valuestring) {
+-            ESP_LOGI(TAG, "Self-Node Key (from server): %s", self_key->valuestring);
++        char self_key[80];
++        if (js_str(js_get(reg.node, "Key"), self_key, sizeof(self_key)) >= 0) {
++            ESP_LOGI(TAG, "Self-Node Key (from server): %s", self_key);
+             char our_key_hex[65];
+             bytes_to_hex(ml->wg_public_key, 32, our_key_hex);
+             ESP_LOGI(TAG, "Our WG pubkey (local):       nodekey:%s", our_key_hex);
+         }
+     }
+-
+-    cJSON_Delete(resp_json);
++    free(resp_buf);
+ 
+     int64_t t_reg_done = esp_timer_get_time();
+     ESP_LOGI(TAG, "[TIMING] Register total: %ld ms", (long)((t_reg_done - t_reg_start) / 1000));
+@@ -1457,44 +1406,56 @@ static int do_register(microlink_t *ml, ml_noise_state_t *noise) {
+  * State: FETCH_PEERS - Send MapRequest, parse MapResponse
+  * ========================================================================== */
+ 
+-static void log_map_health(cJSON *root);
++static void log_map_health(js_val root);
++
++/* An ml_json peer (or patch) into a peer update */
++static void peer_fill(ml_peer_update_t *u, const ml_json_peer_t *p) {
++    if (p->has_id) u->node_id = p->id;
++    strlcpy(u->hostname, p->name, sizeof(u->hostname));
++    u->key_valid = p->key_valid;
++    if (p->key_valid) memcpy(u->public_key, p->key, 32);
++    u->disco_valid = p->disco_valid;
++    if (p->disco_valid) memcpy(u->disco_key, p->disco, 32);
++    u->vpn_ip = p->vpn_ip;
++    u->has_ip6 = p->has_ip6;
++    if (p->has_ip6) memcpy(u->vpn_ip6, p->ip6, 16);
++    u->online = p->online;
++    u->online_valid = p->online_valid;
++    u->derp_region = p->derp_region;
++    _Static_assert(ML_MAX_ENDPOINTS == ML_JSON_MAX_EP, "endpoints per peer");
++    u->endpoint_count = p->n_ep;
++    for (int i = 0; i < p->n_ep; i++) {
++        u->endpoints[i].ip = p->ep[i].ip;
++        u->endpoints[i].port = p->ep[i].port;
++        u->endpoints[i].is_ipv6 = false;
++    }
++}
+ 
+-static void parse_peers_from_map_response(microlink_t *ml, cJSON *root) {
+-    /* Try all field names used by Tailscale (copied from v1 lines 3176-3184):
+-     *   "Peers"        - Full peer list (initial Stream=false response)
+-     *   "PeersChanged" - Incremental updates (Stream=true long-poll)
+-     *   "peers"        - Lowercase fallback */
++static void parse_peers_from_map_response(microlink_t *ml, js_val root) {
++    /* "Peers" (full list, initial Stream=false response), "PeersChanged"
++     * (incremental, Stream=true long-poll) or "peers" (lowercase fallback);
++     * ml_json reads the fields (ID, Name, Key, DiscoKey, Addresses, Online,
++     * HomeDERP / DERP, Endpoints) as the old code did. */
+     static uint32_t s_netmap_gen = 0;
+     bool full_list = false;          /* "Peers" = complete set; "PeersChanged" = delta */
+     bool dropped_any = false;
+     uint32_t gen = 0;
+-    cJSON *peers = cJSON_GetObjectItem(root, "Peers");
+-    if (peers && cJSON_IsArray(peers)) {
+-        full_list = true;
+-    }
+-    if (!peers) {
+-        peers = cJSON_GetObjectItem(root, "PeersChanged");
+-        if (peers) ESP_LOGI(TAG, "Using 'PeersChanged' field for peer list");
+-    }
+-    if (!peers) {
+-        peers = cJSON_GetObjectItem(root, "peers");
+-        if (peers) ESP_LOGI(TAG, "Using 'peers' (lowercase) field for peer list");
+-        if (peers && cJSON_IsArray(peers)) full_list = true;
+-    }
++    js_val peers = ml_json_peer_list(root, &full_list);
+     if (full_list) {
+         gen = ++s_netmap_gen;
+         if (gen == 0) gen = ++s_netmap_gen;   /* 0 means "delta" */
+     }
+-    if (!peers || !cJSON_IsArray(peers)) {
++    if (!peers.p) {
+         /* Normal for delta updates (PeersRemoved, PeersChangedPatch only) */
+         goto check_removed;
+     }
+ 
+-    int count = cJSON_GetArraySize(peers);
++    int count = js_count(peers);
+     ESP_LOGI(TAG, "MapResponse: %d peers", count);
+ 
+-    cJSON *peer;
+-    cJSON_ArrayForEach(peer, peers) {
++    js_iter pit = js_iter_begin(peers);
++    js_val peer;
++    while (js_next(&pit, NULL, &peer)) {
+         /* Allocate peer update (freed by wg_mgr after processing) */
+         ml_peer_update_t *update = ml_psram_calloc(1, sizeof(ml_peer_update_t));
+         if (!update) {
+@@ -1505,104 +1466,20 @@ static void parse_peers_from_map_response(microlink_t *ml, cJSON *root) {
+         update->action = ML_PEER_ADD;
+         update->netmap_gen = gen;
+ 
+-        /* tailcfg NodeID - PeersRemoved / PeersChangedPatch refer to peers by it */
+-        cJSON *node_id = cJSON_GetObjectItem(peer, "ID");
+-        if (node_id && cJSON_IsNumber(node_id)) {
+-            update->node_id = (int64_t)node_id->valuedouble;
+-        }
+-
+-        /* Hostname */
+-        cJSON *name = cJSON_GetObjectItem(peer, "Name");
+-        if (name && name->valuestring) {
+-            strncpy(update->hostname, name->valuestring, sizeof(update->hostname) - 1);
+-            /* Strip trailing dot from FQDN */
+-            size_t hlen = strlen(update->hostname);
+-            if (hlen > 0 && update->hostname[hlen - 1] == '.') {
+-                update->hostname[hlen - 1] = '\0';
+-            }
+-        }
+-
+-        /* NodeKey: "nodekey:HEX..." */
+-        cJSON *key = cJSON_GetObjectItem(peer, "Key");
+-        if (key && key->valuestring) {
+-            const char *hex = key->valuestring;
+-            if (strncmp(hex, "nodekey:", 8) == 0) hex += 8;
+-            update->key_valid = parse_key32(hex, update->public_key);
+-            if (!update->key_valid) {
+-                /* Installing it would give the peer an all-zero key. Drop
+-                 * the record and keep whatever entry we already have
+-                 * (dropped_any also stops the full-list sweep evicting it). */
+-                ESP_LOGW(TAG, "  Peer with malformed Key ignored");
+-                free(update);
+-                dropped_any = true;
+-                continue;
+-            }
+-        }
+-
+-        /* DiscoKey: "discokey:HEX..." */
+-        cJSON *disco = cJSON_GetObjectItem(peer, "DiscoKey");
+-        if (disco && disco->valuestring) {
+-            const char *hex = disco->valuestring;
+-            if (strncmp(hex, "discokey:", 9) == 0) hex += 9;
+-            update->disco_valid = parse_key32(hex, update->disco_key);
+-        }
+-
+-        /* VPN IP from Addresses */
+-        cJSON *addresses = cJSON_GetObjectItem(peer, "Addresses");
+-        if (addresses) update->has_ip6 = addresses_ip6(addresses, update->vpn_ip6);
+-        if (addresses && cJSON_GetArraySize(addresses) > 0) {
+-            const char *addr = cJSON_GetArrayItem(addresses, 0)->valuestring;
+-            if (addr) {
+-                unsigned a, b, c, d;
+-                /* Handle CIDR notation (e.g., "100.64.1.2/32") */
+-                if (sscanf(addr, "%u.%u.%u.%u", &a, &b, &c, &d) == 4) {
+-                    update->vpn_ip = (a << 24) | (b << 16) | (c << 8) | d;
+-                }
+-            }
+-        }
+-
+-        /* Online is the control plane's own liveness view. A full peer record
+-         * always settles it — absent means "not reported", which we take as
+-         * offline rather than assuming reachable. */
+-        update->online = cJSON_IsTrue(cJSON_GetObjectItem(peer, "Online"));
+-        update->online_valid = true;
+-
+-        /* DERP region — try modern HomeDERP (int) first, then legacy DERP string */
+-        cJSON *peer_home_derp = cJSON_GetObjectItem(peer, "HomeDERP");
+-        if (peer_home_derp && cJSON_IsNumber(peer_home_derp) && peer_home_derp->valueint > 0) {
+-            update->derp_region = (uint16_t)peer_home_derp->valueint;
+-        } else {
+-            cJSON *derp = cJSON_GetObjectItem(peer, "DERP");
+-            if (derp && derp->valuestring) {
+-                /* Format: "127.3.3.40:N" where N is the region number */
+-                unsigned dr;
+-                if (sscanf(derp->valuestring, "127.3.3.40:%u", &dr) == 1) {
+-                    update->derp_region = (uint16_t)dr;
+-                }
+-            }
+-        }
+-
+-        /* Endpoints */
+-        cJSON *endpoints = cJSON_GetObjectItem(peer, "Endpoints");
+-        if (endpoints) {
+-            int ep_count = 0;
+-            cJSON *ep;
+-            cJSON_ArrayForEach(ep, endpoints) {
+-                if (ep_count >= ML_MAX_ENDPOINTS) break;
+-                if (ep->valuestring) {
+-                    unsigned ea, eb, ec, ed, eport;
+-                    if (sscanf(ep->valuestring, "%u.%u.%u.%u:%u",
+-                               &ea, &eb, &ec, &ed, &eport) == 5) {
+-                        update->endpoints[ep_count].ip =
+-                            (ea << 24) | (eb << 16) | (ec << 8) | ed;
+-                        update->endpoints[ep_count].port = (uint16_t)eport;
+-                        update->endpoints[ep_count].is_ipv6 = false;
+-                        ep_count++;
+-                    }
+-                }
+-            }
+-            update->endpoint_count = ep_count;
++        ml_json_peer_t p;
++        ml_json_peer(peer, false, ip6_of, &p);
++        if (p.has_key && !p.key_valid) {
++            /* Installing it would give the peer an all-zero key. Drop
++             * the record and keep whatever entry we already have
++             * (dropped_any also stops the full-list sweep evicting it). */
++            ESP_LOGW(TAG, "  Peer with malformed Key ignored");
++            free(update);
++            dropped_any = true;
++            continue;
+         }
++        /* Online absent in a full peer record means "not reported", which
++         * we take as offline rather than assuming reachable. */
++        peer_fill(update, &p);
+ 
+         char ip_str[16];
+         microlink_ip_to_str(update->vpn_ip, ip_str);
+@@ -1639,128 +1516,69 @@ static void parse_peers_from_map_response(microlink_t *ml, cJSON *root) {
+ 
+ check_removed:
+     /* Handle PeersRemoved. Per tailcfg.MapResponse this is []NodeID (integers),
+-     * which is what Tailscale and Headscale send ("PeersRemoved":[59]). The old
+-     * code only accepted nodekey strings, so every removal was ignored and a
+-     * deleted/revoked node kept WireGuard access until reboot. A nodekey string
+-     * is still accepted as a fallback. */
+-    cJSON *removed = cJSON_GetObjectItem(root, "PeersRemoved");
+-    if (removed && cJSON_IsArray(removed)) {
+-        int rm_count = cJSON_GetArraySize(removed);
+-        ESP_LOGI(TAG, "PeersRemoved: %d peers", rm_count);
+-
+-        cJSON *key_item;
+-        cJSON_ArrayForEach(key_item, removed) {
+-            bool is_id = cJSON_IsNumber(key_item);
+-            if (!is_id && !(cJSON_IsString(key_item) && key_item->valuestring)) continue;
+-
+-            ml_peer_update_t *update = ml_psram_calloc(1, sizeof(ml_peer_update_t));
+-            if (!update) continue;
+-
+-            update->action = ML_PEER_REMOVE;
+-            if (is_id) {
+-                update->node_id = (int64_t)key_item->valuedouble;
+-                char id_str[21];
+-                ESP_LOGI(TAG, "  Remove peer: NodeID %s", i64_to_str(id_str, update->node_id));
+-            } else {
+-                const char *hex = key_item->valuestring;
+-                if (strncmp(hex, "nodekey:", 8) == 0) hex += 8;
+-                update->key_valid = parse_key32(hex, update->public_key);
+-                if (!update->key_valid) {
++     * which is what Tailscale and Headscale send ("PeersRemoved":[59]). A
++     * nodekey string is still accepted as a fallback. */
++    {
++        js_val removed = js_get(root, "PeersRemoved");
++        if (js_type(removed) == JS_ARR) {
++            ESP_LOGI(TAG, "PeersRemoved: %d peers", js_count(removed));
++            js_iter rit = js_iter_begin(removed);
++            js_val item;
++            while (js_next(&rit, NULL, &item)) {
++                int64_t id = 0;
++                uint8_t key[32];
++                ml_json_rm_t kind = ml_json_removed(item, &id, key);
++                if (kind == ML_JSON_RM_SKIP) continue;
++                if (kind == ML_JSON_RM_BADKEY) {
+                     ESP_LOGW(TAG, "  PeersRemoved entry with malformed key ignored");
+-                    free(update);
+                     continue;
+                 }
+-                ESP_LOGI(TAG, "  Remove peer: %02x%02x%02x%02x...",
+-                         update->public_key[0], update->public_key[1],
+-                         update->public_key[2], update->public_key[3]);
+-            }
+ 
+-            ml_wg_mgr_wake(ml);   /* drain while we parse: the queue can fill on big maps */
+-            if (xQueueSend(ml->peer_update_queue, &update, pdMS_TO_TICKS(100)) != pdTRUE) {
+-                free(update);
++                ml_peer_update_t *update = ml_psram_calloc(1, sizeof(ml_peer_update_t));
++                if (!update) continue;
++
++                update->action = ML_PEER_REMOVE;
++                if (kind == ML_JSON_RM_ID) {
++                    update->node_id = id;
++                    char id_str[21];
++                    ESP_LOGI(TAG, "  Remove peer: NodeID %s", i64_to_str(id_str, update->node_id));
++                } else {
++                    update->key_valid = true;
++                    memcpy(update->public_key, key, 32);
++                    ESP_LOGI(TAG, "  Remove peer: %02x%02x%02x%02x...",
++                             update->public_key[0], update->public_key[1],
++                             update->public_key[2], update->public_key[3]);
++                }
++
++                ml_wg_mgr_wake(ml);   /* drain while we parse: the queue can fill on big maps */
++                if (xQueueSend(ml->peer_update_queue, &update, pdMS_TO_TICKS(100)) != pdTRUE) {
++                    free(update);
++                }
+             }
+         }
+     }
+ 
+     /* Handle PeersChangedPatch: per tailcfg this is []*PeerChange, each keyed
+      * by NodeID with optional DERPRegion / Endpoints / Online / Key / DiscoKey.
+-     * (The old code parsed it as an object keyed by nodekey, so every patch -
+-     * including online/offline transitions and key rotations - was ignored.) */
+-    cJSON *patches = cJSON_GetObjectItem(root, "PeersChangedPatch");
+-    if (patches && cJSON_IsArray(patches)) {
+-        ESP_LOGI(TAG, "PeersChangedPatch: %d changes", cJSON_GetArraySize(patches));
+-        cJSON *patch;
+-        cJSON_ArrayForEach(patch, patches) {
+-            if (cJSON_IsObject(patch)) {
+-                cJSON *pid = cJSON_GetObjectItem(patch, "NodeID");
+-                if (!pid || !cJSON_IsNumber(pid)) continue;
++     * A patch is partial: an absent field means "unchanged" (Online keeps
++     * liveness fresh between full peer lists). */
++    js_val patches = js_get(root, "PeersChangedPatch");
++    if (js_type(patches) == JS_ARR) {
++        ESP_LOGI(TAG, "PeersChangedPatch: %d changes", js_count(patches));
++        js_iter cit = js_iter_begin(patches);
++        js_val patch;
++        while (js_next(&cit, NULL, &patch)) {
++            if (js_type(patch) == JS_OBJ) {
++                ml_json_peer_t p;
++                ml_json_peer(patch, true, ip6_of, &p);
++                if (!p.has_id) continue;
+                 ml_peer_update_t *update = ml_psram_calloc(1, sizeof(ml_peer_update_t));
+                 if (update) {
+                     update->action = ML_PEER_UPDATE_ENDPOINT;
+-                    update->node_id = (int64_t)pid->valuedouble;
+-
+-                    cJSON *pkey = cJSON_GetObjectItem(patch, "Key");
+-                    if (pkey && cJSON_IsString(pkey) && pkey->valuestring) {
+-                        const char *hex = pkey->valuestring;
+-                        if (strncmp(hex, "nodekey:", 8) == 0) hex += 8;
+-                        update->key_valid = parse_key32(hex, update->public_key);
+-                        if (!update->key_valid) {
+-                            ESP_LOGW(TAG, "  Patch with malformed Key: key change ignored");
+-                        }
+-                    }
+-                    cJSON *pdisco = cJSON_GetObjectItem(patch, "DiscoKey");
+-                    if (pdisco && cJSON_IsString(pdisco) && pdisco->valuestring) {
+-                        const char *hex = pdisco->valuestring;
+-                        if (strncmp(hex, "discokey:", 9) == 0) hex += 9;
+-                        update->disco_valid = parse_key32(hex, update->disco_key);
+-                    }
+-
+-                    /* Liveness transitions arrive here on the long-poll stream,
+-                     * so this is what keeps Online fresh between full peer
+-                     * lists. A patch is partial — an absent field means
+-                     * "unchanged", not "offline". */
+-                    cJSON *patch_online = cJSON_GetObjectItem(patch, "Online");
+-                    if (patch_online) {
+-                        update->online = cJSON_IsTrue(patch_online);
+-                        update->online_valid = true;
+-                    }
+-
+-                    /* Parse DERP region if present — try DERPRegion (int) first,
+-                     * then legacy DERP string */
+-                    cJSON *patch_derp_region = cJSON_GetObjectItem(patch, "DERPRegion");
+-                    if (patch_derp_region && cJSON_IsNumber(patch_derp_region) && patch_derp_region->valueint > 0) {
+-                        update->derp_region = (uint16_t)patch_derp_region->valueint;
+-                    } else {
+-                        cJSON *derp = cJSON_GetObjectItem(patch, "DERP");
+-                        if (derp && derp->valuestring) {
+-                            unsigned dr;
+-                            if (sscanf(derp->valuestring, "127.3.3.40:%u", &dr) == 1) {
+-                                update->derp_region = (uint16_t)dr;
+-                            }
+-                        }
+-                    }
+-
+-                    /* Parse endpoints if present */
+-                    cJSON *endpoints = cJSON_GetObjectItem(patch, "Endpoints");
+-                    if (endpoints) {
+-                        int ep_count = 0;
+-                        cJSON *ep;
+-                        cJSON_ArrayForEach(ep, endpoints) {
+-                            if (ep_count >= ML_MAX_ENDPOINTS) break;
+-                            if (ep->valuestring) {
+-                                unsigned ea, eb, ec, ed, eport;
+-                                if (sscanf(ep->valuestring, "%u.%u.%u.%u:%u",
+-                                           &ea, &eb, &ec, &ed, &eport) == 5) {
+-                                    update->endpoints[ep_count].ip =
+-                                        (ea << 24) | (eb << 16) | (ec << 8) | ed;
+-                                    update->endpoints[ep_count].port = (uint16_t)eport;
+-                                    update->endpoints[ep_count].is_ipv6 = false;
+-                                    ep_count++;
+-                                }
+-                            }
+-                        }
+-                        update->endpoint_count = ep_count;
++                    if (p.has_key && !p.key_valid) {
++                        ESP_LOGW(TAG, "  Patch with malformed Key: key change ignored");
+                     }
++                    peer_fill(update, &p);
+ 
+                     char id_str[21];
+                     ESP_LOGD(TAG, "  Patch peer: NodeID %s eps=%d key=%d disco=%d",
+@@ -1777,28 +1595,23 @@ check_removed:
+     }
+ }
+ 
+-/* Add Endpoints + EndpointTypes arrays to a MapRequest JSON object.
++/* Endpoints + EndpointTypes of a MapRequest.
+  * Includes: WiFi LAN endpoint (type=Local), STUN IPv4 (type=STUN),
+  * STUN IPv6 (type=STUN). Returns number of endpoints added. */
+-static int add_endpoints_to_json(microlink_t *ml, cJSON *root) {
++static int req_endpoints(microlink_t *ml, ml_req_t *q) {
+     int count = 0;
+-    cJSON *ep_array = cJSON_AddArrayToObject(root, "Endpoints");
+-    cJSON *et_array = cJSON_AddArrayToObject(root, "EndpointTypes");
+-    if (!ep_array || !et_array) return 0;
+ 
+     /* LAN endpoint (WiFi station or Ethernet) */
+     {
+         uint32_t local_ip;
+         if (ml_lan_ipv4(&local_ip)) {
+-            char ep_str[32];
+-            snprintf(ep_str, sizeof(ep_str), "%lu.%lu.%lu.%lu:%u",
++            snprintf(q->eps[count], sizeof(q->eps[count]), "%lu.%lu.%lu.%lu:%u",
+                      (unsigned long)((local_ip >> 24) & 0xFF),
+                      (unsigned long)((local_ip >> 16) & 0xFF),
+                      (unsigned long)((local_ip >> 8) & 0xFF),
+                      (unsigned long)(local_ip & 0xFF),
+                      ml->disco_local_port);
+-            cJSON_AddItemToArray(ep_array, cJSON_CreateString(ep_str));
+-            cJSON_AddItemToArray(et_array, cJSON_CreateNumber(1));  /* EndpointLocal */
++            q->ep_types[count] = 1;  /* EndpointLocal */
+             count++;
+         }
+     }
+@@ -1810,15 +1623,13 @@ static int add_endpoints_to_json(microlink_t *ml, cJSON *root) {
+     if (ml->stun_public_ip != 0) {
+         uint32_t pub_ip = ml->stun_public_ip;
+         uint16_t pub_port = ml->stun_public_port ? ml->stun_public_port : ml->disco_local_port;
+-        char ep_str[32];
+-        snprintf(ep_str, sizeof(ep_str), "%lu.%lu.%lu.%lu:%u",
++        snprintf(q->eps[count], sizeof(q->eps[count]), "%lu.%lu.%lu.%lu:%u",
+                  (unsigned long)((pub_ip >> 24) & 0xFF),
+                  (unsigned long)((pub_ip >> 16) & 0xFF),
+                  (unsigned long)((pub_ip >> 8) & 0xFF),
+                  (unsigned long)(pub_ip & 0xFF),
+                  pub_port);
+-        cJSON_AddItemToArray(ep_array, cJSON_CreateString(ep_str));
+-        cJSON_AddItemToArray(et_array, cJSON_CreateNumber(2));  /* EndpointSTUN */
++        q->ep_types[count] = 2;  /* EndpointSTUN */
+         count++;
+     }
+ 
+@@ -1831,18 +1642,20 @@ static int add_endpoints_to_json(microlink_t *ml, cJSON *root) {
+         bool is_v4mapped = (memcmp(a, v4mapped_prefix, 12) == 0);
+         if (!is_v4mapped) {
+             uint16_t port6 = ml->stun_public_port6 ? ml->stun_public_port6 : ml->disco_local_port;
+-            char ep6_str[64];
+-            snprintf(ep6_str, sizeof(ep6_str),
++            snprintf(q->eps[count], sizeof(q->eps[count]),
+                      "[%02x%02x:%02x%02x:%02x%02x:%02x%02x:%02x%02x:%02x%02x:%02x%02x:%02x%02x]:%u",
+                      a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7],
+                      a[8], a[9], a[10], a[11], a[12], a[13], a[14], a[15],
+                      port6);
+-            cJSON_AddItemToArray(ep_array, cJSON_CreateString(ep6_str));
+-            cJSON_AddItemToArray(et_array, cJSON_CreateNumber(2));  /* EndpointSTUN */
++            q->ep_types[count] = 2;  /* EndpointSTUN */
+             count++;
+         }
+     }
+ 
++    for (int i = 0; i < count; i++) q->ep_p[i] = q->eps[i];
++    q->r.eps = q->ep_p;
++    q->r.ep_types = q->ep_types;
++    q->r.n_eps = count;
+     if (count > 0) {
+         ESP_LOGI(TAG, "MapRequest includes %d endpoint(s)", count);
+     }
+@@ -1853,90 +1666,52 @@ static int add_endpoints_to_json(microlink_t *ml, cJSON *root) {
+  * a MapResponse. Shared parser called from both paths — the Stream=false
+  * one-shot fetch and the streaming_map_fetch initial netmap (extracted from
+  * do_fetch_peers). */
+-static void parse_self_node_from_map(microlink_t *ml, cJSON *map_json) {
+-    cJSON *node = cJSON_GetObjectItem(map_json, "Node");
+-    if (!node) return;
++static void parse_self_node_from_map(microlink_t *ml, js_val map_json) {
++    js_val node = js_get(map_json, "Node");
++    if (!node.p) return;
++    ml_json_self_t self;
++    ml_json_self(node, ip6_of, &self);
+ 
+     /* Extract VPN IP if not already set */
+     if (ml->vpn_ip == 0) {
+-        cJSON *addresses = cJSON_GetObjectItem(node, "Addresses");
+-        if (addresses && addresses_ip6(addresses, ml->vpn_ip6)) ml->has_vpn_ip6 = true;
+-        if (addresses && cJSON_GetArraySize(addresses) > 0) {
+-            const char *addr = cJSON_GetArrayItem(addresses, 0)->valuestring;
+-            if (addr) {
+-                unsigned a, b, c, d;
+-                if (sscanf(addr, "%u.%u.%u.%u", &a, &b, &c, &d) == 4) {
+-                    ml->vpn_ip = (a << 24) | (b << 16) | (c << 8) | d;
+-                    char ip_str[16];
+-                    microlink_ip_to_str(ml->vpn_ip, ip_str);
+-                    ESP_LOGI(TAG, "Our VPN IP: %s", ip_str);
+-                }
+-            }
++        if (self.has_ip6) {
++            memcpy(ml->vpn_ip6, self.ip6, 16);
++            ml->has_vpn_ip6 = true;
+         }
+-    }
+-    /* Parse self-node DERP region — try modern HomeDERP (int) first,
+-     * then fall back to legacy DERP string (format: "127.3.3.40:REGION") */
+-    cJSON *home_derp = cJSON_GetObjectItem(node, "HomeDERP");
+-    if (home_derp && cJSON_IsNumber(home_derp) && home_derp->valueint > 0) {
+-        ml->derp_home_region = (uint16_t)home_derp->valueint;
+-        ESP_LOGI(TAG, "Home DERP region: %d (from server, HomeDERP)", ml->derp_home_region);
+-    } else {
+-        cJSON *self_derp = cJSON_GetObjectItem(node, "DERP");
+-        if (self_derp && self_derp->valuestring) {
+-            ESP_LOGI(TAG, "Self-Node DERP: %s", self_derp->valuestring);
+-            const char *colon = strrchr(self_derp->valuestring, ':');
+-            if (colon) {
+-                int region = atoi(colon + 1);
+-                if (region > 0) {
+-                    ml->derp_home_region = (uint16_t)region;
+-                    ESP_LOGI(TAG, "Home DERP region: %d (from server, legacy DERP)", region);
+-                }
+-            }
++        if (self.vpn_ip) {
++            ml->vpn_ip = self.vpn_ip;
++            char ip_str[16];
++            microlink_ip_to_str(ml->vpn_ip, ip_str);
++            ESP_LOGI(TAG, "Our VPN IP: %s", ip_str);
+         }
+     }
++    /* HomeDERP (int), else the legacy DERP string ("127.3.3.40:REGION") */
++    if (self.home_derp) {
++        ml->derp_home_region = self.home_derp;
++        ESP_LOGI(TAG, "Home DERP region: %d (from server)", ml->derp_home_region);
++    }
+     /* Fallback: if server didn't assign a DERP region, use our configured default */
+     if (ml->derp_home_region == 0) {
+         ml->derp_home_region = ML_DERP_REGION;
+         ESP_LOGI(TAG, "Home DERP region: %d (default)", ML_DERP_REGION);
+     }
+-    cJSON *self_key = cJSON_GetObjectItem(node, "Key");
+-    if (self_key && self_key->valuestring) {
+-        ESP_LOGI(TAG, "Self-Node Key (server): %.40s...", self_key->valuestring);
++    char self_key[80];
++    if (js_str(js_get(node, "Key"), self_key, sizeof(self_key)) >= 0) {
++        ESP_LOGI(TAG, "Self-Node Key (server): %.40s...", self_key);
+         char our_hex[65];
+         bytes_to_hex(ml->wg_public_key, 32, our_hex);
+         ESP_LOGI(TAG, "Our WG pubkey (local):  nodekey:%.32s...", our_hex);
+     }
+ 
+-    /* Parse KeyExpiry (ISO 8601: "YYYY-MM-DDTHH:MM:SSZ") */
+-    cJSON *key_expiry = cJSON_GetObjectItem(node, "KeyExpiry");
+-    if (key_expiry && key_expiry->valuestring) {
+-        int yr, mo, dy, hr, mn, sc;
+-        if (sscanf(key_expiry->valuestring, "%d-%d-%dT%d:%d:%d",
+-                   &yr, &mo, &dy, &hr, &mn, &sc) >= 6 &&
+-            yr >= 1970 && yr <= 2200 && mo >= 1 && mo <= 12 && dy >= 1 && dy <= 31 &&
+-            hr >= 0 && hr <= 23 && mn >= 0 && mn <= 59 && sc >= 0 && sc <= 60) {
+-            /* Simple epoch calculation (approximate, no leap second) */
+-            /* Days from year 1970 */
+-            int64_t days = 0;
+-            for (int y = 1970; y < yr; y++) {
+-                days += (y % 4 == 0 && (y % 100 != 0 || y % 400 == 0)) ? 366 : 365;
+-            }
+-            static const int mdays[] = {0,31,28,31,30,31,30,31,31,30,31,30,31};
+-            for (int m = 1; m < mo; m++) {
+-                days += mdays[m];
+-                if (m == 2 && (yr % 4 == 0 && (yr % 100 != 0 || yr % 400 == 0))) days++;
+-            }
+-            days += dy - 1;
+-            ml->key_expiry_epoch = days * 86400 + hr * 3600 + mn * 60 + sc;
+-            char epoch_str[21];
+-            ESP_LOGI(TAG, "Key expiry: %s (epoch: %s)", key_expiry->valuestring,
+-                     i64_to_str(epoch_str, ml->key_expiry_epoch));
+-        }
++    /* KeyExpiry (ISO 8601: "YYYY-MM-DDTHH:MM:SSZ"), as seconds since 1970 */
++    if (self.has_expiry) {
++        ml->key_expiry_epoch = self.expiry;
++        char epoch_str[21];
++        ESP_LOGI(TAG, "Key expiry (epoch): %s", i64_to_str(epoch_str, ml->key_expiry_epoch));
+     }
+ 
+     /* Check Expired flag */
+-    cJSON *expired = cJSON_GetObjectItem(node, "Expired");
+-    if (expired && cJSON_IsTrue(expired)) {
++    if (self.expired) {
+         ml->key_expired = true;
+         ESP_LOGW(TAG, "Node key is EXPIRED — re-registration needed");
+     } else {
+@@ -1948,67 +1723,13 @@ static void parse_self_node_from_map(microlink_t *ml, cJSON *map_json) {
+  * MapResponse. Does nothing for MapResponses without a DERPMap (e.g.
+  * incremental updates). Called from both the Stream=false one-shot fetch
+  * and the streaming_map_fetch path (extracted from do_fetch_peers). */
+-static void parse_derp_map_from_map(microlink_t *ml, cJSON *map_json) {
+-    cJSON *derp_map = cJSON_GetObjectItem(map_json, "DERPMap");
+-    if (!derp_map) return;
+-    cJSON *regions = cJSON_GetObjectItem(derp_map, "Regions");
+-    if (!regions) return;
+-
+-    ml->derp_region_count = 0;
+-    cJSON *region_obj;
+-    cJSON_ArrayForEach(region_obj, regions) {
+-        if (ml->derp_region_count >= ML_MAX_DERP_REGIONS) break;
+-        ml_derp_region_t *r = &ml->derp_regions[ml->derp_region_count];
+-        memset(r, 0, sizeof(*r));
+-
+-        cJSON *rid = cJSON_GetObjectItem(region_obj, "RegionID");
+-        if (rid) r->region_id = (uint16_t)rid->valuedouble;
+-
+-        cJSON *rcode = cJSON_GetObjectItem(region_obj, "RegionCode");
+-        if (rcode && rcode->valuestring) {
+-            strncpy(r->code, rcode->valuestring, sizeof(r->code) - 1);
+-        }
+-
+-        cJSON *avoid = cJSON_GetObjectItem(region_obj, "Avoid");
+-        if (avoid && cJSON_IsTrue(avoid)) r->avoid = true;
+-
+-        /* Parse nodes */
+-        cJSON *nodes = cJSON_GetObjectItem(region_obj, "Nodes");
+-        if (nodes) {
+-            cJSON *node_obj;
+-            cJSON_ArrayForEach(node_obj, nodes) {
+-                if (r->node_count >= ML_MAX_DERP_NODES) break;
+-                ml_derp_node_t *n = &r->nodes[r->node_count];
+-                memset(n, 0, sizeof(*n));
+-
+-                cJSON *hn = cJSON_GetObjectItem(node_obj, "HostName");
+-                if (hn && hn->valuestring) {
+-                    strncpy(n->hostname, hn->valuestring, sizeof(n->hostname) - 1);
+-                }
+-
+-                cJSON *ip4 = cJSON_GetObjectItem(node_obj, "IPv4");
+-                if (ip4 && ip4->valuestring) {
+-                    strncpy(n->ipv4, ip4->valuestring, sizeof(n->ipv4) - 1);
+-                }
+-
+-                cJSON *ip6 = cJSON_GetObjectItem(node_obj, "IPv6");
+-                if (ip6 && ip6->valuestring) {
+-                    strncpy(n->ipv6, ip6->valuestring, sizeof(n->ipv6) - 1);
+-                }
+-
+-                cJSON *sp = cJSON_GetObjectItem(node_obj, "STUNPort");
+-                if (sp) n->stun_port = (uint16_t)sp->valuedouble;
+-
+-                cJSON *dp = cJSON_GetObjectItem(node_obj, "DERPPort");
+-                if (dp) n->derp_port = (uint16_t)dp->valuedouble;
+-
+-                cJSON *so = cJSON_GetObjectItem(node_obj, "STUNOnly");
+-                if (so && cJSON_IsTrue(so)) n->stun_only = true;
+-
+-                r->node_count++;
+-            }
+-        }
++static void parse_derp_map_from_map(microlink_t *ml, js_val map_json) {
++    int n = ml_json_derp(map_json, ml->derp_regions, ML_MAX_DERP_REGIONS);
++    if (n < 0) return;   /* no DERPMap.Regions: keep the current regions */
++    ml->derp_region_count = (uint8_t)n;
+ 
++    for (int ri = 0; ri < ml->derp_region_count; ri++) {
++        const ml_derp_region_t *r = &ml->derp_regions[ri];
+         ESP_LOGI(TAG, "  DERP region %d (%s): %d nodes%s",
+                  r->region_id, r->code, r->node_count,
+                  r->avoid ? " [avoid]" : "");
+@@ -2021,8 +1742,6 @@ static void parse_derp_map_from_map(microlink_t *ml, cJSON *map_json) {
+                      r->nodes[ni].derp_port ? r->nodes[ni].derp_port : 443,
+                      r->nodes[ni].stun_only ? " stun-only" : "");
+         }
+-
+-        ml->derp_region_count++;
+     }
+     ESP_LOGI(TAG, "DERPMap: parsed %d regions", ml->derp_region_count);
+ }
+@@ -2049,66 +1768,18 @@ static int map_json_offset(const uint8_t *b, size_t have, size_t *json_len) {
+ static int do_fetch_peers(microlink_t *ml, ml_noise_state_t *noise) {
+     int64_t t_map_start = esp_timer_get_time();
+ 
+-    /* Build MapRequest JSON */
+-    cJSON *root = cJSON_CreateObject();
+-    if (!root) return -1;
+-
+-    cJSON_AddNumberToObject(root, "Version", ML_CTRL_PROTOCOL_VER);
+-
+-    char key_hex[65];
+-    char key_str[80];
+-    bytes_to_hex(ml->wg_public_key, 32, key_hex);
+-    snprintf(key_str, sizeof(key_str), "nodekey:%s", key_hex);
+-    cJSON_AddStringToObject(root, "NodeKey", key_str);
+-
+-    /* DiscoKey */
+-    bytes_to_hex(ml->disco_public_key, 32, key_hex);
+-    snprintf(key_str, sizeof(key_str), "discokey:%s", key_hex);
+-    cJSON_AddStringToObject(root, "DiscoKey", key_str);
+-
+-    /* Stream=false for initial fetch */
+-    cJSON_AddBoolToObject(root, "Stream", false);
+-    cJSON_AddBoolToObject(root, "KeepAlive", true);
+-    cJSON_AddStringToObject(root, "Compress", "");  /* Disable compression */
+-
+-    add_hostinfo(ml, root);
+-
+-    /* Include endpoints if STUN has already completed (Stream=false →
+-     * control plane processes these, unlike Stream=true with Version >= 68) */
+-    add_endpoints_to_json(ml, root);
+-
+-    char *json_str = cJSON_PrintUnformatted(root);
+-    cJSON_Delete(root);
+-    if (!json_str) return -1;
+-
+-    size_t json_len = strlen(json_str);
+-    ESP_LOGI(TAG, "MapRequest: %d bytes (Stream=false)", (int)json_len);
+-
+-    /* Build H2 HEADERS + DATA, stream ID 3 (stream 1 was register) */
+-    uint8_t *h2_buf = ml_psram_malloc(json_len + 512);
+-    if (!h2_buf) { free(json_str); return -1; }
+-
+-    int h2_pos = 0;
+-
+-    int hdr_len = ml_h2_build_headers_frame(h2_buf + h2_pos, json_len + 512,
+-                                              "POST", "/machine/map",
+-                                              CTRL_HOST(ml), "application/json",
+-                                              3, false);
+-    if (hdr_len < 0) { free(json_str); free(h2_buf); return -1; }
+-    h2_pos += hdr_len;
+-
+-    int data_len = ml_h2_build_data_frame(h2_buf + h2_pos, json_len + 512 - h2_pos,
+-                                            (uint8_t *)json_str, json_len,
+-                                            3, true);
+-    free(json_str);
+-    if (data_len < 0) { free(h2_buf); return -1; }
+-    h2_pos += data_len;
+-
+-    if (noise_send(ml, noise, h2_buf, h2_pos) < 0) {
+-        free(h2_buf);
+-        return -1;
+-    }
+-    free(h2_buf);
++    /* Build MapRequest (Stream=false, KeepAlive, no compression, Hostinfo,
++     * and the endpoints if STUN has already completed: with Stream=false the
++     * control plane processes these, unlike Stream=true with Version >= 68).
++     * HEADERS + DATA on stream ID 3 (stream 1 was register). */
++    ml_req_t *q = ml_psram_malloc(sizeof(ml_req_t));
++    if (!q) return -1;
++    req_init(ml, q, ML_JSON_MAP);
++    req_endpoints(ml, q);
++    int json_len = send_request(ml, noise, &q->r, "/machine/map", 3, NULL);
++    free(q);
++    if (json_len < 0) return -1;
++    ESP_LOGI(TAG, "MapRequest: %d bytes (Stream=false)", json_len);
+ 
+     int64_t t_map_sent = esp_timer_get_time();
+     ESP_LOGI(TAG, "[TIMING] MapRequest send: %ld ms", (long)((t_map_sent - t_map_start) / 1000));
+@@ -2264,13 +1935,6 @@ static int do_fetch_peers(microlink_t *ml, ml_noise_state_t *noise) {
+ 
+     ESP_LOGI(TAG, "MapResponse JSON: %d bytes", (int)json_total);
+ 
+-    /* Give the unused tail of the receive buffer back to the heap before
+-     * cJSON builds its DOM (+1 for the null terminator below). */
+-    {
+-        uint8_t *shrunk = realloc(resp_buf, json_total + 1);
+-        if (shrunk) resp_buf = shrunk;
+-    }
+-
+     /* Hex dump first 32 bytes for debugging prefix issues */
+     {
+         int dump = json_total < 32 ? (int)json_total : 32;
+@@ -2296,20 +1960,11 @@ static int do_fetch_peers(microlink_t *ml, ml_noise_state_t *noise) {
+         ESP_LOGW(TAG, "MapResponse is neither length-prefixed nor plain JSON");
+     }
+ 
+-    /* Null-terminate */
+-    char saved = parse_start[parse_len];
+-    parse_start[parse_len] = '\0';
+-
+-    cJSON *map_json = cJSON_Parse(parse_start);
+-    parse_start[parse_len] = saved;
+-
+-    /* Raw JSON is no longer needed once the DOM exists — free it early */
+-    free(resp_buf);
+-    resp_buf = NULL;
+-
+-    if (!map_json) {
+-        const char *err = cJSON_GetErrorPtr();
+-        ESP_LOGE(TAG, "MapResponse JSON parse failed near: %.50s", err ? err : "unknown");
++    /* StackChan: read in place with jscan (no parse tree), so the receive
++     * buffer is kept until everything below has been read */
++    js_val map_json = js_parse(parse_start, parse_len);
++    if (!map_json.p) {
++        ESP_LOGE(TAG, "MapResponse JSON parse failed (%d bytes)", (int)parse_len);
+         free(resp_buf);
+         return -1;
+     }
+@@ -2318,21 +1973,32 @@ static int do_fetch_peers(microlink_t *ml, ml_noise_state_t *noise) {
+     {
+         log_map_health(map_json);
+         ESP_LOGI(TAG, "MapResponse top-level fields:");
+-        cJSON *field = NULL;
+-        cJSON_ArrayForEach(field, map_json) {
+-            if (field->string) {
+-                if (cJSON_IsArray(field))
+-                    ESP_LOGI(TAG, "  - %s (array, size=%d)", field->string, cJSON_GetArraySize(field));
+-                else if (cJSON_IsObject(field))
+-                    ESP_LOGI(TAG, "  - %s (object)", field->string);
+-                else if (cJSON_IsString(field))
+-                    ESP_LOGI(TAG, "  - %s (string): %.40s", field->string, field->valuestring);
+-                else if (cJSON_IsNumber(field))
+-                    ESP_LOGI(TAG, "  - %s (number): %d", field->string, field->valueint);
+-                else if (cJSON_IsBool(field))
+-                    ESP_LOGI(TAG, "  - %s (bool): %s", field->string, cJSON_IsTrue(field) ? "true" : "false");
+-                else
+-                    ESP_LOGI(TAG, "  - %s (other)", field->string);
++        js_iter fit = js_iter_begin(map_json);
++        js_val k, field;
++        while (js_next(&fit, &k, &field)) {
++            char name[40], sv[41];
++            int64_t num;
++            if (js_str(k, name, sizeof(name)) < 0) continue;
++            switch (js_type(field)) {
++            case JS_ARR:
++                ESP_LOGI(TAG, "  - %s (array, size=%d)", name, js_count(field));
++                break;
++            case JS_OBJ:
++                ESP_LOGI(TAG, "  - %s (object)", name);
++                break;
++            case JS_STR:
++                js_str(field, sv, sizeof(sv));
++                ESP_LOGI(TAG, "  - %s (string): %s", name, sv);
++                break;
++            case JS_NUM:
++                if (js_int(field, &num)) ESP_LOGI(TAG, "  - %s (number): %ld", name, (long)num);
++                else ESP_LOGI(TAG, "  - %s (number)", name);
++                break;
++            case JS_TRUE: case JS_FALSE:
++                ESP_LOGI(TAG, "  - %s (bool): %s", name, js_is_true(field) ? "true" : "false");
++                break;
++            default:
++                ESP_LOGI(TAG, "  - %s (other)", name);
+             }
+         }
+     }
+@@ -2348,7 +2014,6 @@ static int do_fetch_peers(microlink_t *ml, ml_noise_state_t *noise) {
+     /* Extract DERPMap if present — parse all regions and nodes */
+     parse_derp_map_from_map(ml, map_json);
+ 
+-    cJSON_Delete(map_json);
+     free(resp_buf);
+ 
+     int64_t t_map_done = esp_timer_get_time();
+@@ -2371,70 +2036,26 @@ static int do_fetch_peers(microlink_t *ml, ml_noise_state_t *noise) {
+ static void lp_reset(microlink_t *ml);
+ static int do_start_long_poll(microlink_t *ml, ml_noise_state_t *noise, bool omit_peers) {
+     lp_reset(ml);   /* fresh stream: drop any partial frames/messages */
+-    cJSON *root = cJSON_CreateObject();
+-    if (!root) return -1;
+-
+-    cJSON_AddNumberToObject(root, "Version", ML_CTRL_PROTOCOL_VER);
+-
+-    char key_hex[65], key_str[80];
+-    bytes_to_hex(ml->wg_public_key, 32, key_hex);
+-    snprintf(key_str, sizeof(key_str), "nodekey:%s", key_hex);
+-    cJSON_AddStringToObject(root, "NodeKey", key_str);
+ 
+-    bytes_to_hex(ml->disco_public_key, 32, key_hex);
+-    snprintf(key_str, sizeof(key_str), "discokey:%s", key_hex);
+-    cJSON_AddStringToObject(root, "DiscoKey", key_str);
+-
+-    /* Hostinfo - REQUIRED by control plane even for Stream=true.
+-     * V1 includes this; without it, server may not keep us "online". */
+-    add_hostinfo(ml, root);
+-
+-    /* Stream=true for long-poll, KeepAlive=true so server sends keepalives
+-     * (which marks us as "online" on the control plane) */
+-    cJSON_AddBoolToObject(root, "Stream", true);
+-    cJSON_AddBoolToObject(root, "KeepAlive", true);
+-    cJSON_AddStringToObject(root, "Compress", "");    /* Disable compression */
+-    /* omit_peers=true: peers were already fetched via Stream=false
++    /* Hostinfo is REQUIRED by control plane even for Stream=true (without it,
++     * the server may not keep us "online"). Stream=true for long-poll,
++     * KeepAlive=true so server sends keepalives (which marks us as "online"
++     * on the control plane), no compression.
++     * omit_peers=true: peers were already fetched via Stream=false
+      * (existing path).
+      * omit_peers=false: streaming_map_fetch — receive all peers + DERPMap
+-     * in the first stream message. */
+-    cJSON_AddBoolToObject(root, "OmitPeers", omit_peers);
+-
+-    /* NOTE: With Version >= 68, the control plane IGNORES Endpoints and
++     * in the first stream message.
++     * NOTE: With Version >= 68, the control plane IGNORES Endpoints and
+      * Hostinfo in Stream=true MapRequests. Endpoints are sent via separate
+      * do_send_endpoint_update() calls (Stream=false, OmitPeers=true). */
+-
+-    char *json_str = cJSON_PrintUnformatted(root);
+-    cJSON_Delete(root);
+-    if (!json_str) return -1;
+-
+-    size_t json_len = strlen(json_str);
+-    ESP_LOGI(TAG, "MapRequest: %d bytes (Stream=true)", (int)json_len);
+-
+-    /* Build H2 frames on stream ID 5 */
+-    uint8_t *h2_buf = ml_psram_malloc(json_len + 512);
+-    if (!h2_buf) { free(json_str); return -1; }
+-
+-    int h2_pos = 0;
+-    int hdr_len = ml_h2_build_headers_frame(h2_buf, json_len + 512,
+-                                              "POST", "/machine/map",
+-                                              CTRL_HOST(ml), "application/json",
+-                                              5, false);
+-    if (hdr_len < 0) { free(json_str); free(h2_buf); return -1; }
+-    h2_pos += hdr_len;
+-
+-    int data_len = ml_h2_build_data_frame(h2_buf + h2_pos, json_len + 512 - h2_pos,
+-                                            (uint8_t *)json_str, json_len,
+-                                            5, true);
+-    free(json_str);
+-    if (data_len < 0) { free(h2_buf); return -1; }
+-    h2_pos += data_len;
+-
+-    if (noise_send(ml, noise, h2_buf, h2_pos) < 0) {
+-        free(h2_buf);
+-        return -1;
+-    }
+-    free(h2_buf);
++    ml_req_t *q = ml_psram_malloc(sizeof(ml_req_t));
++    if (!q) return -1;
++    req_init(ml, q, ML_JSON_STREAM);
++    q->r.omit_peers = omit_peers;
++    int json_len = send_request(ml, noise, &q->r, "/machine/map", 5, NULL);   /* stream ID 5 */
++    free(q);
++    if (json_len < 0) return -1;
++    ESP_LOGI(TAG, "MapRequest: %d bytes (Stream=true)", json_len);
+ 
+     ESP_LOGI(TAG, "Streaming MapRequest sent on stream 5");
+     return 0;
+@@ -2482,21 +2103,22 @@ static bool lp_reserve(uint8_t **buf, size_t *cap, size_t need, size_t limit) {
+     return true;
+ }
+ 
+-static void log_map_health(cJSON *root) {
+-    cJSON *health = cJSON_GetObjectItem(root, "Health");
+-    if (health && cJSON_IsArray(health)) {
+-        cJSON *h;
+-        cJSON_ArrayForEach(h, health) {
+-            if (cJSON_IsString(h) && h->valuestring && *h->valuestring) {
+-                ESP_LOGW(TAG, "Control plane health: %s", h->valuestring);
+-            }
++static void log_map_health(js_val root) {
++    js_val health = js_get(root, "Health");
++    if (js_type(health) != JS_ARR) return;
++    js_iter it = js_iter_begin(health);
++    js_val h;
++    while (js_next(&it, NULL, &h)) {
++        char msg[128];
++        if (js_str(h, msg, sizeof(msg)) > 0) {
++            ESP_LOGW(TAG, "Control plane health: %s", msg);
+         }
+     }
+ }
+ 
+ static void lp_handle_message(microlink_t *ml, const char *json, size_t len) {
+-    cJSON *update_json = cJSON_ParseWithLength(json, len);
+-    if (!update_json) {
++    js_val update_json = js_parse(json, len);
++    if (!update_json.p) {
+         ESP_LOGW(TAG, "Long-poll message: JSON parse failed (%u bytes)", (unsigned)len);
+         return;
+     }
+@@ -2504,22 +2126,17 @@ static void lp_handle_message(microlink_t *ml, const char *json, size_t len) {
+     log_map_health(update_json);
+ 
+     /* Update VPN IP if present */
+-    cJSON *node = cJSON_GetObjectItem(update_json, "Node");
+-    if (node) {
+-        cJSON *addresses = cJSON_GetObjectItem(node, "Addresses");
+-        if (addresses && addresses_ip6(addresses, ml->vpn_ip6)) ml->has_vpn_ip6 = true;
+-        if (addresses && cJSON_GetArraySize(addresses) > 0) {
+-            const char *addr = cJSON_GetArrayItem(addresses, 0)->valuestring;
+-            if (addr) {
+-                unsigned a, b, c, d;
+-                if (sscanf(addr, "%u.%u.%u.%u", &a, &b, &c, &d) == 4) {
+-                    uint32_t new_ip = (a << 24) | (b << 16) | (c << 8) | d;
+-                    if (new_ip != ml->vpn_ip) {
+-                        ml->vpn_ip = new_ip;
+-                        ESP_LOGI(TAG, "VPN IP updated via long-poll");
+-                    }
+-                }
+-            }
++    js_val node = js_get(update_json, "Node");
++    if (node.p) {
++        ml_json_self_t self;
++        ml_json_self(node, ip6_of, &self);
++        if (self.has_ip6) {
++            memcpy(ml->vpn_ip6, self.ip6, 16);
++            ml->has_vpn_ip6 = true;
++        }
++        if (self.vpn_ip && self.vpn_ip != ml->vpn_ip) {
++            ml->vpn_ip = self.vpn_ip;
++            ESP_LOGI(TAG, "VPN IP updated via long-poll");
+         }
+     }
+ 
+@@ -2531,7 +2148,6 @@ static void lp_handle_message(microlink_t *ml, const char *json, size_t len) {
+     if (ml->config.streaming_map_fetch) {
+         parse_derp_map_from_map(ml, update_json);
+     }
+-    cJSON_Delete(update_json);
+ }
+ 
+ /* Read one Noise frame and append its plaintext to ml->coord_st.lp.h2.
+@@ -2760,9 +2376,7 @@ static int do_read_initial_netmap(microlink_t *ml, ml_noise_state_t *noise) {
+             ESP_LOGI(TAG, "Initial netmap complete: %d bytes (%lums)",
+                      (int)msg_len, (unsigned long)(ml_get_time_ms() - recv_start_ms));
+         } else if (msg_len == 0 && have > 0 && mb[0] == '{') {
+-            cJSON *probe = cJSON_ParseWithLength((const char *)mb, have);
+-            if (probe) {
+-                cJSON_Delete(probe);
++            if (js_parse((const char *)mb, have).p) {
+                 msg_len = have;
+                 msg_off = 0;
+                 msg_complete = true;
+@@ -2802,14 +2416,23 @@ static int do_read_initial_netmap(microlink_t *ml, ml_noise_state_t *noise) {
+         return -1;
+     }
+ 
+-    /* Parse the body (skipping the prefix), cut at msg_len. */
+-    cJSON *map_json = cJSON_ParseWithLength((const char *)ml->coord_st.lp.msg + msg_off, msg_len);
+-    if (!map_json) {
+-        const char *err = cJSON_GetErrorPtr();
+-        ESP_LOGE(TAG, "Initial netmap JSON parse failed near: %.50s", err ? err : "unknown");
++    /* Parse the body (skipping the prefix), cut at msg_len. StackChan: read
++     * in place with jscan, before what follows it is moved down. Ingest
++     * self-node info / peers / DERPMap via the same shared parsers as
++     * do_fetch_peers (the DERP connection relies on the DERPMap being
++     * reliably parsed here). */
++    js_val map_json = js_parse((const char *)ml->coord_st.lp.msg + msg_off, msg_len);
++    if (!map_json.p) {
++        ESP_LOGE(TAG, "Initial netmap JSON parse failed (%d bytes)", (int)msg_len);
+         lp_reset(ml);
+         return -1;
+     }
++    log_map_health(map_json);
++    parse_self_node_from_map(ml, map_json);
++    parse_peers_from_map_response(ml, map_json);
++    ml_filter_update_from_map(map_json);
++    ml_wg_mgr_wake(ml);
++    parse_derp_map_from_map(ml, map_json);
+ 
+     /* Hand whatever follows the netmap to the long-poll reassembler. */
+     size_t used = msg_off + msg_len;
+@@ -2832,17 +2455,6 @@ static int do_read_initial_netmap(microlink_t *ml, ml_noise_state_t *noise) {
+                  (unsigned)ml->coord_st.lp.msg_len, (unsigned)ml->coord_st.lp.h2_len);
+     }
+ 
+-    /* Ingest self-node info / peers / DERPMap (via the same shared parsers
+-     * as do_fetch_peers — the DERP connection relies on the DERPMap being
+-     * reliably parsed here). */
+-    log_map_health(map_json);
+-    parse_self_node_from_map(ml, map_json);
+-    parse_peers_from_map_response(ml, map_json);
+-    ml_filter_update_from_map(map_json);
+-    ml_wg_mgr_wake(ml);
+-    parse_derp_map_from_map(ml, map_json);
+-    cJSON_Delete(map_json);
+-
+     /* Updates that arrived complete behind the netmap apply on top of it. */
+     if (lp_drain_messages(ml) < 0) return -1;
+ 
+@@ -2874,40 +2486,14 @@ static int do_send_endpoint_update(microlink_t *ml, ml_noise_state_t *noise) {
+         return 0;  /* Nothing to send */
+     }
+ 
+-    cJSON *root = cJSON_CreateObject();
+-    if (!root) return -1;
+-
+-    cJSON_AddNumberToObject(root, "Version", ML_CTRL_PROTOCOL_VER);
+-
+-    char key_hex[65], key_str[80];
+-    bytes_to_hex(ml->wg_public_key, 32, key_hex);
+-    snprintf(key_str, sizeof(key_str), "nodekey:%s", key_hex);
+-    cJSON_AddStringToObject(root, "NodeKey", key_str);
+-
+-    bytes_to_hex(ml->disco_public_key, 32, key_hex);
+-    snprintf(key_str, sizeof(key_str), "discokey:%s", key_hex);
+-    cJSON_AddStringToObject(root, "DiscoKey", key_str);
+-
+-    /* Stream=false so control plane PROCESSES our endpoints (Version >= 68) */
+-    cJSON_AddBoolToObject(root, "Stream", false);
+-    cJSON_AddBoolToObject(root, "KeepAlive", true);
+-    /* OmitPeers=true — we don't need peers back, just updating our endpoints */
+-    cJSON_AddBoolToObject(root, "OmitPeers", true);
+-    cJSON_AddStringToObject(root, "Compress", "");
+-
+-    /* Hostinfo (required — control plane reads NetInfo from here) */
+-    add_hostinfo(ml, root);
+-
+-    /* Endpoints + EndpointTypes */
+-    int ep_count = add_endpoints_to_json(ml, root);
+-
+-    char *json_str = cJSON_PrintUnformatted(root);
+-    cJSON_Delete(root);
+-    if (!json_str) return -1;
+-
+-    size_t json_len = strlen(json_str);
+-    ESP_LOGI(TAG, "Endpoint update: %d bytes, %d endpoints (Stream=false, OmitPeers=true)",
+-             (int)json_len, ep_count);
++    /* Stream=false so control plane PROCESSES our endpoints (Version >= 68);
++     * OmitPeers=true — we don't need peers back, just updating our endpoints;
++     * Hostinfo (required — control plane reads NetInfo from here);
++     * Endpoints + EndpointTypes */
++    ml_req_t *q = ml_psram_malloc(sizeof(ml_req_t));
++    if (!q) return -1;
++    req_init(ml, q, ML_JSON_ENDPOINTS);
++    int ep_count = req_endpoints(ml, q);
+ 
+     /* Use incrementing odd stream IDs (H2 client-initiated = odd).
+      * Streams 1, 3, 5 are used by register, fetch peers, and long-poll.
+@@ -2917,30 +2503,14 @@ static int do_send_endpoint_update(microlink_t *ml, ml_noise_state_t *noise) {
+     uint32_t sid = ml->h2_next_stream_id;
+     ml->h2_next_stream_id += 2;
+ 
+-    uint8_t *h2_buf = ml_psram_malloc(json_len + 512);
+-    if (!h2_buf) { free(json_str); return -1; }
+-
+-    int h2_pos = 0;
+-    int hdr_len = ml_h2_build_headers_frame(h2_buf, json_len + 512,
+-                                              "POST", "/machine/map",
+-                                              CTRL_HOST(ml), "application/json",
+-                                              sid, false);
+-    if (hdr_len < 0) { free(json_str); free(h2_buf); return -1; }
+-    h2_pos += hdr_len;
+-
+-    int data_len = ml_h2_build_data_frame(h2_buf + h2_pos, json_len + 512 - h2_pos,
+-                                            (uint8_t *)json_str, json_len,
+-                                            sid, true);  /* END_STREAM */
+-    free(json_str);
+-    if (data_len < 0) { free(h2_buf); return -1; }
+-    h2_pos += data_len;
+-
+-    if (noise_send(ml, noise, h2_buf, h2_pos) < 0) {
+-        free(h2_buf);
++    int json_len = send_request(ml, noise, &q->r, "/machine/map", sid, NULL);   /* END_STREAM */
++    free(q);
++    if (json_len < 0) {
+         ESP_LOGE(TAG, "Failed to send endpoint update");
+         return -1;
+     }
+-    free(h2_buf);
++    ESP_LOGI(TAG, "Endpoint update: %d bytes, %d endpoints (Stream=false, OmitPeers=true)",
++             json_len, ep_count);
+ 
+     ESP_LOGD(TAG, "Endpoint update sent on H2 stream %lu", (unsigned long)sid);
+     /* Response body is discarded — server may send empty response or
+diff --git a/components/microlink/src/ml_filter.c b/components/microlink/src/ml_filter.c
+index 7f93b71..ae8ceee 100644
+--- a/components/microlink/src/ml_filter.c
++++ b/components/microlink/src/ml_filter.c
+@@ -3,7 +3,7 @@
+  * See ml_filter.h for semantics. IPv4 only (MicroLink's tunnel is IPv4).
+  */
+ #include "ml_filter.h"
+-#include "cJSON.h"
++#include "jscan.h"   /* StackChan: the map is read in place with jscan (no parse tree) */
+ #include <stdlib.h>
+ #include <string.h>
+ 
+@@ -220,30 +220,36 @@ static void policy_free(policy_t *p) {
+ 
+ /* A rule grants packet access only if it has DstPorts (CapGrant-only rules
+  * grant application capabilities, not packets). */
+-static bool rule_is_packet_rule(const cJSON *r) {
+-    const cJSON *dp = cJSON_GetObjectItemCaseSensitive(r, "DstPorts");
+-    return cJSON_IsArray(dp) && cJSON_GetArraySize(dp) > 0;
++static bool rule_is_packet_rule(js_val r) {
++    js_val dp = js_get(r, "DstPorts");
++    return js_type(dp) == JS_ARR && js_at(dp, 0).p != NULL;
++}
++
++/* parse_pattern on a JSON string value (0 if it is not a string). A string
++ * longer than the buffer can't be a valid pattern, and stays invalid cut. */
++static int pattern_of(js_val v, range_t *r4, range6_t *r6) {
++    char buf[128];
++    return js_str(v, buf, sizeof buf) >= 0 ? parse_pattern(buf, r4, r6) : 0;
+ }
+ 
+ /* Two passes: count, then fill. Returns NULL on error/limit (rules == NULL
+  * or an empty array yields a valid empty policy = deny all). */
+-static policy_t *policy_parse(const cJSON *rules) {
+-    if (!cJSON_IsArray(rules)) return NULL;
++static policy_t *policy_parse(js_val rules) {
++    if (js_type(rules) != JS_ARR) return NULL;
+     uint32_t nrules = 0, nsrc = 0, ndst = 0, nsrc6 = 0, ndst6 = 0;
+-    const cJSON *r;
++    js_val r, e;
++    js_iter ri, ei;
+     range_t t4;
+     range6_t t6;
+-    cJSON_ArrayForEach(r, rules) {
+-        if (!cJSON_IsObject(r) || !rule_is_packet_rule(r)) continue;
++    for (ri = js_iter_begin(rules); js_next(&ri, NULL, &r);) {
++        if (js_type(r) != JS_OBJ || !rule_is_packet_rule(r)) continue;
+         nrules++;
+-        const cJSON *e;
+-        cJSON_ArrayForEach(e, cJSON_GetObjectItemCaseSensitive(r, "SrcIPs")) {
+-            int f = cJSON_IsString(e) ? parse_pattern(e->valuestring, &t4, &t6) : 0;
++        for (ei = js_iter_begin(js_get(r, "SrcIPs")); js_next(&ei, NULL, &e);) {
++            int f = pattern_of(e, &t4, &t6);
+             nsrc += f & 1; nsrc6 += (f >> 1) & 1;
+         }
+-        cJSON_ArrayForEach(e, cJSON_GetObjectItemCaseSensitive(r, "DstPorts")) {
+-            const cJSON *ip = cJSON_GetObjectItemCaseSensitive(e, "IP");
+-            int f = cJSON_IsString(ip) ? parse_pattern(ip->valuestring, &t4, &t6) : 0;
++        for (ei = js_iter_begin(js_get(r, "DstPorts")); js_next(&ei, NULL, &e);) {
++            int f = pattern_of(js_get(e, "IP"), &t4, &t6);
+             ndst += f & 1; ndst6 += (f >> 1) & 1;
+         }
+         if (nsrc + ndst + nsrc6 + ndst6 > MAX_ENTRIES) return NULL;
+@@ -260,30 +266,27 @@ static policy_t *policy_parse(const cJSON *rules) {
+         return NULL;
+     }
+ 
+-    cJSON_ArrayForEach(r, rules) {
+-        if (!cJSON_IsObject(r) || !rule_is_packet_rule(r)) continue;
++    for (ri = js_iter_begin(rules); js_next(&ri, NULL, &r);) {
++        if (js_type(r) != JS_OBJ || !rule_is_packet_rule(r)) continue;
+         rule_t *rule = &p->rules[p->nrules];
+         rule->src_first = p->nsrc;
+         rule->dst_first = p->ndst;
+         rule->src6_first = p->nsrc6;
+         rule->dst6_first = p->ndst6;
+-        const cJSON *e;
+-        cJSON_ArrayForEach(e, cJSON_GetObjectItemCaseSensitive(r, "SrcIPs")) {
+-            int f = cJSON_IsString(e) ? parse_pattern(e->valuestring, &t4, &t6) : 0;
++        for (ei = js_iter_begin(js_get(r, "SrcIPs")); js_next(&ei, NULL, &e);) {
++            int f = pattern_of(e, &t4, &t6);
+             if ((f & 1) && p->nsrc < nsrc) p->src[p->nsrc++] = t4;
+             if ((f & 2) && p->nsrc6 < nsrc6) p->src6[p->nsrc6++] = t6;
+         }
+-        cJSON_ArrayForEach(e, cJSON_GetObjectItemCaseSensitive(r, "DstPorts")) {
+-            const cJSON *ip = cJSON_GetObjectItemCaseSensitive(e, "IP");
+-            int f = cJSON_IsString(ip) ? parse_pattern(ip->valuestring, &t4, &t6) : 0;
++        for (ei = js_iter_begin(js_get(r, "DstPorts")); js_next(&ei, NULL, &e);) {
++            int f = pattern_of(js_get(e, "IP"), &t4, &t6);
+             if (!f) continue;
+             uint16_t lo = 0, hi = 65535;
+-            const cJSON *ports = cJSON_GetObjectItemCaseSensitive(e, "Ports");
+-            if (cJSON_IsObject(ports)) {
+-                const cJSON *f = cJSON_GetObjectItemCaseSensitive(ports, "First");
+-                const cJSON *l = cJSON_GetObjectItemCaseSensitive(ports, "Last");
+-                double fv = cJSON_IsNumber(f) ? f->valuedouble : 0;
+-                double lv = cJSON_IsNumber(l) ? l->valuedouble : 65535;
++            js_val ports = js_get(e, "Ports");
++            if (js_type(ports) == JS_OBJ) {   /* ports are integers (a fraction counts as absent) */
++                int64_t fv, lv;
++                if (!js_int(js_get(ports, "First"), &fv)) fv = 0;
++                if (!js_int(js_get(ports, "Last"), &lv)) lv = 65535;
+                 if (fv < 0) fv = 0;
+                 if (lv > 65535) lv = 65535;
+                 if (lv < fv) continue;               /* empty range: matches nothing */
+@@ -302,10 +305,10 @@ static policy_t *policy_parse(const cJSON *rules) {
+         rule->dst_count = p->ndst - rule->dst_first;
+         rule->src6_count = p->nsrc6 - rule->src6_first;
+         rule->dst6_count = p->ndst6 - rule->dst6_first;
+-        cJSON_ArrayForEach(e, cJSON_GetObjectItemCaseSensitive(r, "IPProto")) {
+-            if (cJSON_IsNumber(e) && e->valuedouble >= 0 && e->valuedouble <= 255 &&
+-                rule->nprotos < MAX_PROTOS) {
+-                rule->protos[rule->nprotos++] = (uint8_t)e->valuedouble;
++        for (ei = js_iter_begin(js_get(r, "IPProto")); js_next(&ei, NULL, &e);) {
++            int64_t proto;
++            if (js_int(e, &proto) && proto >= 0 && proto <= 255 && rule->nprotos < MAX_PROTOS) {
++                rule->protos[rule->nprotos++] = (uint8_t)proto;
+             }
+         }
+         p->nrules++;
+@@ -402,7 +405,7 @@ void ml_filter_set_local(uint32_t self_ip, const ml_route_t *routes, int n) {
+  * no new inbound traffic: keeping the previous rules could keep access the
+  * update was meant to remove, and with no previous rules the device would
+  * stay open. */
+-static policy_t *policy_parse_or_deny(const cJSON *rules, const char *name) {
++static policy_t *policy_parse_or_deny(js_val rules, const char *name) {
+     policy_t *pol = policy_parse(rules);
+     if (!pol) {
+         F_LOGE("Packet filter set \"%s\" rejected (invalid or more than %d entries): "
+@@ -412,16 +415,16 @@ static policy_t *policy_parse_or_deny(const cJSON *rules, const char *name) {
+     return pol;
+ }
+ 
+-bool ml_filter_update_from_map(const cJSON *map) {
+-    if (!map || s_mode == ML_FILTER_MODE_OFF) return false;
+-    const cJSON *single = cJSON_GetObjectItemCaseSensitive(map, "PacketFilter");
+-    const cJSON *multi = cJSON_GetObjectItemCaseSensitive(map, "PacketFilters");
++bool ml_filter_update_from_map(js_val map) {
++    if (!map.p || s_mode == ML_FILTER_MODE_OFF) return false;
++    js_val single = js_get(map, "PacketFilter");
++    js_val multi = js_get(map, "PacketFilters");
+     bool changed = false;
+ 
+-    if (cJSON_IsObject(multi)) {
++    if (js_type(multi) == JS_OBJ) {
+         /* tailcfg: the key "*" clears all earlier sets (including "base")
+          * before the other keys of this update are applied. */
+-        if (cJSON_GetObjectItemCaseSensitive(multi, "*")) {
++        if (js_get(multi, "*").p) {
+             FLT_LOCK();
+             for (int i = 0; i < MAX_SETS; i++) {
+                 policy_free(s_sets[i].pol);
+@@ -431,19 +434,21 @@ bool ml_filter_update_from_map(const cJSON *map) {
+             FLT_UNLOCK();
+             changed = true;
+         }
+-        const cJSON *e;
+-        cJSON_ArrayForEach(e, multi) {
+-            if (!e->string || strcmp(e->string, "*") == 0) continue;
+-            if (cJSON_IsNull(e)) {
+-                FLT_LOCK(); set_replace_locked(e->string, NULL); FLT_UNLOCK();
++        js_iter it = js_iter_begin(multi);
++        js_val k, e;
++        while (js_next(&it, &k, &e)) {
++            char name[128];   /* set names compare by their first 63 bytes */
++            if (js_str(k, name, sizeof name) < 0 || strcmp(name, "*") == 0) continue;
++            if (js_type(e) == JS_NULL) {
++                FLT_LOCK(); set_replace_locked(name, NULL); FLT_UNLOCK();
+                 changed = true;
+                 continue;
+             }
+-            policy_t *pol = policy_parse_or_deny(e, e->string);
+-            FLT_LOCK(); set_replace_locked(e->string, pol); s_configured = true; FLT_UNLOCK();
++            policy_t *pol = policy_parse_or_deny(e, name);
++            FLT_LOCK(); set_replace_locked(name, pol); s_configured = true; FLT_UNLOCK();
+             changed = true;
+         }
+-    } else if (cJSON_IsArray(single)) {
++    } else if (js_type(single) == JS_ARR) {
+         /* JSON null or absent: unchanged. */
+         policy_t *pol = policy_parse_or_deny(single, "base");
+         FLT_LOCK(); set_replace_locked("base", pol); s_configured = true; FLT_UNLOCK();
