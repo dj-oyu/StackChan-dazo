@@ -144,6 +144,9 @@ static void on_event(void *, esp_event_base_t base, int32_t id, void *data) {
     if (base == WIFI_EVENT && id == WIFI_EVENT_STA_START) {
         esp_wifi_connect();
     } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
+        static uint8_t s_reason;   // 理由が変わったときだけ出す（つなぎ直しはすぐくり返すので）
+        uint8_t r = ((wifi_event_sta_disconnected_t *)data)->reason;
+        if (r != s_reason) ESP_LOGW(TAG, "Wi-Fi につながらない（reason=%u）", (unsigned)(s_reason = r));
         if (s_up) post(SC_EV_WIFI_DOWN);   // 下の層から順に落ちる（tailnet・遠隔操作も消える）
         s_up = false;
         esp_wifi_connect();
