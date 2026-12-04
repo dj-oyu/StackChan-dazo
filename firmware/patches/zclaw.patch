@@ -102,18 +102,39 @@ index d69c2ab..4a8cb8b 100644
  bool llm_is_stub_mode(void);
  
 diff --git a/main/telegram.c b/main/telegram.c
-index 38e7d46..81dd8a7 100644
+index 38e7d46..a7b30fd 100644
 --- a/main/telegram.c
 +++ b/main/telegram.c
-@@ -17,6 +17,7 @@
- #include "cJSON.h"
+@@ -14,9 +14,12 @@
+ #include "esp_http_client.h"
+ #include "esp_log.h"
+ #include "esp_crt_bundle.h"
+-#include "cJSON.h"
++#include "tg_json.h"   // JSON is read and written with jscan (StackChan)
++#include "esp_heap_caps.h"
++#include <stddef.h>
  #include "freertos/FreeRTOS.h"
  #include "freertos/task.h"
 +#include "freertos/idf_additions.h"
  #include "freertos/queue.h"
  #include "esp_timer.h"
  #include <string.h>
-@@ -31,7 +32,7 @@ static QueueHandle_t s_input_queue;
+@@ -25,13 +28,22 @@
+ #include <stdint.h>
+ #include <limits.h>
+ 
++// Response buffers are 16-byte aligned for jscan (buf is the first member and a multiple of 16 bytes).
++_Static_assert(offsetof(telegram_http_ctx_t, buf) == 0 && sizeof(((telegram_http_ctx_t *)0)->buf) % 16 == 0,
++               "jscan reads ctx->buf in aligned 16-byte blocks");
++static telegram_http_ctx_t *tg_ctx_alloc(void)
++{
++    telegram_http_ctx_t *c = heap_caps_aligned_calloc(16, 1, sizeof(*c), MALLOC_CAP_SPIRAM);
++    return c ? c : heap_caps_aligned_calloc(16, 1, sizeof(*c), MALLOC_CAP_8BIT);
++}
++
+ static const char *TAG = "telegram";
+ 
+ static QueueHandle_t s_input_queue;
  static QueueHandle_t s_output_queue;
  static char s_bot_token[64] = {0};
  static int64_t s_last_update_id = 0;
@@ -122,7 +143,7 @@ index 38e7d46..81dd8a7 100644
  static uint32_t s_stale_only_poll_streak = 0;
  static uint32_t s_poll_sequence = 0;
  static int64_t s_last_stale_resync_us = 0;
-@@ -43,7 +44,7 @@ static int s_consecutive_failures = 0;
+@@ -43,7 +55,7 @@ static int s_consecutive_failures = 0;
  #define BACKOFF_BASE_MS     5000    // 5 seconds
  #define BACKOFF_MAX_MS      300000  // 5 minutes
  #define BACKOFF_MULTIPLIER  2
@@ -131,22 +152,163 @@ index 38e7d46..81dd8a7 100644
  
  static esp_err_t telegram_flush_pending_updates(void);
  
-@@ -550,6 +551,14 @@ static esp_err_t telegram_poll(void)
+@@ -221,20 +233,11 @@ static esp_err_t telegram_send_to_chat(int64_t chat_id, const char *text)
+     char url[256];
+     build_url(url, sizeof(url), "sendMessage");
+ 
+-    // Build JSON body
+-    cJSON *root = cJSON_CreateObject();
+-    if (!root) {
+-        return ESP_ERR_NO_MEM;
+-    }
+-    if (!cJSON_AddNumberToObject(root, "chat_id", (double)chat_id) ||
+-        !cJSON_AddStringToObject(root, "text", text)) {
+-        cJSON_Delete(root);
+-        return ESP_ERR_NO_MEM;
+-    }
+-    char *body = cJSON_PrintUnformatted(root);
+-    cJSON_Delete(root);
+-
+-    if (!body) {
++    // Build JSON body: count the length first, then write into an exact-size buffer
++    int32_t body_len = tg_send_body(NULL, 0, chat_id, text);
++    char *body = body_len < 0 ? NULL : malloc((size_t)body_len + 1);
++    if (!body || tg_send_body(body, (size_t)body_len + 1, chat_id, text) < 0) {
++        free(body);
+         return ESP_ERR_NO_MEM;
+     }
+ 
+@@ -247,7 +250,7 @@ static esp_err_t telegram_send_to_chat(int64_t chat_id, const char *text)
+         return ESP_ERR_TIMEOUT;
+     }
+ 
+-    ctx = calloc(1, sizeof(*ctx));
++    ctx = tg_ctx_alloc();
+     if (!ctx) {
+         http_gate_release();
+         free(body);
+@@ -355,7 +358,7 @@ static esp_err_t telegram_poll(void)
+     snprintf(url, sizeof(url), "%s%s/getUpdates?timeout=%d&limit=1&offset=%s",
+              TELEGRAM_API_URL, s_bot_token, poll_timeout_s, offset_buf);
+ 
+-    ctx = calloc(1, sizeof(*ctx));
++    ctx = tg_ctx_alloc();
+     if (!ctx) {
+         telegram_http_diag_capture_snapshot(&snapshot_after);
+         telegram_http_diag_log("getUpdates", NULL, ESP_ERR_NO_MEM, -1, started_us, 0, 0, 0, 0,
+@@ -435,8 +438,9 @@ static esp_err_t telegram_poll(void)
+     }
+ 
+     // Parse response
+-    cJSON *root = cJSON_Parse(ctx->buf);
+-    if (!root) {
++    js_iter updates;
++    tg_updates_t parsed = tg_updates_begin(ctx->buf, ctx->len, &updates);
++    if (parsed == TG_BAD) {
+         ESP_LOGE(TAG, "Failed to parse response");
+         telegram_http_diag_capture_snapshot(&snapshot_after);
+         telegram_http_diag_log("getUpdates", NULL, ESP_ERR_INVALID_RESPONSE, status, started_us,
+@@ -445,19 +449,16 @@ static esp_err_t telegram_poll(void)
+         return ESP_FAIL;
+     }
+ 
+-    cJSON *ok = cJSON_GetObjectItem(root, "ok");
+-    if (!ok || !cJSON_IsTrue(ok)) {
++    if (parsed == TG_NOT_OK) {
+         ESP_LOGE(TAG, "API returned not ok");
+         telegram_http_diag_capture_snapshot(&snapshot_after);
+         telegram_http_diag_log("getUpdates", NULL, ESP_FAIL, status, started_us, ctx->len,
+                                0, 0, 0, poll_seq, &snapshot_before, &snapshot_after);
+-        cJSON_Delete(root);
+         free(ctx);
+         return ESP_FAIL;
+     }
+ 
+-    cJSON *result = cJSON_GetObjectItem(root, "result");
+-    if (!result || !cJSON_IsArray(result)) {
++    if (parsed == TG_EMPTY) {
+         if (s_stale_only_poll_streak > 0) {
+             ESP_LOGI(TAG, "Stale-only poll streak cleared at %u (empty result)",
+                      (unsigned)s_stale_only_poll_streak);
+@@ -466,24 +467,21 @@ static esp_err_t telegram_poll(void)
+         telegram_http_diag_capture_snapshot(&snapshot_after);
+         telegram_http_diag_log("getUpdates", NULL, ESP_OK, status, started_us, ctx->len,
+                                0, 0, 0, poll_seq, &snapshot_before, &snapshot_after);
+-        cJSON_Delete(root);
+         free(ctx);
+         return ESP_OK;  // No updates, that's fine
+     }
+ 
+-    cJSON *update;
+-    cJSON_ArrayForEach(update, result) {
+-        cJSON *update_id = cJSON_GetObjectItem(update, "update_id");
++    tg_update_t update;
++    while (tg_updates_next(&updates, &update)) {
+         int64_t incoming_update_id = -1;
+         result_count++;
+-        if (!update_id || !cJSON_IsNumber(update_id)) {
+-            ESP_LOGW(TAG, "Skipping update without numeric update_id");
++        if (!update.has_id) {
++            ESP_LOGW(TAG, "Skipping update without integer update_id");
+             continue;
+         }
+ 
+-        // Note: cJSON stores numbers as double (53-bit precision).
+-        // Telegram update IDs fit safely within this range.
+-        incoming_update_id = (int64_t)update_id->valuedouble;
++        // jscan reads integers as int64 directly (no double, no precision loss).
++        incoming_update_id = update.update_id;
+         if (incoming_update_id <= s_last_update_id) {
+             stale_count++;
+             char incoming_buf[24];
+@@ -502,23 +500,10 @@ static esp_err_t telegram_poll(void)
+         s_last_update_id = incoming_update_id;
+         accepted_count++;
+ 
+-        cJSON *message = cJSON_GetObjectItem(update, "message");
+-        if (!message) continue;
+-
+-        cJSON *chat = cJSON_GetObjectItem(message, "chat");
+-        cJSON *text = cJSON_GetObjectItem(message, "text");
+-
+-        if (chat && text && cJSON_IsString(text)) {
+-            cJSON *chat_id = cJSON_GetObjectItem(chat, "id");
+-            if (chat_id && cJSON_IsNumber(chat_id)) {
+-                // Note: cJSON stores numbers as double (53-bit precision)
+-                // Telegram chat IDs fit within this range
+-                int64_t incoming_chat_id = (int64_t)chat_id->valuedouble;
+-
+-                // Sanity check for precision loss (chat IDs > 2^53)
+-                if (chat_id->valuedouble > 9007199254740992.0) {
+-                    ESP_LOGW(TAG, "Chat ID may have precision loss");
+-                }
++        // message.text is a string and message.chat.id an integer
++        if (update.has_text) {
++            {
++                int64_t incoming_chat_id = update.chat_id;
+ 
+                 // Require explicit allowlist configuration.
+                 if (!telegram_targets_has_any()) {
+@@ -548,8 +533,8 @@ static esp_err_t telegram_poll(void)
+ 
+                 // Push message to input queue
                  channel_msg_t msg;
-                 strncpy(msg.text, text->valuestring, CHANNEL_RX_BUF_SIZE - 1);
-                 msg.text[CHANNEL_RX_BUF_SIZE - 1] = '\0';
-+                size_t n = strlen(msg.text);
-+                if (text->valuestring[n] != '\0') {
-+                    // Cut at a UTF-8 character boundary
-+                    while (n > 0 && ((unsigned char)text->valuestring[n] & 0xC0) == 0x80) {
-+                        n--;
-+                    }
-+                    msg.text[n] = '\0';
-+                }
+-                strncpy(msg.text, text->valuestring, CHANNEL_RX_BUF_SIZE - 1);
+-                msg.text[CHANNEL_RX_BUF_SIZE - 1] = '\0';
++                // Unescape into msg.text; jscan cuts at a UTF-8 character boundary
++                js_str(update.text, msg.text, sizeof(msg.text));
                  msg.source = MSG_SOURCE_TELEGRAM;
                  msg.chat_id = incoming_chat_id;
  
-@@ -613,13 +622,13 @@ static void telegram_send_task(void *arg)
+@@ -603,7 +588,6 @@ static esp_err_t telegram_poll(void)
+                            result_count, stale_count, accepted_count, poll_seq,
+                            &snapshot_before, &snapshot_after);
+ 
+-    cJSON_Delete(root);
+     free(ctx);
+     return ESP_OK;
+ }
+@@ -613,13 +597,13 @@ static void telegram_send_task(void *arg)
  {
      (void)arg;
      while (1) {
@@ -163,7 +325,16 @@ index 38e7d46..81dd8a7 100644
          }
      }
  }
-@@ -749,6 +758,8 @@ static void telegram_poll_task(void *arg)
+@@ -642,7 +626,7 @@ static esp_err_t telegram_flush_pending_updates(void)
+     snprintf(url, sizeof(url), "%s%s/getUpdates?timeout=0&limit=1&offset=-1",
+              TELEGRAM_API_URL, s_bot_token);
+ 
+-    ctx = calloc(1, sizeof(*ctx));
++    ctx = tg_ctx_alloc();
+     if (!ctx) {
+         telegram_http_diag_capture_snapshot(&snapshot_after);
+         telegram_http_diag_log("flush getUpdates", NULL, ESP_ERR_NO_MEM, -1, started_us, 0,
+@@ -749,6 +733,8 @@ static void telegram_poll_task(void *arg)
              esp_err_t err = telegram_poll();
              if (err != ESP_OK) {
                  s_consecutive_failures++;
@@ -172,7 +343,7 @@ index 38e7d46..81dd8a7 100644
                  int backoff_ms = get_backoff_delay_ms();
                  ESP_LOGW(TAG, "Poll failed (%d consecutive), backoff %dms",
                           s_consecutive_failures, backoff_ms);
-@@ -757,6 +768,7 @@ static void telegram_poll_task(void *arg)
+@@ -757,6 +743,7 @@ static void telegram_poll_task(void *arg)
                  // Success - reset backoff
                  if (s_consecutive_failures > 0) {
                      ESP_LOGI(TAG, "Poll recovered after %d failures", s_consecutive_failures);
@@ -180,7 +351,7 @@ index 38e7d46..81dd8a7 100644
                      s_consecutive_failures = 0;
                  }
              }
-@@ -772,7 +784,7 @@ static void telegram_poll_task(void *arg)
+@@ -772,7 +759,7 @@ static void telegram_poll_task(void *arg)
  
  esp_err_t telegram_start(QueueHandle_t input_queue, QueueHandle_t output_queue)
  {
@@ -189,7 +360,7 @@ index 38e7d46..81dd8a7 100644
          ESP_LOGE(TAG, "Invalid queues for Telegram startup");
          return ESP_ERR_INVALID_ARG;
      }
-@@ -786,17 +798,25 @@ esp_err_t telegram_start(QueueHandle_t input_queue, QueueHandle_t output_queue)
+@@ -786,17 +773,25 @@ esp_err_t telegram_start(QueueHandle_t input_queue, QueueHandle_t output_queue)
          ESP_LOGW(TAG, "Proceeding without startup flush; pending updates may replay");
      }
  

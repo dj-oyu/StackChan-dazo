@@ -53,6 +53,15 @@ pids+=("$!:chat")
  zig c++ -std=c++17 -O1 -g -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-trap=undefined -I"$jscan/include" -I"$cjson"    "$here/jscan_test.cpp" "$out/j_jscan.o" "$out/j_jscan_cls.o" "$out/j_cjson.o" -o "$out/jscan_test.exe" && "$out/jscan_test.exe") >"$log/jscan.txt" 2>&1 &
 pids+=("$!:jscan")
 
+# Telegram の JSON（zclaw の telegram.c から呼ぶ tg_json）。cJSON を答え合わせの相手にする
+zc="$next/components/zclaw"
+(zig cc -O1 -I"$cjson" -c "$cjson/cJSON.c" -o "$out/t_cjson.o" &&
+ for c in jscan jscan_cls; do zig cc -std=c11 -O1 -I"$jscan/include" -c "$jscan/$c.c" -o "$out/t_$c.o" || exit 1; done &&
+ zig cc -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-trap=undefined -I"$jscan/include" -c "$zc/tg_json.c" -o "$out/tg_json.o" &&
+ zig c++ -std=c++17 -O1 -g -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-trap=undefined -I"$zc" -I"$cjson" -I"$jscan/include" \
+   "$here/tg_test.cpp" "$out/tg_json.o" "$out/t_cjson.o" "$out/t_jscan.o" "$out/t_jscan_cls.o" -o "$out/tg_test.exe" && "$out/tg_test.exe") >"$log/tg.txt" 2>&1 &
+pids+=("$!:tg")
+
 # 指の動きからイベントを決める処理（キーボード・設定画面）
 (zig cc -std=c11 -O1 -I"$core/include" -c "$core/sc_core.c" -o "$out/t_core.o" && zig cc -std=c11 -O1 -I"$core/include" -c "$core/kbd.c" -o "$out/t_kbd.o" &&
  zig c++ -std=c++17 -O1 -g -Wall -Wextra -Werror -I"$next/main" -I"$core/include" "$next/main/apps/touch.cpp" "$here/touch_test.cpp" "$out/t_core.o" "$out/t_kbd.o" -o "$out/touch_test.exe" && "$out/touch_test.exe") >"$log/touch.txt" 2>&1 &

@@ -278,7 +278,7 @@ void brain_tick(const sc_world_t *w) {
 
 void brain_init(const BrainPorts &ports) {
     s_ports = ports;
-    cJSON_Hooks hooks = {psram_alloc, free};   // telegram.c の cJSON も PSRAM を使う
+    cJSON_Hooks hooks = {psram_alloc, free};   // microlink の cJSON も PSRAM を使う（microlink を置き換えたら消す）
     cJSON_InitHooks(&hooks);
     zclaw_init();
     char *chat = aligned_alloc16(kChatMax), *text = (char *)psram_alloc(kTextMax);
