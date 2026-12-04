@@ -33,8 +33,8 @@
       "max_files": 5
     },
     "firmware/test/host": {
-      "max_lines": 1625,
-      "max_files": 10
+      "max_lines": 1700,
+      "max_files": 11
     },
     "firmware/tools/harness": {
       "max_lines": 400,
@@ -45,8 +45,8 @@
       "max_files": 2
     },
     "firmware/next/main": {
-      "max_lines": 3745,
-      "max_files": 34
+      "max_lines": 3980,
+      "max_files": 37
     },
     "firmware/next/components/zclaw": {
       "max_lines": 160,
@@ -173,6 +173,7 @@
     "2026-12-03: 外から通知が 1 つ届く遷移 noticeIn（C は SC_EV_NOTICE）を足した（ユーザーの希望: コンソールの say から、文を積む → drainQueue → Announce → announceEnd の流れを実機で回す。将来は cron の知らせにも使う）。中身は「喋る」ツールと同じ noticeArrive で、電源が切れている間だけ届かない。シミュレーターの 1 歩にも入れ、ランダムなトレースでも Announce に届くようにした。遷移の上限 77 → 78。行数の上限は変えていない",
     "2026-12-03: 読み上げの合成の作業領域（116 KB）を内蔵 RAM に置いた（ユーザーの希望: 合成を音より速く。PSRAM では xRT 1.4、今は 0.7〜0.85）。内蔵が足りず Wi-Fi のパケットごとの確保が失敗し続けたので、Wi-Fi の送信を固定のプールにし（sdkconfig）、よそのタスクのスタックを PSRAM に置く xTaskCreatePinnedToCore の差し替え（net.cpp +15 行）を足した。合成の準備は起動時に済ませる（tts.cpp）。コンソールの say は仕様を通す（外から届いた通知 noticeIn として積み、drainQueue → Announce → announceEnd。main.cpp の speak_tick。合成中はエージェントが進まない）。確保の失敗の大きさと種類もログに出す。next/main 3550 行、main.cpp 上限 420 行。say の文を 512 バイトで切るときは字の頭で切る",
     "2026-12-03: カメラの内蔵 RAM（DVP の DMA バッファー・記述子、JPEG の符号器。約 29 KB）を、つけている間だけ読み上げの作業領域から借りる（ユーザーの希望: カメラ一式をアリーナから貸す）。待機中の内蔵の空き 22 KB → 49 KB。確保と解放の関数を --wrap で差し替えて、借りているタスクの 1 KB 以上の確保を作業領域から切り出す devices/arena.cpp（+1 ファイル・約 115 行）と、映像をつけるとき・消すときに作り直す camera_start / camera_stop（cores3.cpp 上限 470 行）。作り直すと esp_cam_sensor 2.7.0 の DVP の制御器が、キューを作る前に VSYNC の割り込みを有効にして落ちるので、ドライバーを repos.json で取ってきてパッチ（patches/esp_cam_sensor.patch。キューを先に作る）を当てたコピーに差し替えた（数えない）。next/main 3705 行・34 ファイル",
-    "2026-12-03: Claude の返事（文字）は、宛先に届けたうえで全部読み上げる（ユーザーの方針: 喋るツールは遅れが出るだけなので作らない。読み上げの都合と、耳で分かる書き方は、システムプロンプトで指示する）。仕様は finish で、返事のあったターン（声の会話を除く）を noticeArrive で積むだけ（遷移は増やしていない）。brain.cpp は、仕様が積んだときだけ返事を読み上げに渡す。chat.cpp のシステムプロンプトに書き方の決まりを足した（+14 行）。使わなくなった「喋る」ツール（ToolKind の Speak、C の SC_K_SPEAK）は仕様からも消した（ユーザー: 要らない）。上限は stackchan.qnt 1195、sc_core.c 710 行"
+    "2026-12-03: Claude の返事（文字）は、宛先に届けたうえで全部読み上げる（ユーザーの方針: 喋るツールは遅れが出るだけなので作らない。読み上げの都合と、耳で分かる書き方は、システムプロンプトで指示する）。仕様は finish で、返事のあったターン（声の会話を除く）を noticeArrive で積むだけ（遷移は増やしていない）。brain.cpp は、仕様が積んだときだけ返事を読み上げに渡す。chat.cpp のシステムプロンプトに書き方の決まりを足した（+14 行）。使わなくなった「喋る」ツール（ToolKind の Speak、C の SC_K_SPEAK）は仕様からも消した（ユーザー: 要らない）。上限は stackchan.qnt 1195、sc_core.c 710 行",
+    "2026-12-04: 外につなぐ文字の液晶（LCD1602 + PCF8574、PORT.A）に返事の読みを半角カナで流す（ユーザーの希望）。devices/charlcd.cpp（I2C と流すタスク）・devices/marquee（字の番号への変換と輪。PC のテスト marquee_test.cpp）と、tts.cpp で辞書の読みを取り出す部分。仕様の状態は増やさない（表示だけ）"
   ]
 }

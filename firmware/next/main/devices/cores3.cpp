@@ -417,6 +417,7 @@ void devices_init() {
     camera_init();
     body_init();
     servo_init();
+    charlcd_init();
     backlight(80);
 }
 

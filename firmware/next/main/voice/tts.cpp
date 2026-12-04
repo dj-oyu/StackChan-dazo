@@ -150,6 +150,36 @@ float voice_level() {
     return s_level[(uint32_t)pos / SAAN_HOP % (kRing / SAAN_HOP)] / 255.0f;
 }
 
+// 1 文の読み（カタカナ）を、外の文字の液晶に流す。辞書の「読み」の列（9 列目）を並べ、読みのない語は表層のまま。
+// 辞書は展開の置き場を 1 つ共有しているので、引くのは合成のタスクだけ（漢字の経路の作業領域も、ここでは空いている）
+EXT_RAM_BSS_ATTR static uint8_t s_key[SAAN_KANJI_KEY_MAX];
+EXT_RAM_BSS_ATTR static jdict_token_t s_tok[SAAN_KANJI_MAX_INPUT_TOK];
+EXT_RAM_BSS_ATTR static char s_read[1024];
+static void show_reading(const char *s, size_t n) {
+    size_t kn = sizeof s_key, o = 0;
+    if (jdict_encode_key(&s_dict, (const uint8_t *)s, n, s_key, &kn) != 0) return;
+    int nt = jdict_analyze(&s_dict, s_key, kn, s_karena, kArena, s_tok, SAAN_KANJI_MAX_INPUT_TOK);
+    for (int i = 0; i < nt; i++) {
+        char surf[128], feat[320];
+        if (jdict_key_to_utf8(&s_dict, s_key, s_tok[i].begin, s_tok[i].end, surf, sizeof surf) < 0) continue;
+        bool unk = s_tok[i].entry & JDICT_UNKNOWN_FLAG;
+        int r = unk ? jdict_unk_guess(&s_dict, s_tok[i].entry, surf, feat, sizeof feat)
+                    : jdict_entry_feature(&s_dict, s_tok[i].entry, surf, feat, sizeof feat);
+        const char *w = surf;
+        size_t wn = strlen(surf);
+        if (r >= 0) {   // 表層,品詞,細分類1,細分類2,細分類3,活用型,活用形,原形,読み,…
+            const char *f = feat;
+            for (int col = 0; col < 8 && f; col++) f = strchr(f, ','), f = f ? f + 1 : nullptr;
+            const char *e = f ? strchr(f, ',') : nullptr;
+            if (f && e && e > f && !(e - f == 1 && *f == '*')) w = f, wn = e - f;
+        }
+        if (o + wn >= sizeof s_read) break;
+        memcpy(s_read + o, w, wn), o += wn;
+    }
+    s_read[o] = '\0';
+    devices_marquee(s_read);
+}
+
 // 1 文を合成して鳴らす。長すぎれば false（区切り直す）
 static bool speak_piece(const char *s, size_t n) {
     int32_t n_ids = 0;
@@ -160,6 +190,7 @@ static bool speak_piece(const char *s, size_t n) {
         ESP_LOGW(TAG, "読めない（%s）: %.*s", saan_kanji_strerror(k), (int)n, s);
         return true;
     }
+    show_reading(s, n);
     saan_arena a;
     saan_arena_init(&a, s_arena, s_arena_n);
     saan_stream st;

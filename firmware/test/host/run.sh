@@ -53,6 +53,10 @@ pids+=("$!:touch")
 (zig c++ -std=c++17 -O1 -g -Wall -Wextra -Werror -I"$next/main" "$next/main/apps/log.cpp" "$here/log_test.cpp" -o "$out/log_test.exe" && "$out/log_test.exe") >"$log/log.txt" 2>&1 &
 pids+=("$!:log")
 
+# 文字の液晶（LCD1602）に流す文字列
+(zig c++ -std=c++17 -O1 -g -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-trap=undefined -I"$next/main" "$next/main/devices/marquee.cpp" "$here/marquee_test.cpp" -o "$out/marquee_test.exe" && "$out/marquee_test.exe") >"$log/marquee.txt" 2>&1 &
+pids+=("$!:marquee")
+
 # かな漢字変換の辞書引き。小さなテスト用の辞書を skk_prep.py で作って引く
 skk="$next/skk/components/skk_core"
 [ -f "$skk/skk_dict.c" ] && [ -f "$next/skk_prep/tools/skk_prep.py" ] || { echo "skk がない。firmware で python fetch_repos.py next/skk next/skk_prep を実行する"; exit 1; }

@@ -38,6 +38,10 @@ const uint8_t *devices_dict(size_t *bytes);
 // DMA に空きができるまで待つ。DMA には kSpeakerQueue サンプルまでたまる（送ったものが鳴るまでの遅れ）
 static constexpr int kSpeakerQueue = 4 * 512;
 void devices_play(int rate, const int16_t *pcm, size_t n);
+// 外につなぐ文字の液晶（LCD1602。devices/charlcd.cpp。実機だけ）。utf8 を液晶で出せる字（半角カナと英数字）にして、下の段に流す。
+// つないでいなければ何もしない。charlcd_init は devices_init が呼ぶ
+void charlcd_init();
+void devices_marquee(const char *utf8);
 // タッチ（1 本目の指だけ）。触れた・動いた・離したときの記録を古い順に 1 つ返す。なければ false。t は esp_timer の時刻
 struct TouchSample { bool down; int16_t x, y; int64_t t; };
 bool devices_touch(TouchSample *out);

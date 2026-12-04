@@ -5,7 +5,7 @@ if(CONFIG_SC_BOARD_QEMU)
     list(APPEND srcs "devices/qemu.cpp")
 else()
     list(APPEND srcs "devices/cores3.cpp" "net/net.cpp" "net/web.cpp" "net/tg.cpp" "net/tailnet.cpp"
-         "brain/brain.cpp" "brain/chat.cpp" "dict.cpp" "voice/tts.cpp" "devices/arena.cpp")
+         "brain/brain.cpp" "brain/chat.cpp" "dict.cpp" "voice/tts.cpp" "devices/arena.cpp" "devices/charlcd.cpp" "devices/marquee.cpp")
 endif()
 idf_component_register(
     SRCS ${srcs}
