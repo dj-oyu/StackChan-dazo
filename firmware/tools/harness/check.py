@@ -59,7 +59,8 @@ def code_files(area):
     if not d.exists():
         # "firmware/main/mode" のように、ファイル名の頭で指すこともある
         return sorted(p for p in d.parent.glob(d.name + "*") if p.suffix in CODE_EXT) if d.parent.exists() else []
-    return sorted(p for p in d.rglob("*") if p.is_file() and p.suffix in CODE_EXT | {".py", ".sh", ".ps1", ".qnt"})
+    return sorted(p for p in d.rglob("*") if p.is_file() and p.suffix in CODE_EXT | {".py", ".sh", ".ps1", ".qnt"}
+                  and "build" not in p.relative_to(d).parts)   # テストが組むときの写し（test/host/build。Git に入れない）は数えない
 
 
 spec = strip_qnt_comments(read(SPEC))
