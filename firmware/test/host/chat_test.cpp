@@ -12,11 +12,26 @@ static const char *motion_name(int i) {
     static const char *NAMES[] = {"nod", "shake"};
     return i < 2 ? NAMES[i] : nullptr;
 }
-static std::string request(const Chat &c) {
-    char *s = chat_request(c, "test-model");
-    std::string r = s;
-    cJSON_free(s);
-    return r;
+// 会話の置き場と、返事の置き場。どちらも 16 バイトに揃える（jscan の 4.7）
+alignas(16) static char s_buf[256 * 1024], s_body[64 * 1024], s_text[4096];
+static void init(Chat &c, size_t cap = sizeof s_buf, size_t text_cap = sizeof s_text) {
+    chat_init(c, motion_name, "test-model", s_buf, cap, s_text, text_cap);
+}
+// 送るもの。毎回 cJSON で読めることも確かめる（足りなければ空）
+static std::string request(Chat &c) {
+    const char *s = chat_request(c);
+    if (!s) return "";
+    cJSON *j = cJSON_Parse(s);
+    CHECK(j != nullptr);
+    cJSON_Delete(j);
+    return s;
+}
+// 返事を、揃った置き場に置いて渡す。後ろは紛らわしい字で埋め、長さだけで読むことを確かめる
+static sc_llm_kind_t accept(Chat &c, int status, const char *body) {
+    size_t n = strlen(body);
+    memset(s_body, '"', sizeof s_body);
+    memcpy(s_body, body, n);
+    return chat_accept(c, status, s_body, n);
 }
 static bool has(const std::string &s, const char *part) { return s.find(part) != std::string::npos; }
 static int count(const std::string &s, const char *part) {
@@ -40,7 +55,8 @@ static std::string tool(const char *name, const char *input) {
 int main() {
     // 送るもの: モデル・ツールと動きの名前・フォールバック。受け付けない引数は送らない
     {
-        Chat c = {motion_name};
+        Chat c;
+        init(c);
         chat_begin(c, "首を振って \"ね\"", true);
         std::string r = request(c);
         cJSON *j = cJSON_Parse(r.c_str());
@@ -56,20 +72,21 @@ int main() {
 
         // ツール: content は、thinking も fallback も含めて、そのまま送り返す。前に送った部分は変わらない
         std::string prefix = r.substr(0, r.rfind(']'));
-        CHECK(chat_accept(c, 200, TOOL) == SC_R_TOOLS);
+        CHECK(accept(c, 200, TOOL) == SC_R_TOOLS);
         CHECK(c.calls == 1 && c.call[0].tool == CHAT_MOTION && c.call[0].value == 1);
         chat_result(c, 0, SC_TOK, "動いた");
         r = request(c);
         CHECK(r.compare(0, prefix.size(), prefix) == 0);
-        CHECK(has(r, R"({"type":"thinking","thinking":"","signature":"c2ln+/="},{"type":"fallback","from":{"model":"a"},"to":{"model":"b"}})"));
+        // 文字のまま写すので、ブロックの間の改行も残る（JSON としては同じ）
+        CHECK(has(r, R"({"type":"thinking","thinking":"","signature":"c2ln+/="},)") && has(r, R"({"type":"fallback","from":{"model":"a"},"to":{"model":"b"}},)"));
         CHECK(has(r, R"({"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"動いた"}]})"));
-        CHECK(chat_accept(c, 200, TEXT) == SC_R_TEXT);
+        CHECK(accept(c, 200, TEXT) == SC_R_TEXT);
         CHECK(c.text && strcmp(c.text, "こんにちは") == 0);
 
         // 次のターンは前の続き。失敗したターンは丸ごと消え、前の会話はそのまま残る
         std::string before = request(c);
         chat_begin(c, "もう一度", false);
-        CHECK(chat_accept(c, 200, TOOL) == SC_R_TOOLS);
+        CHECK(accept(c, 200, TOOL) == SC_R_TOOLS);
         chat_result(c, 0, SC_TBUSY, "今はできない");
         CHECK(has(request(c), "\"content\":\"今はできない\",\"is_error\":true"));
         chat_rollback(c);
@@ -81,9 +98,10 @@ int main() {
     }
     // 2 つ頼まれたら、結果は 1 つの user メッセージにまとめる。3 つ以上・なし・id なしは受け取らない
     {
-        Chat c = {motion_name};
+        Chat c;
+        init(c);
         chat_begin(c, "x", true);
-        CHECK(chat_accept(c, 200, R"({"stop_reason":"tool_use","content":[
+        CHECK(accept(c, 200, R"({"stop_reason":"tool_use","content":[
             {"type":"tool_use","id":"a","name":"robot_motion","input":{"motion":"nod"}},
             {"type":"tool_use","id":"b","name":"robot_motion","input":{"motion":"shake"}}]})") == SC_R_TOOLS);
         CHECK(c.calls == 2);
@@ -93,30 +111,31 @@ int main() {
         CHECK(count(r, "\"role\":\"user\"") == 2 && has(r, "\"tool_use_id\":\"a\"") && has(r, "\"tool_use_id\":\"b\""));
         std::string before = request(c);
         std::string call = R"({"type":"tool_use","id":"a","name":"robot_motion","input":{}})";
-        CHECK(chat_accept(c, 200, (R"({"stop_reason":"tool_use","content":[)" + call + "," + call + "," + call + "]}").c_str()) == SC_R_ERR_PARSE);
-        CHECK(chat_accept(c, 200, R"({"stop_reason":"tool_use","content":[]})") == SC_R_ERR_PARSE);
-        CHECK(chat_accept(c, 200, R"({"stop_reason":"tool_use","content":[{"type":"tool_use","name":"robot_motion","input":{}}]})") == SC_R_ERR_PARSE);
+        CHECK(accept(c, 200, (R"({"stop_reason":"tool_use","content":[)" + call + "," + call + "," + call + "]}").c_str()) == SC_R_ERR_PARSE);
+        CHECK(accept(c, 200, R"({"stop_reason":"tool_use","content":[]})") == SC_R_ERR_PARSE);
+        CHECK(accept(c, 200, R"({"stop_reason":"tool_use","content":[{"type":"tool_use","name":"robot_motion","input":{}}]})") == SC_R_ERR_PARSE);
         CHECK(request(c) == before);   // 受け取らなかった返事は、会話に残さない
     }
     // ツールの名前と引数の確かめ
     {
-        Chat c = {motion_name};
+        Chat c;
+        init(c);
         chat_begin(c, "x", true);
-        CHECK(chat_accept(c, 200, tool("self_destruct", "{}").c_str()) == SC_R_TOOLS && c.call[0].tool == CHAT_UNKNOWN);
+        CHECK(accept(c, 200, tool("self_destruct", "{}").c_str()) == SC_R_TOOLS && c.call[0].tool == CHAT_UNKNOWN);
         const char *BAD[] = {"{}", R"({"motion":"backflip"})", R"({"motion":3})", "[]"};
         for (const char *in : BAD) {
             chat_begin(c, "x", true);
-            CHECK(chat_accept(c, 200, tool("robot_motion", in).c_str()) == SC_R_TOOLS && c.call[0].tool == CHAT_MOTION && c.call[0].value < 0);
+            CHECK(accept(c, 200, tool("robot_motion", in).c_str()) == SC_R_TOOLS && c.call[0].tool == CHAT_MOTION && c.call[0].value < 0);
         }
         // 着替え。番号は仕様の Outfit の順。動きの名前や、ほかの引数では着替えない
         chat_begin(c, "x", true);
-        CHECK(chat_accept(c, 200, tool("robot_outfit", R"({"outfit":"hacker"})").c_str()) == SC_R_TOOLS);
+        CHECK(accept(c, 200, tool("robot_outfit", R"({"outfit":"hacker"})").c_str()) == SC_R_TOOLS);
         CHECK(c.call[0].tool == CHAT_OUTFIT && c.call[0].value == SC_HACKER);
         chat_begin(c, "x", true);
-        CHECK(chat_accept(c, 200, tool("robot_outfit", R"({"outfit":"normal"})").c_str()) == SC_R_TOOLS && c.call[0].value == SC_BARE);
+        CHECK(accept(c, 200, tool("robot_outfit", R"({"outfit":"normal"})").c_str()) == SC_R_TOOLS && c.call[0].value == SC_BARE);
         for (const char *in : {"{}", R"({"outfit":"nod"})", R"({"motion":"hacker"})", R"({"outfit":1})"}) {
             chat_begin(c, "x", true);
-            CHECK(chat_accept(c, 200, tool("robot_outfit", in).c_str()) == SC_R_TOOLS && c.call[0].tool == CHAT_OUTFIT && c.call[0].value < 0);
+            CHECK(accept(c, 200, tool("robot_outfit", in).c_str()) == SC_R_TOOLS && c.call[0].tool == CHAT_OUTFIT && c.call[0].value < 0);
         }
         // 返事は読み上げるので、喋るツールは渡さない
         chat_begin(c, "x", true);
@@ -124,28 +143,65 @@ int main() {
     }
     // stop_reason を見てから中身を使う。断り・打ち切り・空・壊れた JSON では、ツールを動かさず、会話にも残さない
     {
-        Chat c = {motion_name};
+        Chat c;
+        init(c);
         chat_begin(c, "x", true);
         std::string before = request(c);
-        CHECK(chat_accept(c, 200, R"({"stop_reason":"refusal","content":[]})") == SC_R_ERR_FATAL && c.refused);
+        CHECK(accept(c, 200, R"({"stop_reason":"refusal","content":[]})") == SC_R_ERR_FATAL && c.refused);
         std::string cut = TOOL;
         cut.replace(cut.find("\"tool_use\""), 10, "\"max_tokens\"");
-        CHECK(chat_accept(c, 200, cut.c_str()) == SC_R_TRUNCATED && !c.refused);
-        CHECK(chat_accept(c, 200, R"({"stop_reason":"model_context_window_exceeded","content":[]})") == SC_R_TRUNCATED);
-        CHECK(chat_accept(c, 200, R"({"stop_reason":"end_turn","content":[]})") == SC_R_ERR_PARSE);
-        CHECK(chat_accept(c, 200, R"({"stop_reason":"pause_turn","content":[{"type":"text","text":"a"}]})") == SC_R_ERR_PARSE);
-        CHECK(chat_accept(c, 200, R"({"content":[{"type":"text","text":"a"}]})") == SC_R_ERR_PARSE);
-        CHECK(chat_accept(c, 200, "{\"stop_reason\":") == SC_R_ERR_PARSE);
-        CHECK(chat_accept(c, 200, "") == SC_R_ERR_PARSE);
+        CHECK(accept(c, 200, cut.c_str()) == SC_R_TRUNCATED && !c.refused);
+        CHECK(accept(c, 200, R"({"stop_reason":"model_context_window_exceeded","content":[]})") == SC_R_TRUNCATED);
+        CHECK(accept(c, 200, R"({"stop_reason":"end_turn","content":[]})") == SC_R_ERR_PARSE);
+        CHECK(accept(c, 200, R"({"stop_reason":"pause_turn","content":[{"type":"text","text":"a"}]})") == SC_R_ERR_PARSE);
+        CHECK(accept(c, 200, R"({"content":[{"type":"text","text":"a"}]})") == SC_R_ERR_PARSE);
+        CHECK(accept(c, 200, "{\"stop_reason\":") == SC_R_ERR_PARSE);
+        CHECK(accept(c, 200, "") == SC_R_ERR_PARSE);
         CHECK(request(c) == before);
+    }
+    // 置き場が足りないとき: 送るものは作らず（nullptr）、ターンを消せば前の会話に戻る。足せない返事は受け取らない
+    {
+        Chat c;
+        init(c);
+        chat_begin(c, "x", true);
+        size_t base = request(c).size();
+        Chat d;
+        init(d, (base + 64 + 15) & ~(size_t)15);
+        chat_begin(d, "x", true);
+        std::string before = request(d);
+        CHECK(!before.empty());
+        chat_begin(d, std::string(200, 'y').c_str(), false);
+        CHECK(chat_request(d) == nullptr);
+        chat_rollback(d);
+        CHECK(request(d) == before);
+        std::string big = R"({"stop_reason":"end_turn","content":[{"type":"text","text":")" + std::string(100, 'z') + R"("}]})";
+        CHECK(accept(d, 200, big.c_str()) == SC_R_ERR_PARSE);
+        CHECK(request(d) == before);
+    }
+    // 返事の文: エスケープを直す。文の置き場に収まらなければ字の境目で切るが、会話にはそのまま全部残す
+    {
+        Chat c;
+        init(c, sizeof s_buf, 8);
+        chat_begin(c, "x", true);
+        CHECK(accept(c, 200, TEXT) == SC_R_TEXT && strcmp(c.text, "こん") == 0);
+        CHECK(has(request(c), R"({"type":"text","text":"こん"},{"type":"text","text":"にちは"})"));
+        init(c);
+        chat_begin(c, "x", true);
+        CHECK(accept(c, 200, R"({"stop_reason":"end_turn","content":[{"type":"text","text":"a\"b\nあ"}]})") == SC_R_TEXT);
+        CHECK(strcmp(c.text, "a\"b\nあ") == 0 && has(request(c), R"("text":"a\"b\nあ")"));
+        // キーの順番が違っても、空白があっても読む。stop_reason は content の後ろにあってもよい
+        chat_begin(c, "x", true);
+        CHECK(accept(c, 200, "{ \"content\" : [ {\"text\":\"b\", \"type\":\"text\"} ] , \"stop_reason\":\"end_turn\" }") == SC_R_TEXT);
+        CHECK(strcmp(c.text, "b") == 0);
     }
     // HTTP の番号: 送り直せるものと、送り直しても直らないもの（利用上限の 429 も）
     {
-        Chat c = {motion_name};
+        Chat c;
+        init(c);
         chat_begin(c, "x", true);
-        for (int s : {-1, 408, 429, 500, 503, 529}) CHECK(chat_accept(c, s, "") == SC_R_ERR_RETRYABLE);
-        for (int s : {400, 401, 402, 403, 404, 413}) CHECK(chat_accept(c, s, "") == SC_R_ERR_FATAL);
-        CHECK(chat_accept(c, 429, R"({"error":{"details":{"error_code":"enforced_spend_limit_reached"}}})") == SC_R_ERR_FATAL);
+        for (int s : {-1, 408, 429, 500, 503, 529}) CHECK(accept(c, s, "") == SC_R_ERR_RETRYABLE);
+        for (int s : {400, 401, 402, 403, 404, 413}) CHECK(accept(c, s, "") == SC_R_ERR_FATAL);
+        CHECK(accept(c, 429, R"({"error":{"details":{"error_code":"enforced_spend_limit_reached"}}})") == SC_R_ERR_FATAL);
     }
     // 長い返事は、字の途中で切らずに分ける
     {

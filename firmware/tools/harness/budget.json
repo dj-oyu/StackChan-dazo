@@ -35,7 +35,7 @@
       "max_files": 5
     },
     "firmware/test/host": {
-      "max_lines": 2300,
+      "max_lines": 2360,
       "max_files": 12
     },
     "firmware/tools/harness": {
@@ -47,7 +47,7 @@
       "max_files": 2
     },
     "firmware/next/main": {
-      "max_lines": 3980,
+      "max_lines": 4045,
       "max_files": 37
     },
     "firmware/next/components/zclaw": {
@@ -183,6 +183,7 @@
     "2026-12-04: 外につなぐ文字の液晶（LCD1602 + PCF8574、PORT.A）に返事の読みを半角カナで流す（ユーザーの希望）。devices/charlcd.cpp（I2C と流すタスク）・devices/marquee（字の番号への変換と輪。PC のテスト marquee_test.cpp）と、tts.cpp で辞書の読みを取り出す部分。仕様の状態は増やさない（表示だけ）",
     "2026-12-04: cJSON を外す準備として、確保をしない JSON の読み書き jscan（docs/jscan-spec.md）を始める。まず 1 段目の分類（スカラー版と PIE 版の K1・K2）と、実機の試験（console の jscan。PIE とスカラーの一致とサイクル数）だけを next/components/jscan に置く（4 ファイル・約 325 行）。PIE のアセンブリ（.S）も行数に数えるよう check.py を直した。読む側・書く側の本体を足すときに、上限を仕様の見込み（約 750 行）まで上げる",
     "2026-12-04: jscan の読む側と書く側の本体 jscan.c（556 行。読む 2 段・読み進め・文字列の中身・Bitap・書く側）と、PC のテスト test/host/jscan_test.cpp（577 行）を足した（ユーザーの希望: PC のテストから）。テストは、素直な再帰の構文解析を正として全部の関数を比べ、cJSON とも答え合わせし、4.7 の範囲のすぐ外に触ると落ちるページを置く。わざと入れた 8 つの誤りを全部落とすことを確かめた。仕様の見込み（本体 500・テスト 400）より多いのは、テストが正とする構文解析と文字列の直し方を自前で持つため。jscan は 960 行・6 ファイル、jscan.c は 560 行、test/host は +590 行・+1 ファイル（run.sh の 8 行を含む）。cJSON はまだ外していない。状態と遷移は増やしていない",
-    "2026-12-04: jscan の 1 段目に PIE 版の分類と文字列の中の速い道をつなぎ（ユーザーの希望。jscan_cls.h・jscan_cls.c +29 行、jscan.c +2 行）、実機の試験に jscan.c 全体の速い版と素朴な版の比べ合わせと読む速さの計測を足した（jscan_probe.c +85 行）。実機で 20,000 文書の食い違いが 0、Claude の返事の形で約 20 倍、MapResponse の形で約 2.1 倍（docs/jscan-spec.md 7.6・7.7・8 章）。状態と遷移は増やしていない"
+    "2026-12-04: jscan の 1 段目に PIE 版の分類と文字列の中の速い道をつなぎ（ユーザーの希望。jscan_cls.h・jscan_cls.c +29 行、jscan.c +2 行）、実機の試験に jscan.c 全体の速い版と素朴な版の比べ合わせと読む速さの計測を足した（jscan_probe.c +85 行）。実機で 20,000 文書の食い違いが 0、Claude の返事の形で約 20 倍、MapResponse の形で約 2.1 倍（docs/jscan-spec.md 7.6・7.7・8 章）。状態と遷移は増やしていない",
+    "2026-12-04: 会話の組み立て brain/chat を cJSON から jscan に置き換えた（ユーザーの希望）。docs/jscan-spec.md の 10.1 のとおり、1 つの置き場に頭・履歴・尻を前から書き足し、頼むたびに組み立て直さない。返事は受けた場所のまま読み、content は文字のまま履歴へ写す。置き場が足りないときの扱いと、cJSON 版と頼みがバイトまで同じことを確かめた。木を作らない代わりに書く手順を 1 つずつ並べるので、chat.cpp +43 行・chat.h +10 行・brain.cpp +13 行。next/main は +65 行、test/host は +56 行（chat_test.cpp）と run.sh の 3 行。cJSON は telegram.c がまだ使う。状態と遷移は増やしていない"
   ]
 }

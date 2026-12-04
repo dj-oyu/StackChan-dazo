@@ -15,16 +15,19 @@
 
 static const char *TAG = "brain", *NOTE = "sc";   // NOTE の行は、ログ画面の要点に出る（apps/log.h）。会話の文は入れない
 static constexpr size_t kReplyMax = 64 * 1024, kTelegramMax = 4095, kUserMax = ZCLAW_TEXT_MAX + 64;
+static constexpr size_t kChatMax = 128 * 1024, kTextMax = 16 * 1024;   // 会話の置き場（頭・履歴・尻）と、返事の文
 static BrainPorts s_ports;
 static const sc_world_t *s_w;
 static Chat s_chat;
 
 static void *psram_alloc(size_t n) { return heap_caps_malloc_prefer(n, 2, MALLOC_CAP_SPIRAM, MALLOC_CAP_DEFAULT); }
+// JSON を読み書きする置き場は、16 バイトに揃え、大きさを 16 の倍数にする（jscan の 4.7）
+static char *aligned_alloc16(size_t n) { return (char *)heap_caps_aligned_alloc(16, n, MALLOC_CAP_SPIRAM); }
 
 // ---------- 通信のタスク ----------
 struct Job {
     enum { LISTEN, ASK, SEND } kind;
-    char *text;   // ASK は cJSON_free、SEND は free で消す
+    char *text;   // ASK は会話の置き場を指す（持たない）。SEND は free で消す
 };
 static QueueHandle_t s_jobs;
 static char *s_body;                     // ASK の返事。s_net が DONE の間だけ、主のタスクが読む
@@ -43,7 +46,6 @@ static void worker(void *) {
             s_status = -1;
             int64_t t0 = esp_timer_get_time();
             s_result = zclaw_ask(j.text, s_body, kReplyMax, &s_status);
-            cJSON_free(j.text);
             int ds = (int)((esp_timer_get_time() - t0) / 100000);   // 0.1 秒の数
             if (s_result == ZCLAW_NO_REPLY) ESP_LOGW(NOTE, "Claude と通信できなかった（%d.%d 秒）", ds / 10, ds % 10);
             else if (s_status > 0) ESP_LOG_LEVEL(s_status == 200 ? ESP_LOG_INFO : ESP_LOG_WARN, NOTE, "Claude から返事（HTTP %d、%d.%d 秒）", s_status, ds / 10, ds % 10);
@@ -68,13 +70,17 @@ static bool submit(const Job &j) { return xQueueSend(s_jobs, &j, 0) == pdTRUE; }
 static void deliver(sc_source_t to, const char *text) {
     if (to == SC_FROM_DEVICE) {
         s_ports.show(text);
-        cJSON *o = cJSON_CreateObject();
-        cJSON_AddStringToObject(o, "reply", text);
-        char *s = cJSON_PrintUnformatted(o);
-        cJSON_Delete(o);
-        printf("%s\n", s ? s : "{\"reply\":\"\"}");
+        jw w;   // 1 回目で長さを数え、ちょうどの置き場に書く
+        jw_init(&w, nullptr, 0);
+        jw_obj(&w); jw_key(&w, "reply"); jw_str(&w, text); jw_obj_end(&w);
+        char *s = (char *)psram_alloc(w.len + 1);
+        if (s) {
+            jw_init(&w, s, w.len + 1);
+            jw_obj(&w); jw_key(&w, "reply"); jw_str(&w, text); jw_obj_end(&w);
+        }
+        printf("%s\n", s && jw_end(&w) >= 0 ? s : "{\"reply\":\"\"}");
         fflush(stdout);
-        cJSON_free(s);
+        free(s);
         return;
     }
     char *copy = (char *)psram_alloc(strlen(text) + 1);
@@ -175,18 +181,23 @@ static void await_llm() {
     e.llm = SC_R_ERR_RETRYABLE;
     if (!s_asked && s_w->internet) {
         if (s_net != NET_IDLE) return;   // 前のターンの返事を待っている（来たら捨てる）
-        char *req = chat_request(s_chat, zclaw_model());
+        const char *req = chat_request(s_chat);   // 会話の置き場の先頭。送り終わるまで、置き場に書かない
+        if (!req) {
+            ESP_LOGW(NOTE, "会話が長くなりすぎて、送れなかった");
+            e.llm = SC_R_ERR_PARSE;
+            got(e);
+            return;
+        }
         s_net = NET_BUSY;
         ESP_LOGI(NOTE, "Claude に送る（%d 回目）", (int)s_w->ag.attempt);
-        s_asked = req && submit({Job::ASK, req});
+        s_asked = submit({Job::ASK, (char *)req});
         if (s_asked) return;
         s_net = NET_IDLE;
-        cJSON_free(req);
     } else if (s_asked && s_net != NET_DONE) {
         return;
     } else if (s_asked) {
         if (s_w->internet) {   // オフラインのときは、届いていても仕様どおり送り直す
-            if (s_result == ZCLAW_DONE) e.llm = chat_accept(s_chat, s_status, s_body);
+            if (s_result == ZCLAW_DONE) e.llm = chat_accept(s_chat, s_status, s_body, strlen(s_body));
             else if (s_result == ZCLAW_NO_KEY) e.llm = SC_R_ERR_FATAL;
             else if (s_result == ZCLAW_LIMIT) e.llm = SC_R_RATE_LIMITED;
             else if (s_result == ZCLAW_TOO_LARGE) e.llm = SC_R_ERR_PARSE;
@@ -255,7 +266,7 @@ void brain_tick(const sc_world_t *w) {
         receive();
         sc_event_t e = {};
         e.kind = SC_EV_AGENT_START;
-        if (sc_can(w, &e)) start_turn();
+        if (sc_can(w, &e) && s_net != NET_BUSY) start_turn();   // 前の頼みを送っている間は、会話の置き場に書かない
         return;
     }
     if (!s_turn) return;
@@ -267,14 +278,16 @@ void brain_tick(const sc_world_t *w) {
 
 void brain_init(const BrainPorts &ports) {
     s_ports = ports;
-    s_chat.motion_name = ports.motion_name;
-    cJSON_Hooks hooks = {psram_alloc, free};   // 会話が長くなるので、cJSON は PSRAM を使う
+    cJSON_Hooks hooks = {psram_alloc, free};   // telegram.c の cJSON も PSRAM を使う
     cJSON_InitHooks(&hooks);
-    s_body = (char *)psram_alloc(kReplyMax);
+    zclaw_init();
+    char *chat = aligned_alloc16(kChatMax), *text = (char *)psram_alloc(kTextMax);
+    if (chat && text) chat_init(s_chat, ports.motion_name, zclaw_model(), chat, kChatMax, text, kTextMax);
+    else ESP_LOGE(TAG, "会話の置き場を取れない");
+    s_body = aligned_alloc16(kReplyMax);
     s_text = (char (*)[ZCLAW_TEXT_MAX])psram_alloc(SC_MAX_INBOX * ZCLAW_TEXT_MAX);
     s_user = (char *)psram_alloc(kUserMax);
     s_jobs = xQueueCreate(8, sizeof(Job));
-    zclaw_init();
     // NVS に書く（回数制限）ので、スタックは内蔵メモリに置く
     xTaskCreate(worker, "brain", 8192, nullptr, 4, nullptr);
     ESP_LOGI(TAG, "model=%s", zclaw_model());

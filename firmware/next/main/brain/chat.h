@@ -1,12 +1,14 @@
 // Claude との会話（Messages API）。送る JSON を作り、返ってきた JSON を仕様の LlmResp に分ける。
 // 通信はしない。ESP-IDF に依存しない（PC のテスト test/host/chat_test.cpp）。
-//   返事の content は、thinking なども含めてそのまま送り返す決まりなので、解いた JSON を丸ごと持つ。
-//   消すときは、最後のターンを丸ごと（失敗したとき）か、全部（仕様の MAX_HISTORY）。途中だけは消さない
+//   置き場は 1 つで、前から「頭（model・system・tools…"messages":[）・履歴・尻（]}）」を並べる（docs/jscan-spec.md の 10.1）。
+//   頼むたびに組み立て直さず、置き場の先頭から尻までを、そのまま送る。
+//   返事の content は、thinking なども含めてそのまま送り返す決まりなので、文字のまま履歴の末尾へ写す。
+//   消すときは、最後のターンを丸ごと（失敗したとき）か、全部（仕様の MAX_HISTORY）。途中だけは消さない。
+//   どちらも、書いた位置（jw）を戻すだけで、バイトは動かさない
 #pragma once
 #include <stddef.h>
+#include "jscan.h"
 #include "sc_core.h"
-
-struct cJSON;
 
 enum ChatTool { CHAT_UNKNOWN, CHAT_MOTION, CHAT_OUTFIT };   // 知らない名前 / robot_motion / robot_outfit
 struct ChatCall {
@@ -15,22 +17,30 @@ struct ChatCall {
     int value;     // 動きの番号か、服（sc_outfit_t）。引数がおかしければ -1
 };
 struct Chat {
-    const char *(*motion_name)(int);       // 動きの名前を 0 から順に返し、なくなったら nullptr（始める前に入れる）
-    cJSON *messages = nullptr;
-    int turn_start = 0;                        // 今のターンが始まるところ
+    const char *(*motion_name)(int) = nullptr;   // 動きの名前を 0 から順に返し、なくなったら nullptr
+    const char *model = nullptr;
+    jw w = {};                 // 履歴の終わりまで書いた位置
+    jw head = {};              // 頭の終わり（会話を忘れるとき戻る）
+    jw turn = {};              // 今のターンの始まり（失敗したとき戻る）
+    bool started = false;      // 頭を書いた
     ChatCall call[SC_MAX_TOOLS_PER_RESP] = {};
     int calls = 0;
-    char *text = nullptr;                    // 最後の返事の文
-    bool refused = false;                  // 安全上の理由で断られた
+    char *text = nullptr;      // 最後の返事の文。収まらなければ、字の境目で切る
+    size_t text_cap = 0;
+    bool refused = false;      // 安全上の理由で断られた
 };
 
+// 置き場（buf, cap）と、返事の文の置き場（text, text_cap）は呼ぶ側が持つ。
+// buf は 16 バイトに揃え、cap は 16 の倍数にする（jscan の 4.7）
+void chat_init(Chat &c, const char *(*motion_name)(int), const char *model, char *buf, size_t cap, char *text, size_t text_cap);
 // ターンを始める。fresh なら、前の会話を全部忘れる
 void chat_begin(Chat &c, const char *user, bool fresh);
-// 送る JSON（cJSON_free で消す）
-char *chat_request(const Chat &c, const char *model);
-// 返ってきたものを分ける（status は HTTP の番号。返事がなければ負）。RText と RTools のときだけ会話に足す
-sc_llm_kind_t chat_accept(Chat &c, int status, const char *body);
-// i 番目のツールの結果を足す（順番に呼ぶ）
+// 送る JSON（NUL で終わる）。置き場の先頭を指す。次に書き足すまで使える。置き場が足りなければ nullptr
+const char *chat_request(Chat &c);
+// 返ってきたもの body[0..len) を分ける（status は HTTP の番号。返事がなければ負）。
+// body も 4.7 の置き場の中に置く。RText と RTools のときだけ会話に足す。足せなければ（置き場が足りない）RErrParse
+sc_llm_kind_t chat_accept(Chat &c, int status, const char *body, size_t len);
+// i 番目のツールの結果を足す（0 から順に、全部呼ぶ）
 void chat_result(Chat &c, int i, sc_tool_outcome_t outcome, const char *text);
 // 今のターンを丸ごと消す
 void chat_rollback(Chat &c);

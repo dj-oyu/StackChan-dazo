@@ -1,6 +1,5 @@
 #include "chat.h"
 #include <string.h>
-#include "cJSON.h"
 
 static constexpr int kMaxTokens = 8192;   // 考える分も含む
 static const char *MOTION = "robot_motion", *OUTFIT = "robot_outfit";
@@ -34,148 +33,192 @@ static const char *SYSTEM =
     "できるのは、会話、robot_motion、robot_outfit だけです。できないことは、できないと伝えてください。"
     "動いた、着替えたと言ってよいのは、結果でそう分かったときだけです。";
 
-static const char *str(const cJSON *o, const char *key) {
-    const cJSON *v = cJSON_GetObjectItemCaseSensitive(o, key);
-    return cJSON_IsString(v) ? v->valuestring : "";
-}
 
-static cJSON *add_message(Chat &c, const char *role, cJSON *content) {
-    cJSON *m = cJSON_CreateObject();
-    cJSON_AddStringToObject(m, "role", role);
-    cJSON_AddItemToObject(m, "content", content);
-    cJSON_AddItemToArray(c.messages, m);
-    return m;
-}
+// 返事の一番外と、content の中の 1 つから引くキー（Bitap の表。最初に 1 回だけ作る）
+static js_keys s_top, s_block;
+enum { B_TYPE, B_ID, B_NAME, B_INPUT, B_TEXT };
 
-void chat_begin(Chat &c, const char *user, bool fresh) {
-    if (fresh || !c.messages) {
-        cJSON_Delete(c.messages);
-        c.messages = cJSON_CreateArray();
+void chat_init(Chat &c, const char *(*motion_name)(int), const char *model, char *buf, size_t cap, char *text, size_t text_cap) {
+    static bool keys;
+    if (!keys) {
+        static const char *const TOP[] = {"stop_reason", "content"}, *const BLOCK[] = {"type", "id", "name", "input", "text"};
+        keys = js_keys_init(&s_top, TOP, 2) && js_keys_init(&s_block, BLOCK, 5);
     }
-    c.turn_start = cJSON_GetArraySize(c.messages);
-    c.calls = 0;
-    add_message(c, "user", cJSON_CreateString(user));
+    c = Chat();
+    c.motion_name = motion_name;
+    c.model = model;
+    c.text = text;
+    c.text_cap = text_cap;
+    if (text_cap) text[0] = '\0';
+    jw_init(&c.w, buf, cap);
+    c.head = c.turn = c.w;
 }
 
 // 引数が 1 つ（決まった名前から選ぶ）のツール
-static cJSON *tool_def(const char *tool_name, const char *description, const char *arg, const char *(*name)(int)) {
-    cJSON *names = cJSON_CreateArray();
-    for (int i = 0; name(i); i++) cJSON_AddItemToArray(names, cJSON_CreateString(name(i)));
-    cJSON *choice = cJSON_CreateObject();
-    cJSON_AddStringToObject(choice, "type", "string");
-    cJSON_AddItemToObject(choice, "enum", names);
-    cJSON *props = cJSON_CreateObject();
-    cJSON_AddItemToObject(props, arg, choice);
-    cJSON *required = cJSON_CreateArray();
-    cJSON_AddItemToArray(required, cJSON_CreateString(arg));
-    cJSON *schema = cJSON_CreateObject();
-    cJSON_AddStringToObject(schema, "type", "object");
-    cJSON_AddItemToObject(schema, "properties", props);
-    cJSON_AddItemToObject(schema, "required", required);
-    cJSON_AddBoolToObject(schema, "additionalProperties", false);
-    cJSON *tool = cJSON_CreateObject();
-    cJSON_AddStringToObject(tool, "name", tool_name);
-    cJSON_AddStringToObject(tool, "description", description);
-    cJSON_AddItemToObject(tool, "input_schema", schema);
-    return tool;
+static void tool_def(jw *w, const char *tool_name, const char *description, const char *arg, const char *(*name)(int)) {
+    jw_obj(w);
+    jw_key(w, "name"); jw_str(w, tool_name);
+    jw_key(w, "description"); jw_str(w, description);
+    jw_key(w, "input_schema"); jw_obj(w);
+    jw_key(w, "type"); jw_str(w, "object");
+    jw_key(w, "properties"); jw_obj(w);
+    jw_key(w, arg); jw_obj(w);
+    jw_key(w, "type"); jw_str(w, "string");
+    jw_key(w, "enum"); jw_arr(w);
+    for (int i = 0; name(i); i++) jw_str(w, name(i));
+    jw_arr_end(w);
+    jw_obj_end(w);
+    jw_obj_end(w);
+    jw_key(w, "required"); jw_arr(w); jw_str(w, arg); jw_arr_end(w);
+    jw_key(w, "additionalProperties"); jw_bool(w, false);
+    jw_obj_end(w);
+    jw_obj_end(w);
 }
 
-char *chat_request(const Chat &c, const char *model) {
-    cJSON *r = cJSON_CreateObject();
-    cJSON_AddStringToObject(r, "model", model);
-    cJSON_AddNumberToObject(r, "max_tokens", kMaxTokens);
-    cJSON_AddStringToObject(cJSON_AddObjectToObject(r, "output_config"), "effort", "low");
-    cJSON_AddStringToObject(r, "fallbacks", "default");   // 断られたら、別のモデルが代わりに答える
-    cJSON_AddStringToObject(r, "system", SYSTEM);
-    cJSON *tools = cJSON_AddArrayToObject(r, "tools");
-    cJSON_AddItemToArray(tools, tool_def(MOTION,
+// 頭: 置き場の先頭から "messages":[ まで。会話を忘れるときだけ書き直す
+static void write_head(Chat &c) {
+    jw *w = &c.w;
+    jw_init(w, w->buf, w->cap);
+    jw_obj(w);
+    jw_key(w, "model"); jw_str(w, c.model);
+    jw_key(w, "max_tokens"); jw_int(w, kMaxTokens);
+    jw_key(w, "output_config"); jw_obj(w); jw_key(w, "effort"); jw_str(w, "low"); jw_obj_end(w);
+    jw_key(w, "fallbacks"); jw_str(w, "default");   // 断られたら、別のモデルが代わりに答える
+    jw_key(w, "system"); jw_str(w, SYSTEM);
+    jw_key(w, "tools"); jw_arr(w);
+    tool_def(w, MOTION,
         "顔と首を合わせて動かす。1 回だけ動き、数秒で元に戻る。nod はうなずく、shake は首を横に振る、"
         "look_left と look_right は、相手から見た左と右を向く、look_up は上を向く。"
-        "ほかの名前は、その気持ちの表情と動きをする。", "motion", c.motion_name));
-    cJSON_AddItemToArray(tools, tool_def(OUTFIT,
+        "ほかの名前は、その気持ちの表情と動きをする。", "motion", c.motion_name);
+    tool_def(w, OUTFIT,
         "画面の 3D の顔の服を着替える。normal は服のない普段の姿、hacker は蛍光色の柄のフード。"
         "次に着替えるまで、そのまま着ている。本体の設定画面でも変わるので、今の服は、このツールの結果でだけ分かる。",
-        "outfit", outfit_name));
-    cJSON *choice = cJSON_AddObjectToObject(r, "tool_choice");
-    cJSON_AddStringToObject(choice, "type", "auto");
-    cJSON_AddBoolToObject(choice, "disable_parallel_tool_use", true);
-    cJSON_AddItemReferenceToObject(r, "messages", c.messages);
-    char *s = cJSON_PrintUnformatted(r);
-    cJSON_Delete(r);
-    return s;
+        "outfit", outfit_name);
+    jw_arr_end(w);
+    jw_key(w, "tool_choice"); jw_obj(w);
+    jw_key(w, "type"); jw_str(w, "auto");
+    jw_key(w, "disable_parallel_tool_use"); jw_bool(w, true);
+    jw_obj_end(w);
+    jw_key(w, "messages"); jw_arr(w);
+    c.head = c.w;
+    c.started = true;
+}
+
+static void open_message(jw *w, const char *role) {   // この後に content の値を 1 つ書き、jw_obj_end で閉じる
+    jw_obj(w);
+    jw_key(w, "role"); jw_str(w, role);
+    jw_key(w, "content");
+}
+
+void chat_begin(Chat &c, const char *user, bool fresh) {
+    if (fresh || !c.started) write_head(c);
+    c.turn = c.w;
+    c.calls = 0;
+    open_message(&c.w, "user");
+    jw_str(&c.w, user);
+    jw_obj_end(&c.w);
+}
+
+const char *chat_request(Chat &c) {
+    jw t = c.w;   // 尻は写しの jw で書く。次に書き足すと上書きされる
+    while (t.depth > 0 && !t.err) {
+        if ((t.obj >> (t.depth - 1)) & 1) jw_obj_end(&t);
+        else jw_arr_end(&t);
+    }
+    return jw_end(&t) < 0 ? nullptr : t.buf;
 }
 
 // content からツールの呼び出しを読む。数が合わないか、id がおかしければ false
-static bool read_calls(Chat &c, const cJSON *content) {
+static bool read_calls(Chat &c, js_val content) {
     c.calls = 0;
-    const cJSON *b;
-    cJSON_ArrayForEach(b, content) {
-        if (strcmp(str(b, "type"), "tool_use") != 0) continue;
-        size_t n = strlen(str(b, "id"));
-        if (c.calls == SC_MAX_TOOLS_PER_RESP || n == 0 || n >= sizeof c.call[0].id) return false;
+    js_iter it = js_iter_begin(content);
+    js_val b, f[5];
+    while (js_next(&it, nullptr, &b)) {
+        js_get_keys(b, &s_block, f);
+        if (!js_str_eq(f[B_TYPE], "tool_use")) continue;
+        if (c.calls == SC_MAX_TOOLS_PER_RESP) return false;
         ChatCall &k = c.call[c.calls++];
-        memcpy(k.id, str(b, "id"), n + 1);
-        k.tool = strcmp(str(b, "name"), MOTION) == 0 ? CHAT_MOTION : strcmp(str(b, "name"), OUTFIT) == 0 ? CHAT_OUTFIT : CHAT_UNKNOWN;
+        int32_t n = js_str(f[B_ID], k.id, sizeof k.id);
+        if (n <= 0 || n >= (int32_t)sizeof k.id) return false;
+        k.tool = js_str_eq(f[B_NAME], MOTION) ? CHAT_MOTION : js_str_eq(f[B_NAME], OUTFIT) ? CHAT_OUTFIT : CHAT_UNKNOWN;
         k.value = -1;
         const char *(*name)(int) = k.tool == CHAT_OUTFIT ? outfit_name : c.motion_name;
-        const char *want = str(cJSON_GetObjectItemCaseSensitive(b, "input"), k.tool == CHAT_OUTFIT ? "outfit" : "motion");
+        js_val want = js_get(f[B_INPUT], k.tool == CHAT_OUTFIT ? "outfit" : "motion");
         for (int i = 0; name(i); i++)
-            if (strcmp(name(i), want) == 0) k.value = i;
+            if (js_str_eq(want, name(i))) k.value = i;
     }
     return c.calls > 0;
 }
 
-// content の text をつなぐ。なければ false
-static bool read_text(Chat &c, const cJSON *content) {
-    size_t n = 1;
-    const cJSON *b;
-    cJSON_ArrayForEach(b, content) if (strcmp(str(b, "type"), "text") == 0) n += strlen(str(b, "text"));
-    cJSON_free(c.text);
-    c.text = (char *)cJSON_malloc(n);
-    if (!c.text) return false;
-    c.text[0] = '\0';
-    cJSON_ArrayForEach(b, content) if (strcmp(str(b, "type"), "text") == 0) strcat(c.text, str(b, "text"));
-    return n > 1;
+// content の text を、エスケープを直してつなぐ。なければ false
+static bool read_text(Chat &c, js_val content) {
+    size_t used = 0, total = 0;
+    if (c.text_cap) c.text[0] = '\0';
+    js_iter it = js_iter_begin(content);
+    js_val b, f[5];
+    while (js_next(&it, nullptr, &b)) {
+        js_get_keys(b, &s_block, f);
+        if (!js_str_eq(f[B_TYPE], "text")) continue;
+        int32_t n = js_str(f[B_TEXT], c.text_cap ? c.text + used : nullptr, c.text_cap - used);
+        if (n < 0) continue;
+        total += (size_t)n;
+        if (c.text_cap) used += strlen(c.text + used);
+    }
+    return total > 0;
 }
 
-static sc_llm_kind_t classify(Chat &c, const cJSON *root) {
-    const char *stop = str(root, "stop_reason");   // 中身より先に見る
-    const cJSON *content = cJSON_GetObjectItemCaseSensitive(root, "content");
-    if (strcmp(stop, "refusal") == 0) { c.refused = true; return SC_R_ERR_FATAL; }
-    if (strcmp(stop, "max_tokens") == 0 || strcmp(stop, "model_context_window_exceeded") == 0) return SC_R_TRUNCATED;
-    if (strcmp(stop, "tool_use") == 0) return read_calls(c, content) ? SC_R_TOOLS : SC_R_ERR_PARSE;
-    if (strcmp(stop, "end_turn") == 0) return read_text(c, content) ? SC_R_TEXT : SC_R_ERR_PARSE;
+static sc_llm_kind_t classify(Chat &c, js_val stop, js_val content) {   // stop_reason を中身より先に見る
+    if (js_str_eq(stop, "refusal")) { c.refused = true; return SC_R_ERR_FATAL; }
+    if (js_str_eq(stop, "max_tokens") || js_str_eq(stop, "model_context_window_exceeded")) return SC_R_TRUNCATED;
+    if (js_str_eq(stop, "tool_use")) return read_calls(c, content) ? SC_R_TOOLS : SC_R_ERR_PARSE;
+    if (js_str_eq(stop, "end_turn")) return read_text(c, content) ? SC_R_TEXT : SC_R_ERR_PARSE;
     return SC_R_ERR_PARSE;
 }
 
-sc_llm_kind_t chat_accept(Chat &c, int status, const char *body) {
+static bool contains(const char *s, size_t n, const char *part) {
+    size_t m = strlen(part);
+    for (size_t i = 0; i + m <= n; i++)
+        if (memcmp(s + i, part, m) == 0) return true;
+    return false;
+}
+
+sc_llm_kind_t chat_accept(Chat &c, int status, const char *body, size_t len) {
     c.refused = false;
-    if (status == 429 && strstr(body, "enforced_spend_limit_reached")) return SC_R_ERR_FATAL;   // 送り直しても直らない
+    if (status == 429 && contains(body, len, "enforced_spend_limit_reached")) return SC_R_ERR_FATAL;   // 送り直しても直らない
     if (status < 0 || status == 408 || status == 429 || status >= 500) return SC_R_ERR_RETRYABLE;
     if (status != 200) return SC_R_ERR_FATAL;
-    cJSON *root = cJSON_Parse(body);
-    sc_llm_kind_t kind = classify(c, root);
-    if (kind == SC_R_TEXT || kind == SC_R_TOOLS)
-        add_message(c, "assistant", cJSON_DetachItemFromObjectCaseSensitive(root, "content"));
-    cJSON_Delete(root);
-    return kind;
+    js_val f[2];
+    js_get_keys(js_parse(body, len), &s_top, f);
+    sc_llm_kind_t kind = classify(c, f[0], f[1]);
+    if (kind != SC_R_TEXT && kind != SC_R_TOOLS) return kind;
+    jw keep = c.w;   // content は文字のまま履歴の末尾へ写す（10.1）
+    open_message(&c.w, "assistant");
+    jw_raw(&c.w, f[1].p, f[1].n);
+    jw_obj_end(&c.w);
+    if (!c.w.err) return kind;
+    c.w = keep;
+    return SC_R_ERR_PARSE;
 }
 
 void chat_result(Chat &c, int i, sc_tool_outcome_t outcome, const char *text) {
-    cJSON *r = cJSON_CreateObject();
-    cJSON_AddStringToObject(r, "type", "tool_result");
-    cJSON_AddStringToObject(r, "tool_use_id", c.call[i].id);
-    cJSON_AddStringToObject(r, "content", text);
-    if (outcome != SC_TOK) cJSON_AddBoolToObject(r, "is_error", true);
-    // 1 回の返事で頼まれた分は、1 つの user メッセージにまとめる
-    if (i == 0) add_message(c, "user", cJSON_CreateArray());
-    cJSON *last = cJSON_GetArrayItem(c.messages, cJSON_GetArraySize(c.messages) - 1);
-    cJSON_AddItemToArray(cJSON_GetObjectItemCaseSensitive(last, "content"), r);
+    jw *w = &c.w;
+    if (i == 0) {   // 1 回の返事で頼まれた分は、1 つの user メッセージにまとめる
+        open_message(w, "user");
+        jw_arr(w);
+    }
+    jw_obj(w);
+    jw_key(w, "type"); jw_str(w, "tool_result");
+    jw_key(w, "tool_use_id"); jw_str(w, c.call[i].id);
+    jw_key(w, "content"); jw_str(w, text);
+    if (outcome != SC_TOK) { jw_key(w, "is_error"); jw_bool(w, true); }
+    jw_obj_end(w);
+    if (i == c.calls - 1) {
+        jw_arr_end(w);
+        jw_obj_end(w);
+    }
 }
 
-void chat_rollback(Chat &c) {
-    while (cJSON_GetArraySize(c.messages) > c.turn_start) cJSON_DeleteItemFromArray(c.messages, c.turn_start);
-}
+void chat_rollback(Chat &c) { c.w = c.turn; }
 
 size_t chat_chunk(const char *text, size_t max) {
     size_t n = strlen(text);
