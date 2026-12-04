@@ -77,6 +77,8 @@ void charlcd_init() {
     ESP_LOGI(TAG, "文字の液晶: 0x%02X", addr);
 }
 
+bool devices_marquee_on() { return s_lcd != nullptr; }
+
 void devices_marquee(const char *utf8) {
     if (!s_lcd) return;
     portENTER_CRITICAL(&s_mux);

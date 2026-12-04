@@ -157,6 +157,7 @@ EXT_RAM_BSS_ATTR static jdict_token_t s_tok[SAAN_KANJI_MAX_INPUT_TOK];
 EXT_RAM_BSS_ATTR static char s_read[1024];
 static void show_reading(const char *s, size_t n) {
     size_t kn = sizeof s_key, o = 0;
+    if (!devices_marquee_on()) return;   // 液晶がなければ、辞書を引き直さない（合成が遅れないように）
     if (jdict_encode_key(&s_dict, (const uint8_t *)s, n, s_key, &kn) != 0) return;
     int nt = jdict_analyze(&s_dict, s_key, kn, s_karena, kArena, s_tok, SAAN_KANJI_MAX_INPUT_TOK);
     for (int i = 0; i < nt; i++) {
