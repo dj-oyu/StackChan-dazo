@@ -114,9 +114,9 @@ static void write_head(Chat &c) {
     server_tool(w, "web_search_20260318", "web_search", 3, 0);
     server_tool(w, "web_fetch_20260318", "web_fetch", 2, 16000);
     jw_arr_end(w);
+    // 並列は禁止しない（Web の道具の動的な絞り込みと一緒だと 400）。呼び出しは SC_MAX_TOOLS_PER_RESP 個まで受ける（read_calls）
     jw_key(w, "tool_choice"); jw_obj(w);
     jw_key(w, "type"); jw_str(w, "auto");
-    jw_key(w, "disable_parallel_tool_use"); jw_bool(w, true);
     jw_obj_end(w);
     jw_key(w, "messages"); jw_arr(w);
     c.head = c.w;

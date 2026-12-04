@@ -65,7 +65,7 @@ int main() {
         CHECK(cJSON_GetArraySize(msgs) == 1);
         CHECK(strcmp(cJSON_GetObjectItem(cJSON_GetArrayItem(msgs, 0), "content")->valuestring, "首を振って \"ね\"") == 0);
         CHECK(has(r, "\"name\":\"robot_outfit\"") && has(r, "\"enum\":[\"normal\",\"hacker\"]") && has(r, "\"required\":[\"outfit\"]"));
-        CHECK(has(r, "\"enum\":[\"nod\",\"shake\"]") && has(r, "\"disable_parallel_tool_use\":true"));
+        CHECK(has(r, "\"enum\":[\"nod\",\"shake\"]") && !has(r, "disable_parallel_tool_use"));   // Web の道具（動的な絞り込み）と並列の禁止は一緒に送れない（400）
         CHECK(has(r, "\"fallbacks\":\"default\"") && has(r, "\"effort\":\"low\"") && has(r, "\"type\":\"auto\""));
         CHECK(!has(r, "temperature") && !has(r, "top_p") && !has(r, "budget_tokens"));
         cJSON_Delete(j);
