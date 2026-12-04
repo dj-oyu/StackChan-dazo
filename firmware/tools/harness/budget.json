@@ -18,7 +18,7 @@
   "spec_max_events": 78,
   "files": {
     "_doc": "ファイルごとの行数の上限（空行・コメントも数える）",
-    "firmware/spec/stackchan.qnt": 1195,
+    "firmware/spec/stackchan.qnt": 1200,
     "firmware/components/sc_core/sc_core.c": 710,
     "firmware/components/sc_core/include/sc_core.h": 240,
     "firmware/next/main/devices/cores3.cpp": 470,
@@ -36,7 +36,7 @@
       "max_files": 5
     },
     "firmware/test/host": {
-      "max_lines": 3500,
+      "max_lines": 3555,
       "max_files": 16
     },
     "firmware/tools/harness": {
@@ -48,7 +48,7 @@
       "max_files": 2
     },
     "firmware/next/main": {
-      "max_lines": 4045,
+      "max_lines": 4076,
       "max_files": 37
     },
     "firmware/next/components/zclaw": {
@@ -194,6 +194,7 @@
     "2026-12-04: microlink（Tailscale）の cJSON 外しの段 1（ユーザーの希望。docs/jscan-spec.md 10.9）。microlink が受ける JSON（MapResponse の peer・patch・削除・自分のノード・DERP の地図、登録の返事、EarlyNoise）を jscan で読む部品 next/components/ml_json（+3 ファイル・+342 行）を足した。JSON をたどるところと、文字列を鍵や IP に直すところを ESP-IDF に依存しない形で持ち、microlink はパッチ（段 3。数えない）から呼ぶ。PC のテスト test/host/ml_json_test.cpp（+1 ファイル・+614 行）は、今の microlink の cJSON の読み方を写したもの（答え合わせの相手）と、でたらめな MapResponse を作る部分が大きい。本物の MapResponse は鍵と IP を含むので使わない。run.sh +9 行。状態と遷移は増やしていない",
     "2026-12-04: microlink の cJSON 外しの段 2（ユーザーの希望。docs/jscan-spec.md 10.9）。microlink が送る 4 種の JSON（RegisterRequest、MapRequest の Stream=false・Stream=true・場所の知らせ）を jw で書く ml_json_request を ml_json に足した（ml_json.c・ml_json.h +105 行）。PC のテスト ml_json_test.cpp（+100 行）は、今の microlink が cJSON で組み立てる木を写したものの出力と、バイトまで比べる。状態と遷移は増やしていない",
     "2026-12-04: microlink の cJSON 外しの段 3 の前半（ユーザーの希望。docs/jscan-spec.md 10.9）。パケットフィルター ml_filter.c をパッチで jscan にする。PC のテスト test/host/ml_filter_test.cpp（+1 ファイル・+228 行）は、取ってきた元の ml_filter.c（cJSON）と書き換えたものを並べて組み、でたらめな PacketFilter とパケットで判定と数をすべて比べる。Windows で組むための arpa/inet.h の代わり test/host/shim（+1 ファイル・+5 行）と run.sh +20 行。test/host は 3500 行・16 ファイル。状態と遷移は増やしていない",
-    "2026-12-04: microlink の cJSON 外しの段 3 の後半（ユーザーの希望。docs/jscan-spec.md 10.9）。ml_coord.c の読む側と書く側を ml_json・jscan につなぎ、置き場を 16 バイトに揃えた（patches/microlink.patch。数えない）。ml_json のキー表（約 2 KB）を PSRAM の .bss に移す 6 行で、ml_json は 460 行。実機で、送る JSON の長さ・peer・DERP の地域・フィルターの規則の数が置き換える前と同じことを確かめた。状態と遷移は増やしていない"
+    "2026-12-04: microlink の cJSON 外しの段 3 の後半（ユーザーの希望。docs/jscan-spec.md 10.9）。ml_coord.c の読む側と書く側を ml_json・jscan につなぎ、置き場を 16 バイトに揃えた（patches/microlink.patch。数えない）。ml_json のキー表（約 2 KB）を PSRAM の .bss に移す 6 行で、ml_json は 460 行。実機で、送る JSON の長さ・peer・DERP の地域・フィルターの規則の数が置き換える前と同じことを確かめた。状態と遷移は増やしていない",
+    "2026-12-04: Web の検索とページの取得（ユーザーの希望: ネットの検索やリンクの中身を StackChan に伝える。Anthropic の側で動くツール web_search・web_fetch に任せ、本体は取りに行かない）。仕様は、サーバー側のツールが途中で止まった返事 RPaused（stop_reason = pause_turn）を LlmResp に足した。同じ会話を送って続きを頼み、回はツールと同じに数える（MAX_ROUNDS で打ち切り）。状態（Phase など）と遷移の数は増やしていない。brain/chat は、ツールの定義 2 つ、pause_turn とコンテナの番号の扱い、システムプロンプト、履歴が置き場の半分を超えたら次のターンの始めに全部忘れる決まり（Web の結果で履歴が大きくなり、足せないまま詰まるのを防ぐ）。置き場は返事 128 KB・会話 256 KB（PSRAM +192 KB）。上限は stackchan.qnt +5、next/main +31、test/host +55 行（chat_test.cpp）"
   ]
 }

@@ -13,8 +13,8 @@
 #include "zclaw.h"
 
 static const char *TAG = "brain", *NOTE = "sc";   // NOTE の行は、ログ画面の要点に出る（apps/log.h）。会話の文は入れない
-static constexpr size_t kReplyMax = 64 * 1024, kTelegramMax = 4095, kUserMax = ZCLAW_TEXT_MAX + 64;
-static constexpr size_t kChatMax = 128 * 1024, kTextMax = 16 * 1024;   // 会話の置き場（頭・履歴・尻）と、返事の文
+static constexpr size_t kReplyMax = 128 * 1024, kTelegramMax = 4095, kUserMax = ZCLAW_TEXT_MAX + 64;
+static constexpr size_t kChatMax = 256 * 1024, kTextMax = 16 * 1024;   // 会話の置き場（頭・履歴・尻）と、返事の文。Web の結果も履歴に入る
 static BrainPorts s_ports;
 static const sc_world_t *s_w;
 static Chat s_chat;
@@ -97,7 +97,7 @@ static const char *failure(sc_fail_reason_t why) {
     case SC_F_BAD_RESPONSE: return "返事をうまく読めなかった。もう一度話しかけてみて。";
     case SC_F_RATE_LIMITED: return "たくさん話しすぎたみたい。少し時間をおいて、また話しかけて。";
     case SC_F_UNREACHABLE: return "Claude につながらなかった。ネットにつながっているか確かめて、あとでもう一度話しかけて。";
-    case SC_F_MAX_ROUNDS: return "動きを何度も試したけど、終わらなかった。頼み方を変えてみて。";
+    case SC_F_MAX_ROUNDS: return "何度も試したけど、終わらなかった。頼み方を変えてみて。";
     case SC_F_REJECTED: break;
     }
     if (s_chat.refused) return "ごめんね、そのお願いには答えられないんだ。";
@@ -203,6 +203,7 @@ static void await_llm() {
         }
         s_net = NET_IDLE;
         if (e.llm == SC_R_TOOLS) e.tools_len = s_chat.calls;
+        if (e.llm == SC_R_PAUSED) ESP_LOGI(NOTE, "Web で調べている途中。続きを頼む");
         for (int i = 0; i < e.tools_len; i++) {   // 知らない名前は Motion として TUnknown、引数がおかしい服は TBadArgs で返す
             const ChatCall &c = s_chat.call[i];
             e.tools[i] = c.tool != CHAT_OUTFIT ? SC_K_MOTION : c.value == SC_HACKER ? SC_K_WEAR_HACKER : SC_K_WEAR_BARE;

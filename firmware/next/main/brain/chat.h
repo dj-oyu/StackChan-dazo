@@ -3,7 +3,7 @@
 //   置き場は 1 つで、前から「頭（model・system・tools…"messages":[）・履歴・尻（]}）」を並べる（docs/jscan-spec.md の 10.1）。
 //   頼むたびに組み立て直さず、置き場の先頭から尻までを、そのまま送る。
 //   返事の content は、thinking なども含めてそのまま送り返す決まりなので、文字のまま履歴の末尾へ写す。
-//   消すときは、最後のターンを丸ごと（失敗したとき）か、全部（仕様の MAX_HISTORY）。途中だけは消さない。
+//   消すときは、最後のターンを丸ごと（失敗したとき）か、全部（仕様の MAX_HISTORY か、履歴が置き場の半分を超えたとき）。途中だけは消さない。
 //   どちらも、書いた位置（jw）を戻すだけで、バイトは動かさない
 #pragma once
 #include <stddef.h>
@@ -28,17 +28,18 @@ struct Chat {
     char *text = nullptr;      // 最後の返事の文。収まらなければ、字の境目で切る
     size_t text_cap = 0;
     bool refused = false;      // 安全上の理由で断られた
+    char container[64] = {};   // 途中で止まった（RPaused）ターンの、サーバー側のコンテナの番号。続きを頼むときに返す
 };
 
 // 置き場（buf, cap）と、返事の文の置き場（text, text_cap）は呼ぶ側が持つ。
 // buf は 16 バイトに揃え、cap は 16 の倍数にする（jscan の 4.7）
 void chat_init(Chat &c, const char *(*motion_name)(int), const char *model, char *buf, size_t cap, char *text, size_t text_cap);
-// ターンを始める。fresh なら、前の会話を全部忘れる
+// ターンを始める。fresh か、履歴が（頭を除いた）置き場の半分を超えていたら、前の会話を全部忘れる
 void chat_begin(Chat &c, const char *user, bool fresh);
 // 送る JSON（NUL で終わる）。置き場の先頭を指す。次に書き足すまで使える。置き場が足りなければ nullptr
 const char *chat_request(Chat &c);
 // 返ってきたもの body[0..len) を分ける（status は HTTP の番号。返事がなければ負）。
-// body も 4.7 の置き場の中に置く。RText と RTools のときだけ会話に足す。足せなければ（置き場が足りない）RErrParse
+// body も 4.7 の置き場の中に置く。RText・RTools・RPaused のときだけ会話に足す。足せなければ（置き場が足りない）RErrParse
 sc_llm_kind_t chat_accept(Chat &c, int status, const char *body, size_t len);
 // i 番目のツールの結果を足す（0 から順に、全部呼ぶ）
 void chat_result(Chat &c, int i, sc_tool_outcome_t outcome, const char *text);

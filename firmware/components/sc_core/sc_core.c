@@ -342,6 +342,10 @@ static void f_llm(sc_world_t *w, const sc_event_t *e) {
     case SC_R_ERR_FATAL: fail_turn(a, SC_F_REJECTED); break;
     case SC_R_ERR_PARSE: fail_turn(a, SC_F_BAD_RESPONSE); break;
     case SC_R_RATE_LIMITED: fail_turn(a, SC_F_RATE_LIMITED); break;
+    case SC_R_PAUSED:   // 途中までの返事を会話に足す。回はツールと同じに数える
+        if (a->round < SC_MAX_ROUNDS) { history_push(a, (sc_entry_t){.kind = SC_E_TEXT}); a->round++; a->attempt = 1; }
+        else fail_turn(a, SC_F_MAX_ROUNDS);
+        break;
     case SC_R_ERR_RETRYABLE:
         if (a->attempt < SC_MAX_ATTEMPTS) { a->phase = SC_BACKOFF; a->attempt++; }
         else fail_turn(a, SC_F_UNREACHABLE);

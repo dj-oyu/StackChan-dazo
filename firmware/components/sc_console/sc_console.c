@@ -23,7 +23,7 @@ static const char *DIR[] = {"DC", "DL", "DU", "DR", "DD"};
 static const char *MSG[] = {"Chat", "CmdStop", "CmdResume"};
 static const char *KIND[] = {"Motion", "Photo", "Sound", "CronSet", "Memory", "WearBare", "WearHacker"};
 static const char *OUTCOME[] = {"TOk", "TBadArgs", "TUnknown", "TDenied", "TBusy", "TFail", "TTimeout"};
-static const char *LLM[] = {"RText", "RTools", "RTruncated", "ErrRetryable", "ErrFatal", "ErrParse", "RRateLimited"};
+static const char *LLM[] = {"RText", "RTools", "RTruncated", "ErrRetryable", "ErrFatal", "ErrParse", "RRateLimited", "RPaused"};
 static const char *PHASE[] = {"Ready", "AwaitLlm", "Backoff", "RunTool", "Done"};
 static const char *FAIL[] = {"FTruncated", "FRejected", "FBadResponse", "FRateLimited", "FUnreachable", "FMaxRounds"};
 static const char *MOOD[] = {"Calm", "Thinking", "Replying", "Sorry"};
@@ -104,7 +104,7 @@ static void dump_chars(const char *s) {
 static void dump_can(const sc_world_t *w) {
     static const int LOG[] = {-2, -1, 0, 1, 2}, BUBBLE[] = {0, 1, SC_BUBBLE_MAX, SC_BUBBLE_MAX + 1}, ITEM[] = {-1, 0, 1, 2, 3, 4, 5, 6},
                      CELL[] = {-1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}, SLIDE[] = {-3, -2, -1, 0, 1, 2, 3},
-                     LLMS[] = {0, 2, 3, 4, 5, 6, 10, 11, 12, 13}, ENUM[] = {0, 1, 2, 3, 4, 5, 6, 7}, ZERO[] = {0};
+                     LLMS[] = {0, 2, 3, 4, 5, 6, 7, 10, 11, 12, 13}, ENUM[] = {0, 1, 2, 3, 4, 5, 6, 7}, ZERO[] = {0};
     _Static_assert(N(ITEM) == SC_SETTING_ITEMS + 2, "kbdSetting は -1 から SETTING_ITEMS まで");
     printf(",\"can\":[");
     bool first = true;

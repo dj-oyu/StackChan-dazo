@@ -68,6 +68,7 @@ module stackchan {
     | ErrFatal                 // 400 / 401 / 403
     | ErrParse                 // JSON が壊れている / バッファに入らない
     | RRateLimited             // 端末側の回数制限
+    | RPaused                  // stop_reason = pause_turn（サーバー側のツールの途中。同じ会話を送って続きを頼む）
   type Phase = Ready | AwaitLlm | Backoff | RunTool | Done
   type FailReason = FTruncated | FRejected | FBadResponse | FRateLimited | FUnreachable | FMaxRounds
   type Result = NoResult | Replied | Failed(FailReason)
@@ -290,7 +291,7 @@ module stackchan {
   pure val DIR_AT = [DC, DL, DU, DR, DD]
   pure val KIND_AT = [Motion, Photo, Sound, CronSet, Memory, WearBare, WearHacker]
   pure val RAN_AT = [TOk, TBadArgs, TUnknown, TDenied, TBusy, TFail, TTimeout]
-  pure val LLM_AT = [RText, RText, RTruncated, ErrRetryable, ErrFatal, ErrParse, RRateLimited]   // 1 番の RTools は道具の数で試す
+  pure val LLM_AT = [RText, RText, RTruncated, ErrRetryable, ErrFatal, ErrParse, RRateLimited, RPaused]   // 1 番の RTools は道具の数で試す
   pure def canList(w: World): Set[(str, int)] = {
     val plain = Set(
       ("powerOn", canPowerOn(w)), ("bootDone", canBootDone(w)), ("markHealthy", canMarkHealthy(w)), ("crash", canCrash(w)),
@@ -324,7 +325,7 @@ module stackchan {
       .union(args("voiceToolRun", 0.to(6), i => canVoiceToolRun(w, RAN_AT[i])))
       .union(args("runTool", 0.to(6), i => canRunTool(w, RAN_AT[i])))
       .union(args("tgArrive", 0.to(2), i => canTgArrive(w, [Chat, CmdStop, CmdResume][i])))
-      .union(args("llm", Set(0, 2, 3, 4, 5, 6), i => canLlm(w, LLM_AT[i])))
+      .union(args("llm", Set(0, 2, 3, 4, 5, 6, 7), i => canLlm(w, LLM_AT[i])))
       .union(args("llm", 10.to(13), i => canLlm(w, RTools([[], [Motion], [Motion, Motion], [Motion, Motion, Motion]][i - 10]))))
   }
 
@@ -850,6 +851,9 @@ module stackchan {
       | ErrFatal => failTurn(a, FRejected)
       | ErrParse => failTurn(a, FBadResponse)
       | RRateLimited => failTurn(a, FRateLimited)
+      | RPaused =>   // 途中までの返事を会話に足す。回はツールと同じに数える
+          if (a.round < MAX_ROUNDS) { ...a, history: a.history.append(EText), round: a.round + 1, attempt: 1 }
+          else failTurn(a, FMaxRounds)
       | ErrRetryable =>
           if (a.attempt < MAX_ATTEMPTS) { ...a, phase: Backoff, attempt: a.attempt + 1 }
           else failTurn(a, FUnreachable)
@@ -997,7 +1001,7 @@ module stackchan {
     nondet k1 = KINDS.oneOf()
     nondet k2 = KINDS.oneOf()
     nondet two = Set(true, false).oneOf()
-    nondet simple = Set(RText, RTruncated, ErrRetryable, ErrFatal, ErrParse, RRateLimited).oneOf()
+    nondet simple = Set(RText, RTruncated, ErrRetryable, ErrFatal, ErrParse, RRateLimited, RPaused).oneOf()
     nondet useTools = Set(true, false).oneOf()
     nondet ran = RAN.oneOf()
     any {

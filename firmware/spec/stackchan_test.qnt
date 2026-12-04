@@ -189,6 +189,15 @@ module stackchan_test {
       .expect(w.ag.result == Failed(FMaxRounds) and w.ag.replies == 1 and w.ag.history == List())
       .then(finish).expect(w.ag.phase == Ready)
 
+  // サーバー側のツール（Web の検索など）が途中で止まったら、同じ会話を送って続きを頼む。回はツールと同じに数える
+  run pausedTest =
+    tgTurn.then(llm(RPaused))
+      .expect(w.ag.phase == AwaitLlm and w.ag.round == 2 and w.ag.attempt == 1 and w.ag.replies == 0)
+      .then(llm(RText)).expect(w.ag.result == Replied and w.ag.history == [EUser, EText, EText])
+      .then(finish).then(tgArrive(Chat)).then(agentStart)
+      .then(llm(RPaused)).then(llm(RPaused)).then(llm(RPaused)).then(llm(RPaused)).then(llm(RPaused))
+      .expect(w.ag.result == Failed(FMaxRounds) and w.ag.replies == 1 and w.ag.history == [EUser, EText, EText])
+
   // 会話中に Telegram から写真: 撮らずに Busy
   run photoBusyDuringTalkTest =
     talking.then(tgArrive(Chat)).then(agentStart)
