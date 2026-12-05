@@ -1832,6 +1832,52 @@ index 8ac0635..411340b 100644
  
      ESP_LOGD(TAG, "Endpoint update sent on H2 stream %lu", (unsigned long)sid);
      /* Response body is discarded — server may send empty response or
+diff --git a/components/microlink/src/ml_derp.c b/components/microlink/src/ml_derp.c
+index 1ae0cf0..46866e8 100644
+--- a/components/microlink/src/ml_derp.c
++++ b/components/microlink/src/ml_derp.c
+@@ -599,6 +599,23 @@ esp_err_t ml_derp_queue_send(microlink_t *ml, const uint8_t *dest_key,
+  * Unified DERP I/O Task
+  * ========================================================================== */
+ 
++/* StackChan: the TLS handshake and the DERP key exchange are about 2 s of
++ * CPU on an ESP32-S3 (97% computation; waiting for the relay is about 60 ms).
++ * At this task's own priority they take every turn of
++ * its core from the application's lower-priority tasks (the face stopped
++ * redrawing for that long). Connect at the lowest application priority, which
++ * shares the core with the main task in turns, and get the priority back for
++ * relaying packets. */
++#define ML_DERP_CONNECT_PRIO    (tskIDLE_PRIORITY + 1)
++
++static esp_err_t derp_connect_yielding(microlink_t *ml) {
++    UBaseType_t prio = uxTaskPriorityGet(NULL);
++    if (prio > ML_DERP_CONNECT_PRIO) vTaskPrioritySet(NULL, ML_DERP_CONNECT_PRIO);
++    esp_err_t ret = ml_derp_connect(ml);
++    if (prio > ML_DERP_CONNECT_PRIO) vTaskPrioritySet(NULL, prio);
++    return ret;
++}
++
+ void ml_derp_tx_task(void *arg) {
+     microlink_t *ml = (microlink_t *)arg;
+     ESP_LOGI(TAG, "DERP I/O task started (Core %d)", xPortGetCoreID());
+@@ -661,7 +678,7 @@ void ml_derp_tx_task(void *arg) {
+                     /* Each attempt can cost a DNS timeout plus a 20 s TLS
+                      * handshake; don't start one that stop will discard. */
+                     if (ml_shutdown_requested(ml)) break;
+-                    if (ml_derp_connect(ml) == ESP_OK) {
++                    if (derp_connect_yielding(ml) == ESP_OK) {
+                         connected_since_ms = ml_get_time_ms();
+                         verbose_phase = true;
+                         break;
+@@ -683,7 +700,7 @@ void ml_derp_tx_task(void *arg) {
+                         vTaskDelay(pdMS_TO_TICKS(2000));
+                     }
+                     if (ml_shutdown_requested(ml)) break;
+-                    if (ml_derp_connect(ml) == ESP_OK) {
++                    if (derp_connect_yielding(ml) == ESP_OK) {
+                         connected_since_ms = ml_get_time_ms();
+                         verbose_phase = true;
+                         break;
 diff --git a/components/microlink/src/ml_filter.c b/components/microlink/src/ml_filter.c
 index 7f93b71..ae8ceee 100644
 --- a/components/microlink/src/ml_filter.c

@@ -45,6 +45,11 @@ CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y
 # これがないと証明書を確かめられずつながらない。入れると、一覧にある GTS Root R4 の鍵で確かめる。
 # ESP-IDF 6.0.1 では、入れるとつなぐたびに内蔵 RAM が漏れるので、net/net.cpp で止めている（消さない）
 CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_CROSS_SIGNED_VERIFY=y
+# 楕円曲線の計算を速くする（S3 には楕円曲線の回路がなく、ソフトで計算する）。DERP の TLS のハンドシェイクが 3.7 s → 2.3 s。
+# 決まった点の倍算に flash 上の表を使う（約 +22 KB）。署名は約 2.7 倍、検証は約 1.7 倍速い
+CONFIG_MBEDTLS_ECP_FIXED_POINT_OPTIM=y
+# 掛け算を 1 回ずつ RSA の回路に渡すと、渡す手間のほうが大きく、楕円曲線の検証はソフトより 6〜12% 遅い。RSA もソフトになる
+# CONFIG_MBEDTLS_HARDWARE_MPI is not set
 # 1 つのパケットを小さくする。既定の 1440 だと IP で 1480 バイトになり、それより小さいパケットしか通さない回線
 # （上限 1460 バイトの回線で確かめた）では、約 1.4KB を超える要求を送れず、相手に切られる（Claude への要求は必ず超える）
 CONFIG_LWIP_TCP_MSS=1360
