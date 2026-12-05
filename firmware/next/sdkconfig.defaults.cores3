@@ -50,6 +50,8 @@ CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_CROSS_SIGNED_VERIFY=y
 CONFIG_MBEDTLS_ECP_FIXED_POINT_OPTIM=y
 # 掛け算を 1 回ずつ RSA の回路に渡すと、渡す手間のほうが大きく、楕円曲線の検証はソフトより 6〜12% 遅い。RSA もソフトになる
 # CONFIG_MBEDTLS_HARDWARE_MPI is not set
+# TLS のセッションを取っておき、つなぎ直すときに再開する（Telegram・Claude）。証明書の検証と鍵交換（約 2 s の計算）を省ける
+CONFIG_ESP_TLS_CLIENT_SESSION_TICKETS=y
 # 1 つのパケットを小さくする。既定の 1440 だと IP で 1480 バイトになり、それより小さいパケットしか通さない回線
 # （上限 1460 バイトの回線で確かめた）では、約 1.4KB を超える要求を送れず、相手に切られる（Claude への要求は必ず超える）
 CONFIG_LWIP_TCP_MSS=1360

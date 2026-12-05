@@ -1833,23 +1833,59 @@ index 8ac0635..411340b 100644
      ESP_LOGD(TAG, "Endpoint update sent on H2 stream %lu", (unsigned long)sid);
      /* Response body is discarded — server may send empty response or
 diff --git a/components/microlink/src/ml_derp.c b/components/microlink/src/ml_derp.c
-index 1ae0cf0..46866e8 100644
+index 1ae0cf0..dace432 100644
 --- a/components/microlink/src/ml_derp.c
 +++ b/components/microlink/src/ml_derp.c
-@@ -599,6 +599,23 @@ esp_err_t ml_derp_queue_send(microlink_t *ml, const uint8_t *dest_key,
+@@ -22,6 +22,7 @@
+ #include "microlink_internal.h"
+ #include "esp_log.h"
+ #include "esp_timer.h"
++#include "freertos/idf_additions.h"
+ #include "esp_random.h"
+ #include "lwip/sockets.h"
+ #include "lwip/netdb.h"
+@@ -599,6 +600,51 @@ esp_err_t ml_derp_queue_send(microlink_t *ml, const uint8_t *dest_key,
   * Unified DERP I/O Task
   * ========================================================================== */
  
 +/* StackChan: the TLS handshake and the DERP key exchange are about 2 s of
 + * CPU on an ESP32-S3 (97% computation; waiting for the relay is about 60 ms).
-+ * At this task's own priority they take every turn of
-+ * its core from the application's lower-priority tasks (the face stopped
-+ * redrawing for that long). Connect at the lowest application priority, which
-+ * shares the core with the main task in turns, and get the priority back for
-+ * relaying packets. */
-+#define ML_DERP_CONNECT_PRIO    (tskIDLE_PRIORITY + 1)
++ * This task runs on core 0 at priority 5, where the connect took every turn
++ * from the application's main task (the face stopped redrawing). Connect from
++ * a short-lived task on the other core instead, below the speech tasks there
++ * (priority 5), so it only uses time that core has spare. Without a second
++ * core (or if the task cannot start), connect here at the lowest application
++ * priority, which shares the core with the main task in turns. */
++#define ML_DERP_CONNECT_PRIO        (tskIDLE_PRIORITY + 1)
++#define ML_DERP_CONNECT_HELPER_PRIO 4
++
++typedef struct {
++    microlink_t *ml;
++    esp_err_t ret;
++    SemaphoreHandle_t done;
++} derp_connect_job_t;
++
++static void derp_connect_helper(void *arg) {
++    derp_connect_job_t *job = (derp_connect_job_t *)arg;
++    job->ret = ml_derp_connect(job->ml);
++    xSemaphoreGive(job->done);
++    vTaskDeleteWithCaps(NULL);
++}
 +
 +static esp_err_t derp_connect_yielding(microlink_t *ml) {
++#if !CONFIG_FREERTOS_UNICORE
++    derp_connect_job_t job = { .ml = ml, .ret = ESP_FAIL, .done = xSemaphoreCreateBinary() };
++    if (job.done) {
++        if (xTaskCreatePinnedToCoreWithCaps(derp_connect_helper, "ml_derp_conn", ML_TASK_DERP_TX_STACK,
++                                            &job, ML_DERP_CONNECT_HELPER_PRIO, NULL, 1,
++                                            MALLOC_CAP_SPIRAM) == pdPASS) {
++            xSemaphoreTake(job.done, portMAX_DELAY);
++            vSemaphoreDelete(job.done);
++            return job.ret;
++        }
++        vSemaphoreDelete(job.done);
++    }
++#endif
 +    UBaseType_t prio = uxTaskPriorityGet(NULL);
 +    if (prio > ML_DERP_CONNECT_PRIO) vTaskPrioritySet(NULL, ML_DERP_CONNECT_PRIO);
 +    esp_err_t ret = ml_derp_connect(ml);
@@ -1860,7 +1896,7 @@ index 1ae0cf0..46866e8 100644
  void ml_derp_tx_task(void *arg) {
      microlink_t *ml = (microlink_t *)arg;
      ESP_LOGI(TAG, "DERP I/O task started (Core %d)", xPortGetCoreID());
-@@ -661,7 +678,7 @@ void ml_derp_tx_task(void *arg) {
+@@ -661,7 +707,7 @@ void ml_derp_tx_task(void *arg) {
                      /* Each attempt can cost a DNS timeout plus a 20 s TLS
                       * handshake; don't start one that stop will discard. */
                      if (ml_shutdown_requested(ml)) break;
@@ -1869,7 +1905,7 @@ index 1ae0cf0..46866e8 100644
                          connected_since_ms = ml_get_time_ms();
                          verbose_phase = true;
                          break;
-@@ -683,7 +700,7 @@ void ml_derp_tx_task(void *arg) {
+@@ -683,7 +729,7 @@ void ml_derp_tx_task(void *arg) {
                          vTaskDelay(pdMS_TO_TICKS(2000));
                      }
                      if (ml_shutdown_requested(ml)) break;
@@ -1878,6 +1914,64 @@ index 1ae0cf0..46866e8 100644
                          connected_since_ms = ml_get_time_ms();
                          verbose_phase = true;
                          break;
+@@ -775,6 +821,30 @@ void ml_derp_tx_task(void *arg) {
+  * DERP Connection Management (called from coord task)
+  * ========================================================================== */
+ 
++/* StackChan: the TLS session of the last DERP connection. A reconnect to the
++ * same relay offers it (session ticket, RFC 5077), and the relay can resume it
++ * without the certificate chain and the key exchange, which are about 1.9 s of
++ * CPU on an ESP32-S3. */
++static mbedtls_ssl_session s_derp_session;
++static bool s_derp_session_ok;
++static char s_derp_session_host[128];
++
++static void derp_session_offer(mbedtls_ssl_context *ssl, const char *host) {
++    if (s_derp_session_ok && strcmp(host, s_derp_session_host) == 0 &&
++        mbedtls_ssl_set_session(ssl, &s_derp_session) != 0) {
++        ESP_LOGD(TAG, "DERP TLS session not offered");
++    }
++}
++
++static void derp_session_save(mbedtls_ssl_context *ssl, const char *host) {
++    if (s_derp_session_ok) mbedtls_ssl_session_free(&s_derp_session);
++    mbedtls_ssl_session_init(&s_derp_session);
++    s_derp_session_ok = strlen(host) < sizeof(s_derp_session_host) &&
++                        mbedtls_ssl_get_session(ssl, &s_derp_session) == 0;
++    if (s_derp_session_ok) strcpy(s_derp_session_host, host);
++    else mbedtls_ssl_session_free(&s_derp_session);
++}
++
+ esp_err_t ml_derp_connect(microlink_t *ml) {
+     /* A failed session is only marked (connected=false) by the read/write
+      * error paths. Free it before the TLS contexts and sockfd below are
+@@ -974,6 +1044,7 @@ esp_err_t ml_derp_connect(microlink_t *ml) {
+         derp_tls_abort(ml, sock);
+         return ESP_FAIL;
+     }
++    derp_session_offer(&ml->derp.ssl, derp_host);
+     /* Store socket fd BEFORE setting bio.
+      * Use custom BIO callbacks that route through ml_read_sock/ml_write_sock,
+      * which transparently support both lwIP and AT socket backends.
+@@ -1003,6 +1074,10 @@ esp_err_t ml_derp_connect(microlink_t *ml) {
+         snprintf(err_buf, sizeof(err_buf), "-0x%04x", (unsigned)-ret);
+ #endif
+         ESP_LOGE(TAG, "TLS handshake failed: %s", err_buf);
++        if (s_derp_session_ok) {   /* do not offer a session that may be the cause */
++            mbedtls_ssl_session_free(&s_derp_session);
++            s_derp_session_ok = false;
++        }
+ #if CONFIG_ML_DERP_VERIFY_CERT
+         uint32_t vflags = mbedtls_ssl_get_verify_result(&ml->derp.ssl);
+         if (vflags != 0 && vflags != (uint32_t)-1) {
+@@ -1016,6 +1091,7 @@ esp_err_t ml_derp_connect(microlink_t *ml) {
+     }
+ 
+     int64_t t_derp_tls = esp_timer_get_time();
++    derp_session_save(&ml->derp.ssl, derp_host);
+     ESP_LOGD(TAG, "[TIMING] DERP TLS handshake: %ld ms", (long)((t_derp_tls - t_derp_tcp) / 1000));
+     ESP_LOGD(TAG, "TLS connected to DERP");
+ 
 diff --git a/components/microlink/src/ml_filter.c b/components/microlink/src/ml_filter.c
 index 7f93b71..ae8ceee 100644
 --- a/components/microlink/src/ml_filter.c

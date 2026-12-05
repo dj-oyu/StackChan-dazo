@@ -286,7 +286,7 @@ void brain_init(const BrainPorts &ports) {
     s_text = (char (*)[ZCLAW_TEXT_MAX])psram_alloc(SC_MAX_INBOX * ZCLAW_TEXT_MAX);
     s_user = (char *)psram_alloc(kUserMax);
     s_jobs = xQueueCreate(8, sizeof(Job));
-    // NVS に書く（回数制限）ので、スタックは内蔵メモリに置く
-    xTaskCreate(worker, "brain", 8192, nullptr, 4, nullptr);
+    // NVS に書く（回数制限）のでスタックは内蔵に置く。TLS（約 2 秒の計算）で顔を止めないよう、core 1 で声（5）より下で動かす
+    xTaskCreatePinnedToCore(worker, "brain", 8192, nullptr, 4, nullptr, 1);
     ESP_LOGI(TAG, "model=%s", zclaw_model());
 }
