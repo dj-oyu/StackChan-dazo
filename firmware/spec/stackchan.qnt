@@ -754,7 +754,10 @@ module stackchan {
   // 応答が終わった。ツールの呼び出しに答え終わっていること
   pure def canResponseDone(w: World): bool = w.talk == TResponding and w.voiceCall.length() == 0
   pure def fResponseDone(w: World): World = { ...w, talk: TListening }
-  // 喋っている途中で話しかけられた: 応答を止め、まだ実行していない呼び出しは取り消す
+  // 半二重: マイクの音を送るのは聞いているときだけ。返事の途中に送ると、スピーカーの声をサーバーが話しかけと取り違えた。
+  // AEC（esp-sr）はエコーと一緒に割り込みの声も消し、声で割り込めなかった（tools/echo_probe.py --rec）。割り込みは顔のタッチ（bargeIn）
+  pure def talkSendsMic(w: World): bool = w.mode == Talk and w.talk == TListening
+  // 喋っている途中で顔をタッチされた: 応答を止め、まだ実行していない呼び出しは取り消す
   pure def canBargeIn(w: World): bool = w.talk == TResponding
   pure def fBargeIn(w: World): World =
     { ...w, talk: TListening, voiceCall: List(),

@@ -65,6 +65,7 @@ sc_err_t mode_post(const sc_event_t *e) {
     if (err != SC_OK) return err;
     sync();
     if (e->kind == SC_EV_REMOTE_CMD) robot_head_nudge(e->arg);   // 首は遠隔操作が持ったあとで動かす
+    if (e->kind == SC_EV_BARGE_IN) voice_rt_barge();   // 返事の途中のタッチ。Realtime はつけたまま、返事だけを取り消す
     return err;
 }
 

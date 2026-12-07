@@ -111,6 +111,7 @@ bool net_save_config(const char *key, const char *value) {
                                  sizeof(NetConfig::tg_chat), sizeof(NetConfig::ts_key), 512};   // 読む側の大きさ（Claude の鍵は zclaw の LLM_API_KEY_BUF_SIZE）
     bool known = false;
     for (int i = 0; i < SC_SETTING_ITEMS; i++) known = known || (strcmp(kConfigKeys[i], key) == 0 && strlen(value) < MAX[i]);
+    known = known || (strcmp(key, "oai_key") == 0 && strlen(value) < 256);   // OpenAI の鍵（Realtime。voice/realtime.cpp が読む）。本体では打たない
     for (const char *p = value; *p; p++) known = known && (unsigned char)*p >= ' ' && *p != 0x7f;   // 見えない字（貼り付けの失敗など）は書かない
     nvs_handle_t h;
     if (!known || nvs_open("sc", NVS_READWRITE, &h) != ESP_OK) return false;

@@ -72,8 +72,19 @@ static bool tapped(const sc_world_t *w, sc_event_t *e) {
         e->arg = i == 2 ? 1 : -1;   // ▲ は古いほうへ
         return true;
     }
-    // 消えている画面をつける・吹き出しを進める・入力欄を出す。出ていれば、入力欄でキーボードを開く
-    if (w->screen == SC_AVATAR) e->kind = w->field && s.y0 >= kFieldTop && s.y >= kFieldTop ? SC_EV_KBD_ASK : SC_EV_TOUCH;
+    // 声の会話の間: 喋っていれば黙らせて続きを聞く（Realtime は返事を取り消す）。聞いている・考えている間は終わる
+    if (w->screen == SC_AVATAR && (w->mode == SC_VCHAT || w->mode == SC_TALK)) {
+        e->kind = w->mode == SC_VCHAT && w->voice.phase == SC_VSPEAKING ? SC_EV_SPEAK_END
+                  : w->talk == SC_TRESPONDING ? SC_EV_BARGE_IN : SC_EV_TALK_END;
+        e->how = SC_END_TOUCH;
+    } else if (w->screen == SC_AVATAR) {
+        // 顔に触れると、声の会話を始める（テキストだけのプロバイダーは本体で聞く、Realtime はつなぐ）。
+        // そうでなければ、消えている画面をつける・吹き出しを進める・入力欄を出す。出ていれば、入力欄でキーボードを開く
+        bool face = s.y0 < kFieldTop && s.y < kFieldTop;
+        e->kind = SC_EV_WAKE;
+        if (!(face && !w->asleep && !w->overlay && w->bubble == 0 && sc_can(w, e)))
+            e->kind = w->field && s.y0 >= kFieldTop && s.y >= kFieldTop ? SC_EV_KBD_ASK : SC_EV_TOUCH;
+    }
     else if (w->screen == SC_ONBOARDING) e->kind = s.x < kItemW ? SC_EV_GUIDE_PREV : SC_EV_GUIDE_NEXT;
     else if (w->screen == SC_SETTINGS) {
         static const sc_event_kind_t BUTTON[] = {SC_EV_SETTINGS_CLOSE, SC_EV_OUTFIT_NEXT, SC_EV_PROVIDER_NEXT, SC_EV_SETTINGS_REBOOT};

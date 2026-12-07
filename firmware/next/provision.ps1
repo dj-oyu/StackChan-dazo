@@ -1,4 +1,4 @@
-# 本体に設定（Wi-Fi・Telegram・Claude・Tailscale）を書く。値はここで本人が打つ（画面にもログにも出さない）。
+# 本体に設定（Wi-Fi・Telegram・Claude・Tailscale・OpenAI）を書く。値はここで本人が打つ（画面にもログにも出さない）。
 #   pwsh -File firmware/next/provision.ps1 -Port COM9
 # 空のまま Enter を押した項目は変えない。Wi-Fi は、元のファームで設定してあればそれを使うので省いてよい。
 # 書いたあと本体を再起動すると効く（このスクリプトの最後に再起動する）。
@@ -24,6 +24,7 @@ $items["tg_token"] = Read-Plain "Telegram のボットのトークン" -Secret
 $items["tg_chat"] = Read-Plain "Telegram の chat ID"
 $items["llm_key"] = Read-Plain "Claude の API キー" -Secret
 $items["ts_key"] = Read-Plain "Tailscale の auth key" -Secret
+$items["oai_key"] = Read-Plain "OpenAI の API キー（Realtime の声の会話）" -Secret
 
 $lines = @()
 foreach ($k in $items.Keys) { if ($items[$k]) { $lines += "cfg $k $($items[$k])" } }

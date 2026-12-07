@@ -15,7 +15,7 @@ struct NetConfig {
 
 // NVS から読む。Wi-Fi の名前があれば true（＝設定済み）
 bool net_load_config(NetConfig *c);
-// USB の口の 1 行「cfg <key> <value>」で NVS に書く（key は wifi_ssid / wifi_pass / tg_token / tg_chat / ts_key / llm_key）。
+// USB の口の 1 行「cfg <key> <value>」で NVS に書く（key は wifi_ssid / wifi_pass / tg_token / tg_chat / ts_key / llm_key / oai_key）。
 // 値も長さもログに出さない。長すぎる値は書かない。書いたら再起動で効く
 bool net_save_config(const char *key, const char *value);
 extern const char *const kConfigKeys[SC_SETTING_ITEMS];   // 本体で打てる設定の key。並びは ui.cpp の kItems と同じ

@@ -21,8 +21,8 @@
     "firmware/spec/stackchan.qnt": 1200,
     "firmware/components/sc_core/sc_core.c": 710,
     "firmware/components/sc_core/include/sc_core.h": 240,
-    "firmware/next/main/devices/cores3.cpp": 470,
-    "firmware/next/main/main.cpp": 420,
+    "firmware/next/main/devices/cores3.cpp": 478,
+    "firmware/next/main/main.cpp": 457,
     "firmware/next/components/face3d/face3d_data.cpp": 2020,
     "firmware/next/components/jscan/jscan.c": 560,
     "firmware/test/host/jscan_test.cpp": 580,
@@ -36,8 +36,8 @@
       "max_files": 5
     },
     "firmware/test/host": {
-      "max_lines": 3555,
-      "max_files": 16
+      "max_lines": 4220,
+      "max_files": 18
     },
     "firmware/tools/harness": {
       "max_lines": 400,
@@ -48,8 +48,8 @@
       "max_files": 2
     },
     "firmware/next/main": {
-      "max_lines": 4076,
-      "max_files": 37
+      "max_lines": 6080,
+      "max_files": 49
     },
     "firmware/next/components/zclaw": {
       "max_lines": 210,
@@ -144,6 +144,10 @@
     ]
   },
   "reasons": [
+    "next/main の上限を 6010 行・49 ファイルに：AEC を別のタスクに分け（読むタスクで AEC をかけるとマイクの DMA があふれ、参照とずれた）、Realtime のときは作業領域（内蔵 RAM）から借りて作る devices_aec を足した（PSRAM では 1 回分 32 ms の音に平均 18〜23 ms）。mic.cpp が 400 行を超えたので、エコーの試しを devices/echo.cpp に分けた",
+    "next/main の上限を 5920 に：エコーの試しに echo talk（静か・声だけ・声に似た音だけ・両方 と進めて、マイク・参照・AEC の後・門を録る）を足した。しきい値を耳で合わせるのをやめ、tools/echo_probe.py で声とエコーを分ける値を決めるため",
+    "next/main の上限を 5870、main.cpp を 457 に：エコーの試し（シリアルの echo。掃引音を流してマイクと参照を録る、devices/mic.cpp と tools/echo_probe.py）を足した。参照が DMA のたまり方で 0〜40 ms ずれ、スピーカーは振幅 4000 を超えると線形でないと分かり、参照を I2S の送り終わりで写すよう直した",
+    "next/main の上限を 5810 に：鳴らしている間の門（AEC の消し残りの比を覚え、それより大きい音だけ人の声として通す）を devices/mic.cpp に足した。消し残りがサーバーに届き、返事をくり返したため",
     "2026-11-30: 初期値。仕様 stackchan.qnt（画面 7・モード 3・遷移 53）と sc_core の最初の実装に合わせた",
     "2026-11-30: 新しいファーム next/（QEMU で動かす段階、資源と首・LED・表情の切り替えまで）と、PC・QEMU で共通の入出力 sc_console、QEMU のテスト test/qemu を足した。依存の向きと禁止の対象を next/main に移した",
     "2026-11-30: 初期設定の入力待ちの間、本体の画面に Telegram の準備の手順を出す（ユーザーの希望）。ページを送る・戻す遷移 guideNext / guidePrev の 2 つ",
@@ -195,6 +199,15 @@
     "2026-12-04: microlink の cJSON 外しの段 2（ユーザーの希望。docs/jscan-spec.md 10.9）。microlink が送る 4 種の JSON（RegisterRequest、MapRequest の Stream=false・Stream=true・場所の知らせ）を jw で書く ml_json_request を ml_json に足した（ml_json.c・ml_json.h +105 行）。PC のテスト ml_json_test.cpp（+100 行）は、今の microlink が cJSON で組み立てる木を写したものの出力と、バイトまで比べる。状態と遷移は増やしていない",
     "2026-12-04: microlink の cJSON 外しの段 3 の前半（ユーザーの希望。docs/jscan-spec.md 10.9）。パケットフィルター ml_filter.c をパッチで jscan にする。PC のテスト test/host/ml_filter_test.cpp（+1 ファイル・+228 行）は、取ってきた元の ml_filter.c（cJSON）と書き換えたものを並べて組み、でたらめな PacketFilter とパケットで判定と数をすべて比べる。Windows で組むための arpa/inet.h の代わり test/host/shim（+1 ファイル・+5 行）と run.sh +20 行。test/host は 3500 行・16 ファイル。状態と遷移は増やしていない",
     "2026-12-04: microlink の cJSON 外しの段 3 の後半（ユーザーの希望。docs/jscan-spec.md 10.9）。ml_coord.c の読む側と書く側を ml_json・jscan につなぎ、置き場を 16 バイトに揃えた（patches/microlink.patch。数えない）。ml_json のキー表（約 2 KB）を PSRAM の .bss に移す 6 行で、ml_json は 460 行。実機で、送る JSON の長さ・peer・DERP の地域・フィルターの規則の数が置き換える前と同じことを確かめた。状態と遷移は増やしていない",
-    "2026-12-04: Web の検索とページの取得（ユーザーの希望: ネットの検索やリンクの中身を StackChan に伝える。Anthropic の側で動くツール web_search・web_fetch に任せ、本体は取りに行かない）。仕様は、サーバー側のツールが途中で止まった返事 RPaused（stop_reason = pause_turn）を LlmResp に足した。同じ会話を送って続きを頼み、回はツールと同じに数える（MAX_ROUNDS で打ち切り）。状態（Phase など）と遷移の数は増やしていない。brain/chat は、ツールの定義 2 つ、pause_turn とコンテナの番号の扱い、システムプロンプト、履歴が置き場の半分を超えたら次のターンの始めに全部忘れる決まり（Web の結果で履歴が大きくなり、足せないまま詰まるのを防ぐ）。置き場は返事 128 KB・会話 256 KB（PSRAM +192 KB）。上限は stackchan.qnt +5、next/main +31、test/host +55 行（chat_test.cpp）"
+    "2026-12-04: Web の検索とページの取得（ユーザーの希望: ネットの検索やリンクの中身を StackChan に伝える。Anthropic の側で動くツール web_search・web_fetch に任せ、本体は取りに行かない）。仕様は、サーバー側のツールが途中で止まった返事 RPaused（stop_reason = pause_turn）を LlmResp に足した。同じ会話を送って続きを頼み、回はツールと同じに数える（MAX_ROUNDS で打ち切り）。状態（Phase など）と遷移の数は増やしていない。brain/chat は、ツールの定義 2 つ、pause_turn とコンテナの番号の扱い、システムプロンプト、履歴が置き場の半分を超えたら次のターンの始めに全部忘れる決まり（Web の結果で履歴が大きくなり、足せないまま詰まるのを防ぐ）。置き場は返事 128 KB・会話 256 KB（PSRAM +192 KB）。上限は stackchan.qnt +5、next/main +31、test/host +55 行（chat_test.cpp）",
+    "2026-12-04: 本体内の文字起こし（ユーザーと決めた最初の一歩: 顔に触れて聞き始め → ES7210 のマイク → Ralomi 990k でかな。docs/stt-ralomi.md）。仕様は変えていない（wake・heard・heardNothing・chatReply・speakEnd・talkEnd は spec/voice.qnt にもうあった）。next/main に 4 ファイル: voice/stt.cpp（esp-dl で 1 秒ずつ推論、状態 8 個を渡す）、voice/listen.cpp・listen.h（log-Mel・話し終わり・音量合わせ・CTC。ESP-IDF に依存せず PC でテスト）、devices/mic.cpp（ES7210 のレジスターを直接書く。esp_codec_dev は入れない）。FFT は自前で esp-dsp も入れない。main.cpp +15（聞き取りと読み上げの終わりをイベントにする chat_tick）、cores3.cpp +8（I2C を渡す・スピーカーの線をマイクに貸す）。上限は next/main +565 行・+4 ファイル、test/host +231 行・+1 ファイル（listen_test.cpp と touch_test.cpp）。状態と遷移は増やしていない",
+    "2026-12-05: 声の会話の間、顔の下の帯に今の段を出す（ユーザーの希望: 聞いている・文字にしている・Claude を待っている・喋っているの見分けが画面でつかない）。聞いている・声が来た・黙り始めて文字にしている・考えている（聞き取ったかなも）を、顔を隠さないよう下の端の 1 行の札に、0.4 秒ごとに増える点つきで出し、喋っている間は返事の吹き出し。聞いている間の細かい段は仕様にないので、stt.cpp が出す段を main.cpp が ui に写す（apps は voice を読めない）。ui.cpp +22、ui.h +8、stt.cpp +5、main.cpp +2、test/host +7 行（touch_test.cpp）。顔も段ごとに変える（ユーザーの希望: 待機・聞き取り・回答待ちにふさわしい表情と動き）。仕様で会話の間の顔の持ち主は Status（モードの表示）なのに、C では何も出していなかった。声を待つ（見上げてにこやか）・声が来た（小さくうなずく）・文字にしている／考えている（首をかしげて上を見る）・喋る（にこやかに揺れる）の型を motion に足し、首は持たないので画面の頭と目だけで動かす。motion.cpp +14、motion.h +5、robot +6、main.cpp +3、test/host +27 行（motion_test.cpp）。状態と遷移は増やしていない",
+    "2026-12-05: 読み上げの字幕（ユーザーの希望: 喋りながら、今どの部分かを原文で、声より少し先に見せる。設計は docs/caption-design.md）。前処理（英単語のカナ・全角）のあとでは原文の位置が分からないので、読み上げは原文を先に文で切ってから文ごとに前処理し、文の音が輪のどこから始まるかを印として残す。字幕は聞こえている位置より 0.5 秒先の文と、その文のどこまで来たかを受け、句（読点）ごとのコメントにして、ニコニコ動画のように画面全体の 9 段を右から左へ 7 秒で横切らせる（ユーザーの希望: 文の詰まり具合で読む速さが変わるので、内容を埋め尽くさない複数行で。独自の形は作らない。背景の箱なし・白い字に黒い縁。段は上から、前のコメントとぶつからない段。どこもふさがっていれば、いちばん早く空く段に重ねる。下の 2 段だけ・上の端の 1 段・縦に送る版は、頼まれた形ではないと言われて直した）。返事の窓は 3 行から 2 行にし（ユーザー: 顔が隠れる）、会話では話し終えたら下に出す。窓と段の札はコメントの上に描く。字幕と札は ui.cpp が 400 行を超えるので apps/voiceui.cpp（+1 ファイル・140 行。句は PSRAM の 24 個の置き場を使い回す）に分けた。字幕の字は、句を作るときに字と縁の濃さを絵（PSRAM）に一度だけ描き、毎回はその絵を重ねる（フォントはフラッシュにあり、縁の分も含めて毎回 5 回描くと、読み上げの合成とキャッシュを取り合って遅い。text.cpp・text.h に text_alpha と text_mix +21）。句の切り方・コメントの位置・段がふさがっていないかは純粋な関数として ui.h に置き、PC で試す（touch_test.cpp）。フォントにない半角の空白に幅を持たせ、画面の外の字は描かない（text.cpp +6）。文の切り方と印の選び方は ESP-IDF に依存しない voice/caption.h（+1 ファイル・60 行。PC のテストは listen_test.cpp）。tts.cpp（印・voice_caption、原文を放すのを鳴り終えたあとに）、main.cpp・voice.h・voice.cpp は数行ずつ。状態と遷移は増やしていない",
+    "2026-12-05: Realtime の声の会話（ユーザーの希望: プロバイダーが Realtime のときは OpenAI Realtime API で話す。音は軽い G.711 μ-law 8 kHz）。仕様は変えていない（Talk の talkConnected・talkConnectFail・userSpoke・responseDone・bargeIn・talkEnd・talkDrop は前からある）。WebSocket は ESP-IDF 6 に入っていないので、esp_tls の上に小さく書いた。形の変換（G.711・16 → 8 kHz・base64・フレーム・メッセージ）を voice/rt.cpp に分けて PC で試し（rt_test.cpp）、つなぐところを voice/realtime.cpp に置いた。main.cpp は Talk のイベントを渡す talk_tick の分。next/main は 3 ファイル・約 650 行、test/host は 1 ファイル・約 230 行増える。実機で「同じ返事が 2 回」になったので、返事の後にたまった音を捨てる（input_audio_buffer.clear）・サーバーに返事を取り消させない・しきい値 0.7 を足した（その後、下の AEC に置き換えた）",
+    "2026-12-05: Realtime の会話でエコーキャンセル（ユーザーの希望: 喋りながら聞いて、声で割り込めるように。AEC で自分の声を防ぐ）。マイクとスピーカーで I2S0 を全二重で共有（25 kHz）し、esp-sr の AEC（16 kHz だけ）に通す。CoreS3 の ES7210 の MIC3 にはスピーカーの音が戻らなかった（実機で返事の間も 0 前後。自分の声で割り込み続けた）ので、参照はスピーカーに送った音そのもの（devices/pcm の PcmRef。送りと受けは同じ時計なので遅れは DMA の分で一定）。25 → 16 kHz の多相 FIR と参照の FIFO は ESP-IDF に依存しない devices/pcm.{h,cpp}（+2 ファイル・約 90 行。PC のテストは rt_test.cpp +45 行）、mic.cpp は書き直し（+40 行）。顔の 1 枚が 40 → 80〜200 ms に落ちたので、読むタスクは顔と別のコア 1 に置き、1 秒鳴らしていなければ AEC を通さない。esp-sr が esp-dl の演算を絞る yml を持ち込み、文字起こし（Ralomi）が Slice を使えなくなったので、espdl_all.compile_req.yml で全部を戻す（CMakeLists +4 行）。実機で、すぐ横のスピーカーの音でマイク（33 dB）が割れて消し残りが大きく、自分の声で割り込み続けたので、ゲインを 15 dB に下げて AEC の後で 8 倍に戻し（鳴らしている間はかけない）、割れた数をログに出す（mic.cpp +5 行）。返事の再生は送受信と別のタスクにした（同じループでは DMA が切れてプツプツ鳴り、参照もずれた）",
+    "2026-12-06: AI が気持ちで動きを頼む（ユーザーの希望: 感情をグループに分け、ツールで指定されたら、そのグループの動きから、今やっている動きとは違うものをランダムに選ぶ）。robot_motion の名前は、動作（nod など）と気持ちのグループ（happy・sad・angry・doubt・sleepy・mischief）にし、使っていなかった表情（ぷいっ・ニヤリ）、暗くなるエモート（shadow）、頭の傾き（roll）を使う動きを 11 個足した。ツールの種類は増やしていないので、仕様の状態と遷移は変えていない。motion.cpp +43、motion.h +5、robot.cpp +3、chat.cpp +2、test/host +26 行（motion_test.cpp）。next/main の上限は 6055 行、test/host は 4195 行",
+    "2026-12-06: 気持ちの動きに、頭の傾きと頬の赤みを乱数で重ねる（ユーザーの希望: 関連する気持ちのグループが選ばれたとき、ランダムで重ねがけ）。傾きは全部の気持ち、赤みは happy・angry・mischief だけ。頼まれた動きの間だけ重ね、終われば戻す。頬の赤みは face3d の入力に足した（表情の赤みに足す）。motion.cpp +11、motion.h +2、test/host +18 行。next/main の上限は 6065 行、test/host は 4210 行",
+    "2026-12-07: 割り込みが効かない原因を実際の会話で調べるため、エコーの試しに echo rec を足す（Realtime で話している最中に 13 秒、マイク・参照・AEC の後・門を録る。鳴らさず、マイクと AEC は会話のもの）。echo.cpp +12、門の説明 +1 行。next/main の上限は 6080 行",
+    "2026-12-07: Realtime を半二重にする（ユーザーの決定: AEC をあきらめ、返事の間はマイクを送らず、割り込みは顔のタッチ）。spec の talkSendsMic と rt_sends_mic のテスト。rt_test +4 行、stackchan_test.qnt は上限の外。test/host の上限は 4220 行"
   ]
 }

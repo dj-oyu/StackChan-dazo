@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "apps/touch.h"
+#include "apps/ui.h"
 
 static int s_failed;
 #define CHECK(c) \
@@ -305,6 +306,58 @@ int main() {
     feed(true, 160, 120, 1100);
     feed(false, 0, 0);
     CHECK(w.screen == SC_AVATAR);
+
+    // 声の会話（テキストだけのプロバイダー）: ネットにつながっていれば、顔に触れると聞き始める。入力欄は顔の下の帯で開く
+    start();
+    post(SC_EV_WIFI_UP);
+    post(SC_EV_INTERNET_UP);
+    tap(160, 120);
+    CHECK(w.mode == SC_VCHAT && w.voice.phase == SC_VLISTENING && !w.field);
+    tap(160, kFieldTop + 10);   // 聞いている間は、どこに触れても会話が終わる
+    CHECK(w.mode == SC_IDLE && !w.field);
+    tap(160, kFieldTop + 10);
+    CHECK(w.mode == SC_IDLE && w.field);
+    w.field = false;
+    tap(160, 120);
+    CHECK(w.mode == SC_VCHAT);
+    w.voice.phase = SC_VSPEAKING;   // 喋っている間に触れると黙らせて、続きを聞く
+    tap(160, 120);
+    CHECK(w.mode == SC_VCHAT && w.voice.phase == SC_VLISTENING && w.voice.interrupted == 1);
+    tap(160, 120);
+    CHECK(w.mode == SC_IDLE);
+    // 声の会話の間は、顔の下の帯に今の段を出す（聞いている・声が来た・文字にしている・考えている）。喋っている間は字幕
+    CHECK(strcmp(ui_voice_cue(SC_VLISTENING, UI_WAITING), "きいてるよ") == 0);
+    CHECK(strcmp(ui_voice_cue(SC_VLISTENING, UI_HEARING), "うんうん") == 0);
+    CHECK(strcmp(ui_voice_cue(SC_VLISTENING, UI_WRITING), "もじにしてる") == 0);
+    CHECK(strcmp(ui_voice_cue(SC_VTHINKING, UI_WAITING), "かんがえちゅう") == 0);
+    CHECK(ui_voice_cue(SC_VSPEAKING, UI_WAITING) == nullptr && ui_voice_cue(SC_VIDLE, UI_HEARING) == nullptr);
+    // 喋っている間の字幕（docs/caption-design.md）。ニコニコ動画のコメントのように、句ごとに画面全体の段を右から左へ流す。
+    // 右の端の外から左の端の外まで、幅によらず kFlowUs（7 秒）で横切る
+    CHECK(ui_comment_x(0, 100) == kScreenW && ui_comment_x(kFlowUs, 100) == -100 && ui_comment_x(kFlowUs / 2, 100) == (kScreenW - 100) / 2);
+    CHECK(kFlowUs >= 6000000 && kFlowUs <= 8000000);
+    CHECK(ui_comment_y(0) >= 0 && ui_comment_y(kLanes - 1) + kLineH <= kScreenH && ui_comment_y(1) - ui_comment_y(0) == kLineH);   // 段は画面全体
+    // 長い文は句（読点の後ろ）で分ける
+    CHECK(ui_phrase_end("はい、そうです。") == strlen("はい、"));
+    CHECK(ui_phrase_end("ok, then") == strlen("ok, "));
+    CHECK(ui_phrase_end("一つ，二つ") == strlen("一つ，"));
+    CHECK(ui_phrase_end("区切りなし") == strlen("区切りなし"));
+    // 段がふさがっていないか。B（幅 b、0 秒に出た）がいる段に、A（幅 a）を now に出してよいか
+    CHECK(!ui_lane_free(0, 100, kFlowUs / 10, 100));      // B の尻がまだ右の端から入りきっていない
+    CHECK(ui_lane_free(0, 100, kFlowUs / 2, 100));        // 同じ幅なら、同じ速さなので追いつかない
+    CHECK(!ui_lane_free(0, 20, kFlowUs / 10, 320));       // 幅の広い A は速いので、B が出きる前に追いつく
+    CHECK(ui_lane_free(0, 20, kFlowUs * 6 / 10, 320));    // 遅れて出れば追いつかない
+    post(SC_EV_BUBBLE_SHOW, 1);   // 吹き出しが出ていれば、まず閉じる
+    tap(160, 120);
+    CHECK(w.mode == SC_IDLE && w.bubble == 0);
+    w.provider = SC_PREALTIME;   // Realtime の会話（Talk）: 顔に触れるとつなぎ始める
+    tap(160, 120);
+    CHECK(w.mode == SC_TALK && w.talk == SC_TCONNECTING);
+    post(SC_EV_TALK_CONNECTED, 0);
+    post(SC_EV_USER_SPOKE, 0);
+    tap(160, 120);   // 返事の途中に触れると、黙らせて聞き直す
+    CHECK(w.mode == SC_TALK && w.talk == SC_TLISTENING);
+    tap(160, 120);   // 聞いている間に触れると終わる
+    CHECK(w.mode == SC_IDLE);
 
     // 初期設定: 右で次、左で前、長押しでホームへ（ホームの長押しで設定を開ける）
     start(false);

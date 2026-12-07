@@ -106,7 +106,8 @@ static void write_head(Chat &c) {
     tool_def(w, MOTION,
         "顔と首を合わせて動かす。1 回だけ動き、数秒で元に戻る。nod はうなずく、shake は首を横に振る、"
         "look_left と look_right は、相手から見た左と右を向く、look_up は上を向く。"
-        "ほかの名前は、その気持ちの表情と動きをする。", "motion", c.motion_name);
+        "ほかの名前は気持ちで、その気持ちの動きのどれかをする（動いている途中に同じ気持ちを頼むと、違う動きに替わる）。happy は喜び、"
+        "sad は悲しみや落ち込み、angry は怒りやすねた気持ち、doubt は疑問、sleepy は眠気、mischief はいたずらや悪だくみ。", "motion", c.motion_name);
     tool_def(w, OUTFIT,
         "画面の 3D の顔の服を着替える。normal は服のない普段の姿、hacker は蛍光色の柄のフード。"
         "次に着替えるまで、そのまま着ている。本体の設定画面でも変わるので、今の服は、このツールの結果でだけ分かる。",

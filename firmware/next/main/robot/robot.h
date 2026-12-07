@@ -11,6 +11,7 @@ void robot_idle_motion(bool on);
 void robot_beat(bool on);
 void robot_give(RobotPart part, RobotDriver driver);
 void robot_mood(MotionMood mood);   // エージェントの様子を、待機の動きに出す
+void robot_status(MotionStatus status);   // 声の会話の段を顔に出す（顔の持ち主が Status の間。ほかに渡ると STATUS_NONE に戻る）
 void robot_play(int i);             // エージェントに頼まれた動き（motion_name の番号）を 1 回する
 void robot_wear(bool hood);          // 服装（普段の姿か、ハッカーの服）
 void robot_mouth(float level);      // 読み上げの声の大きさ 0..1（黙っている間は 0）。robot_tick の前に毎回入れると、口が開け閉めする

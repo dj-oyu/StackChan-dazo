@@ -32,3 +32,5 @@ bool devices_camera_gray(uint8_t *) { return false; }
 void devices_servo(int, int, int) {}
 int devices_servo_zero(int id) { return id == 1 ? 460 : 620; }
 bool devices_touch(TouchSample *) { return false; }
+void devices_echo_probe(int) {}
+void devices_aec(bool) {}

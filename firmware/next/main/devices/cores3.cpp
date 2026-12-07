@@ -341,6 +341,8 @@ const uint8_t *devices_dict(size_t *bytes) {
 }
 
 // ---------- スピーカー ----------
+// I2S0 はマイクと全二重で共有する（devices/mic.cpp の audio_tx が作る。フレームは 16 bit × 左右）
+i2s_chan_handle_t audio_tx();
 static i2s_chan_handle_t s_tx;
 
 static void amp(uint8_t reg, uint16_t v) {   // AW88298 のレジスターは 16 bit（上位が先）
@@ -349,29 +351,16 @@ static void amp(uint8_t reg, uint16_t v) {   // AW88298 のレジスターは 16
 }
 
 static void speaker_init(int rate) {
-    i2s_chan_config_t cc = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_1, I2S_ROLE_MASTER);
-    cc.dma_desc_num = kSpeakerQueue / 512;
-    cc.dma_frame_num = 512;
-    cc.auto_clear = true;   // 送るものがないあいだは無音
-    ESP_ERROR_CHECK(i2s_new_channel(&cc, &s_tx, nullptr));
-    i2s_std_config_t sc = {};
-    sc.clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG((uint32_t)rate);
-    sc.slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_MONO);
-    sc.slot_cfg.slot_mask = I2S_STD_SLOT_BOTH;   // 左右に同じ音
-    sc.gpio_cfg.mclk = I2S_GPIO_UNUSED;
-    sc.gpio_cfg.bclk = GPIO_NUM_34;
-    sc.gpio_cfg.ws = GPIO_NUM_33;
-    sc.gpio_cfg.dout = GPIO_NUM_13;
-    sc.gpio_cfg.din = I2S_GPIO_UNUSED;
-    ESP_ERROR_CHECK(i2s_channel_init_std_mode(s_tx, &sc));
-    ESP_ERROR_CHECK(i2s_channel_enable(s_tx));
-    amp(0x61, 0x0673);       // ブーストを使わない
+    s_tx = audio_tx();
+    amp(0x61, 0x1673);       // ブーストを常に（電源の高さが音で変わらず、大きい音でも割れにくい）
     amp(0x04, 0x4040);       // I2S を受ける、電源を入れる
     amp(0x05, 0x0008);       // ミュートしない
     amp(0x06, 0x14C5);       // BCK は 16 bit × 2、サンプリングレートは 24 kHz の設定（25 kHz で鳴らす）
     amp(0x0C, 0x0064);       // 音量
     ESP_LOGI(TAG, "speaker=%d Hz", rate);
 }
+
+i2c_master_bus_handle_t cores3_i2c() { return s_bus; }   // マイク（devices/mic.cpp）が ES7210 に使う
 
 // アンプ（AW88298）の PLL は I2S の BCK に合わせる。S3 には APLL がなく、160 MHz を端数で割るレート（22.05 kHz・44.1 kHz）では
 // BCK が揺れて PLL がロックしたり外れたりし、音が出ない。160 MHz をちょうど割り切れる 25 kHz（MCLK 6.4 MHz = 160 MHz / 25）で鳴らし、

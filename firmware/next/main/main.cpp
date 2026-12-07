@@ -11,6 +11,7 @@
 #include "apps/touch.h"
 #include "apps/ui.h"
 #include "devices/devices.h"
+#include "esp_attr.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_system.h"
@@ -171,8 +172,10 @@ static void draw_tick() {
         return;
     }
     s_next_draw = s_next_draw + kFaceUs > t ? s_next_draw + kFaceUs : t + kFaceUs;
-    float dt = (float)(t - last) * 1e-6f;
+    float dt = (float)(t - last) * 1e-6f, at;   // at: 字幕の文のどこまで声が来たか
     last = t;
+    EXT_RAM_BSS_ATTR static char cap[512];   // 読み上げている文（字幕。喋っていなければ空）
+    voice_caption(cap, sizeof cap, &at), ui_set_caption(cap, at, t);
     robot_face_update(dt < 0.2f ? dt : 0.2f);   // しばらく止まっていたときは、続きからゆっくり動かす
     update += esp_timer_get_time() - t;
     draw_screen();
@@ -194,6 +197,10 @@ static void offer_candidate() {
 #endif
 }
 
+#if !CONFIG_SC_BOARD_QEMU
+static char s_heard[512];   // 声で聞き取ったかな（エージェントに渡す）
+#endif
+
 static void apply(const sc_event_t *e) {
     const sc_world_t *w = mode_world();
     int32_t alerts = w->n.stall_alerts, inbox = w->ag.inbox_len, saves = w->n.saves;
@@ -214,6 +221,7 @@ static void apply(const sc_event_t *e) {
     if (e->kind == SC_EV_INTERNET_UP) net_tailnet_start();
     if (w->n.stall_alerts > alerts) net_tg_send_photo("StackChan: 動きが止まりました（5 分間変化なし）");
     if (w->ag.inbox_len > inbox && w->ag.inbox[inbox] == SC_FROM_DEVICE) brain_typed(typed);
+    if (w->ag.inbox_len > inbox && w->ag.inbox[inbox] == SC_FROM_VOICE) brain_typed(s_heard);
     if (w->n.saves > saves) ui_set_item(w->kbd_item, net_save_config(kConfigKeys[w->kbd_item], typed) ? ITEM_SAVED : ITEM_FAILED);
     if (w->outfit != outfit) net_save_choice("outfit", w->outfit == SC_HACKER);
     if (w->provider != provider) net_save_choice("provider", w->provider == SC_PREALTIME);   // 初期化でテキストだけに戻るときも書く
@@ -241,8 +249,37 @@ static void show_reply(const char *text) {   // 本体への返事を、吹き�
     if (e.arg > 0) apply(&e);
 }
 
+// 声の会話: 聞き終わったら頼みごととして渡し（渡せなければ終わる）、返事を喋り終えたら知らせる
+static void chat_tick(const sc_world_t *w) {
+    sc_event_t e = {};
+    e.kind = w->voice.phase == SC_VSPEAKING ? SC_EV_SPEAK_END : SC_EV_HEARD;
+    e.how = SC_END_DONE;
+    int heard = e.kind == SC_EV_HEARD && w->voice.phase == SC_VLISTENING ? voice_heard(s_heard, sizeof s_heard) : -1;
+    const UiListen st = (UiListen)voice_listen_stage();   // 画面の帯と顔に今の段を出す（聞き取ったかなは、考えている間に）
+    ui_set_listen(st);
+    if (heard > 0) ui_set_heard(s_heard);
+    robot_status(w->voice.phase == SC_VSPEAKING ? STATUS_SPEAK : w->voice.phase == SC_VTHINKING || st == UI_WRITING ? STATUS_THINK
+                 : st == UI_HEARING ? STATUS_HEAR : STATUS_LISTEN);   // 文字にしている間も、考えている顔
+    if (heard == 0 || (heard > 0 && !sc_can(w, &e))) e.kind = SC_EV_HEARD_NOTHING;
+    if (heard >= 0 || (e.kind == SC_EV_SPEAK_END && !voice_busy() && sc_can(w, &e))) apply(&e);
+}
+
+// Realtime の会話: voice/realtime.cpp で起きたこと（VoiceRt の並び）を、仕様のイベントにして渡す
+static void talk_tick(const sc_world_t *w) {
+    static const sc_event_kind_t KIND[] = {SC_EV_TALK_END, SC_EV_TALK_CONNECTED, SC_EV_TALK_CONNECT_FAIL, SC_EV_USER_SPOKE,
+                                           SC_EV_RESPONSE_DONE, SC_EV_TALK_DROP, SC_EV_TALK_END, SC_EV_BARGE_IN};
+    robot_status(w->talk == SC_TRESPONDING ? STATUS_SPEAK : w->talk == SC_TLISTENING ? STATUS_LISTEN : STATUS_THINK);
+    for (int r; (r = voice_rt_event()) != VRT_NONE;) {
+        sc_event_t e = {};
+        e.kind = KIND[r];
+        if (sc_can(mode_world(), &e)) apply(&e);
+    }
+}
+
 // 積んだ通知は、仕様が許すとき（待機中でエージェントが手すき）に読み上げ始め、鳴り終わったら知らせる
 static void speak_tick() {
+    if (mode_world()->mode == SC_VCHAT) return chat_tick(mode_world());
+    if (mode_world()->mode == SC_TALK) return talk_tick(mode_world());
     sc_event_t e = {};
     e.kind = mode_world()->mode == SC_ANNOUNCE ? SC_EV_ANNOUNCE_END : SC_EV_DRAIN_QUEUE;
     e.how = SC_END_DONE, e.ok = voice_ready();
@@ -259,6 +296,7 @@ static void touched(bool down, int x, int y, int64_t t) {
 }
 
 static void console_line(char *line) {
+    if (strncmp(line, "echo", 4) == 0) { devices_echo_probe(strcmp(line, "echo talk") == 0 ? 1 : strcmp(line, "echo rec") == 0 ? 2 : 0); return; }   // スピーカーからマイクへのエコーを測る（tools/echo_probe.py）
     if (strcmp(line, "jscan") == 0) { jscan_probe_start(); return; }   // PIE の分類を試す（docs/jscan-spec.md の 8 章）
 #if !CONFIG_SC_BOARD_QEMU
     if (strncmp(line, "cfg ", 4) == 0) {   // 設定を書く: cfg <key> <value>（next/provision.ps1 が送る）
@@ -313,13 +351,14 @@ static int read_byte(uint8_t *c) {
 
 extern "C" void app_main(void) {
     voice_init();   // 内蔵 RAM の大きな連続領域は、ほかより先に取る
+    voice_listen_init();   // 文字起こしのモデル（区画を mmap する）も、起動のタスクで開く
     start_log();
     s_events = xQueueCreate(16, sizeof(sc_event_t));
     devices_init();
     face3d_init();
 #if CONFIG_SC_BOARD_QEMU
     mode_init(false, SC_BARE, SC_PTEXT);  // QEMU では未設定として起動する
-    ui_set_reply("見本です。長い返事は、3 行ずつに分けて出します。タップすると次に進みます。\n"
+    ui_set_reply("見本です。長い返事は、2 行ずつに分けて出します。タップすると次に進みます。\n"
                  "ここが最後のページです。タップすると閉じます。");
 #else
     static NetConfig cfg;
@@ -394,7 +433,7 @@ extern "C" void app_main(void) {
         int64_t now = esp_timer_get_time();
         float dt = (float)(now - last_tick) * 1e-6f;
         last_tick = now;
-        robot_mouth(kDevice ? voice_level() : 0);   // 読み上げの声の大きさで口を開ける
+        robot_mouth(kDevice ? voice_level() + voice_rt_level() : 0);   // 読み上げ・Realtime の声の大きさで口を開ける（鳴るのはどちらか 1 つ）
         robot_tick(dt < 0.5f ? dt : 0.5f);   // 首も顔も、同じ動きから動かす
         draw_tick();
 #if !CONFIG_SC_BOARD_QEMU

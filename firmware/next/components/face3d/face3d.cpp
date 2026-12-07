@@ -172,7 +172,7 @@ static void draw_blush(int side, const FaceInput &in) {   // 全体がぼけた�
         for (int j = 0; j < 3; j++) {
             const bool core = j == 1 && i > 0 && i < cols;
             Dot d = {side * 76 + in.gaze_x * 5 + (core ? 0.5f : 16.5f) * s_t[i * 2], 28 + in.gaze_y * 3 + 14 * s_r[i * 2] * (j - 1), 2};
-            id[i][j] = raster_put(on_face(d), core ? 190 * s_pose.blush : 0);
+            id[i][j] = raster_put(on_face(d), core ? fminf(255, 190 * (s_pose.blush + clamp(in.blush, 0, 1))) : 0);
         }
     for (int i = 0; i < cols; i++)
         for (int j = 0; j < 2; j++) {

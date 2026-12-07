@@ -22,5 +22,9 @@ bool text_drawable(const char *utf8, int bytes);   // どの字もフォント�
 // (x, y) を左上にして描く。\n か、幅 w を超える所で改行する。end があれば、その手前まで
 void draw_text(const Band &b, int x, int y, int w, uint16_t color, const char *utf8, const char *end = nullptr);
 const char *text_row_end(const char *utf8, int w);   // draw_text と同じ決まりで改行したときの、次の行の先頭
+// 1 行の字の濃さ（0〜15）を、幅 stride・高さ rows のバイトの絵に描く（(x, 0) を左上に。はみ出した分は描かない）。
+// 毎回描き直す字幕は、一度この絵にしてから text_mix で重ねる（フォントはフラッシュにあり、読み上げの合成と取り合うと遅い）
+void text_alpha(uint8_t *out, int stride, int rows, int x, const char *utf8);
+uint16_t text_mix(uint16_t fg, uint16_t bg, int a);   // 帯の画素 bg に、色 fg を濃さ a（0〜15）で重ねる
 // 1 字を、縦横半分の大きさで描く（高さ kLineH / 2、幅 text_width() / 2）
 void draw_half(const Band &b, int x, int y, uint16_t color, const char *utf8);

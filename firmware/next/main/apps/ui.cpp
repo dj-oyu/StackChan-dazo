@@ -160,8 +160,8 @@ static void draw_line(const Band &b, const sc_kb_t &kb, int y, int left, int rig
     draw_field(&b, kb, cursor < right - kPad ? left : right + left - kPad - cursor, y, right);
 }
 
-// ---------- 返事の吹き出し（顔の下。1 ページ 3 行） ----------
-static constexpr int kBubbleRows = 3, kBubbleTop = kScreenH - kBubbleRows * kLineH - 14, kBubbleW = kScreenW - 48;
+// ---------- 返事の吹き出し（顔の下。1 ページ 2 行。ui.h の kWindowRows） ----------
+static constexpr int kBubbleRows = kWindowRows, kBubbleTop = kWindowTop, kBubbleW = kScreenW - 48;
 static constexpr size_t kReplyBytes = 64 * 1024;   // Claude の返事全体の上限（brain.cpp の kReplyMax）と同じ
 static char *s_reply;        // 最初の返事のときに 1 回だけ確保して、使い回す
 static int s_pages;
@@ -198,6 +198,10 @@ static void draw_bubble(const Band &b) {
 }
 
 void ui_home(const Band &b) {
+    const bool window = s_w->mode == SC_VCHAT && s_w->bubble > 0 && s_w->voice.phase != SC_VSPEAKING;   // 話し終えたら、下に返事の窓
+    voiceui_comments(b);   // 字幕は流れ切るまで。窓と札はその上
+    if (window) draw_bubble(b);
+    voiceui_tag(b, s_w, window ? kBubbleTop : kScreenH);
     if (s_w->mode != SC_IDLE) return;
     draw_text(b, kScreenW - kPad - text_width(">_"), 4, kScreenW, kMark, ">_");
     if (s_w->bubble > 0) return draw_bubble(b);

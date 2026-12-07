@@ -37,6 +37,11 @@ static int glyph_id(const lv_font_fmt_txt_dsc_t *d, uint32_t cp) {
 
 // 字の形と、それが入っているフォントのデータ。どこにもなければ nullptr
 static const lv_font_fmt_txt_glyph_dsc_t *find(uint32_t cp, const lv_font_fmt_txt_dsc_t **d) {
+    if (cp == ' ') {   // フォントに半角の空白がないので、幅だけの字にする（英語の語の間が詰まらないように）
+        static const lv_font_fmt_txt_glyph_dsc_t space = [] { lv_font_fmt_txt_glyph_dsc_t g = {}; g.adv_w = 6 << 4; return g; }();
+        *d = dsc_of(&font_noto_jp_20_4);
+        return &space;
+    }
     for (const lv_font_t *f = &font_noto_jp_20_4; f; f = f->fallback) {
         *d = dsc_of(f);
         if (int id = glyph_id(*d, cp)) return &(*d)->glyph_dsc[id];
@@ -62,6 +67,7 @@ static int alpha(const uint8_t *bits, const lv_font_fmt_txt_glyph_dsc_t *g, int 
 
 static void draw_glyph(const Band &b, int x, int y, uint16_t color, const lv_font_fmt_txt_dsc_t *d,
                        const lv_font_fmt_txt_glyph_dsc_t *g) {
+    if (x >= kScreenW || x + g->box_w <= 0) return;   // 画面の外（流れる字幕の、はみ出した字）
     const uint8_t *bits = d->glyph_bitmap + g->bitmap_index;
     for (int r = std::max(0, b.y0 - y), end = std::min<int>(g->box_h, b.y0 + b.rows - y); r < end; r++) {
         uint16_t *row = b.px + (y + r - b.y0) * kScreenW;
@@ -91,6 +97,23 @@ bool text_drawable(const char *s, int bytes) {
     for (const char *end = s + bytes; s < end;)
         if (!find(next_char(s), &d)) return false;
     return true;
+}
+
+uint16_t text_mix(uint16_t fg, uint16_t bg, int a) { return mix(fg, bg, a); }
+
+void text_alpha(uint8_t *out, int stride, int rows, int x, const char *s) {
+    const int base = font_noto_jp_20_4.line_height - font_noto_jp_20_4.base_line;
+    for (int cx = x; *s;) {
+        const lv_font_fmt_txt_dsc_t *d;
+        auto *g = find(next_char(s), &d);
+        if (!g) continue;
+        const uint8_t *bits = d->glyph_bitmap + g->bitmap_index;
+        const int gx = cx + g->ofs_x, gy = base - g->box_h - g->ofs_y;
+        for (int r = std::max(0, -gy); r < std::min<int>(g->box_h, rows - gy); r++)
+            for (int c = std::max(0, -gx); c < std::min<int>(g->box_w, stride - gx); c++)
+                out[(gy + r) * stride + gx + c] = (uint8_t)std::max<int>(out[(gy + r) * stride + gx + c], alpha(bits, g, c, r));
+        cx += advance(g);
+    }
 }
 
 void draw_half(const Band &b, int x, int y, uint16_t color, const char *s) {

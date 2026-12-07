@@ -7,8 +7,10 @@
 #include "face3d.h"
 
 // 動きの番号。MOTION_TOOLS から後ろは、エージェントが名前で頼む動き（robot_motion）。足すときは、motion.cpp の表に足す
-enum MotionClip { MOTION_STILL, MOTION_IDLE, MOTION_THINK, MOTION_REPLY, MOTION_SORRY, MOTION_TOOLS };
+enum MotionClip { MOTION_STILL, MOTION_IDLE, MOTION_THINK, MOTION_LISTEN, MOTION_HEAR, MOTION_SPEAK, MOTION_REPLY, MOTION_SORRY, MOTION_TOOLS };
 enum MotionMood { MOOD_CALM, MOOD_THINKING, MOOD_REPLYING, MOOD_SORRY };   // エージェントの様子。仕様の Mood と同じ並び
+// 声の会話の段（顔の持ち主が Status のとき）。声を待っている / 声が来ている / 考えている / 喋っている
+enum MotionStatus { STATUS_NONE, STATUS_LISTEN, STATUS_HEAR, STATUS_THINK, STATUS_SPEAK };
 
 // 首の範囲。実機では真ん中から約 12 度のところで止まり、それより下を目標にすると押し続けて負荷がかかる（12/1 に実測）
 static constexpr float kYawMax = 90, kPitchMin = 14, kPitchMax = 30;
@@ -24,10 +26,15 @@ struct Motion {
     int clip;
     bool idle;                // 待機の動きをしてよいか
     MotionMood mood;
+    MotionStatus status;      // 声の会話の段。STATUS_NONE のあいだは待機の動き
     float t;                  // clip を始めてからの秒数
     bool neck_on, face_on;    // clip で首・顔を動かしてよいか（仕様の持ち主）
     MotionAxis yaw = {}, pitch = {kPitchMin, kPitchMin, kPitchMin, 0, 0, 0};
     FaceEmotion emotion;
+    float shadow = 0;         // 暗くなるエモートの今の深さ（0..1）
+    float roll = 0;           // 画面の頭の傾き（度）
+    float blush = 0;          // 足している頬の赤み
+    float add_roll = 0, add_blush = 0;   // 今の気持ちの動きに重ねる、頭の傾き（度）と頬の赤み
     float blink_t;
     bool hood;                // ハッカーの服を着る
     float voice = 0, mouth = 0;       // 今の声の大きさと、口の開き
@@ -40,10 +47,13 @@ void motion_step(Motion &m, float dt);
 void motion_idle(Motion &m, bool on);
 // 様子が変わったとき。返事と失敗は 1 回だけ動き、終わったら、そのときの様子に戻る。頼まれた動きは止めない
 void motion_mood(Motion &m, MotionMood mood);
-// 頼まれた動きを 1 回だけする（i は motion_name の番号）
+// 声の会話の段が変わったとき。段ごとの型を続ける（頼まれた動きは止めない）
+void motion_status(Motion &m, MotionStatus status);
+// 頼まれた動きを 1 回だけする（i は motion_name の番号）。気持ちのグループなら、その中から乱数で選ぶ（今の動きとは違うもの）
 void motion_play(Motion &m, int i);
 bool motion_acting(const Motion &m);   // 頼まれた動きの途中か
-const char *motion_name(int i);        // 頼める動きの名前。なければ nullptr
+const char *motion_name(int i);        // 頼める名前（動作か、気持ちのグループ）。なければ nullptr
+const char *motion_clip_name(const Motion &m);   // 今の動きの名前。頼める動きでなければ nullptr
 // 首の向きを決め、動きの中心にする。範囲の外なら、範囲の端にする。clip が首を動かしていなければ、すぐそこへ向かう
 void motion_aim(Motion &m, float yaw, float pitch);
 // 読み上げの声の大きさ（0..1）。毎回の motion_step の前に入れる。黙っている間は 0

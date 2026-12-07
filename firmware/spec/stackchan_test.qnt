@@ -315,6 +315,13 @@ module stackchan_test {
     talking.then(voiceCall(Motion)).then(bargeIn)
       .expect(w.talk == TListening and w.n.cancelledCalls == 1 and w.execs == List())
 
+  // 半二重: 返事の途中はマイクの音を送らない。割り込みは顔のタッチ（bargeIn）で、そのあと聞く
+  run halfDuplexTest =
+    homeOnline.then(wake).then(talkConnected).expect(talkSendsMic(w))
+      .then(userSpoke).expect(not(talkSendsMic(w)))
+      .then(bargeIn).expect(talkSendsMic(w))
+      .then(userSpoke).then(responseDone).expect(talkSendsMic(w))
+
   // 音声に出していないツールを呼ばれたら Unknown
   run voiceSoundUnknownTest =
     talking.then(voiceCall(Sound)).then(voiceToolRun(TOk))

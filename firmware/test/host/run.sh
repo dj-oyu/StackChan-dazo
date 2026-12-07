@@ -96,6 +96,15 @@ pids+=("$!:ml_filter")
  zig c++ -std=c++17 -O1 -g -Wall -Wextra -Werror -I"$next/main" -I"$core/include" "$next/main/apps/touch.cpp" "$here/touch_test.cpp" "$out/t_core.o" "$out/t_kbd.o" -o "$out/touch_test.exe" && "$out/touch_test.exe") >"$log/touch.txt" 2>&1 &
 pids+=("$!:touch")
 
+# 文字起こしの前後（log-Mel・話し終わりの検出・CTC の読み出し）。モデル（esp-dl）は実機だけ
+(zig c++ -std=c++17 -O1 -g -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-trap=undefined -I"$next/main" "$next/main/voice/listen.cpp" "$here/listen_test.cpp" -o "$out/listen_test.exe" && "$out/listen_test.exe") >"$log/listen.txt" 2>&1 &
+pids+=("$!:listen")
+
+# Realtime の声の会話の形の変換（G.711・16 → 8 kHz・base64・WebSocket のフレーム・メッセージ）と、I2S0 の 25 → 16 kHz。つなぐところは実機だけ
+(for c in jscan jscan_cls; do zig cc -std=c11 -O1 -I"$jscan/include" -c "$jscan/$c.c" -o "$out/r_$c.o" || exit 1; done &&
+ zig c++ -std=c++17 -O1 -g -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-trap=undefined -I"$next/main" -I"$jscan/include"    "$next/main/voice/rt.cpp" "$next/main/devices/pcm.cpp" "$here/rt_test.cpp" "$out/r_jscan.o" "$out/r_jscan_cls.o" -o "$out/rt_test.exe" && "$out/rt_test.exe") >"$log/rt.txt" 2>&1 &
+pids+=("$!:rt")
+
 # ログ画面の行をためる処理（鍵を伏せることも）
 (zig c++ -std=c++17 -O1 -g -Wall -Wextra -Werror -I"$next/main" "$next/main/apps/log.cpp" "$here/log_test.cpp" -o "$out/log_test.exe" && "$out/log_test.exe") >"$log/log.txt" 2>&1 &
 pids+=("$!:log")

@@ -7,7 +7,7 @@
 #               台を頭に載せてから、ピンを外から差す（腕を抜けて頭の穴へ）。腕の穴の差し込み式の溝で、
 #               ピンを 90° 回して止める（頭の穴は丸いだけなので、止めるのは腕の側）
 #   pin         3D プリントのピン。つば（マイナスドライバーの溝）・軸・出っぱり 2 つ。寝かせて印刷する（平らな面が下）
-#               上に LEGO のポッチ（2 × 6）。台は頭の上の面から saddle_gap だけ浮かせる（上のタッチの面を押さない）
+#               上に六角のポッチ（2 × 6）。台は頭の上の面から saddle_gap だけ浮かせる（上のタッチの面を押さない）
 #   case_front  前のケース。表示の窓・液晶を留める 4 本の柱（M2.5）・底にポッチを受ける穴。
 #               4 ピンに挿したメスのピンソケット（足にケーブルをはんだ付け）を収める張り出し（conn_bay）があり、その底からケーブルを下へ出す
 #   case_back   後ろのふた（M2.5 × 4）。コントラストの半固定抵抗を回す丸い穴
@@ -58,7 +58,9 @@ P = dict(
                                       # ソケットの先 4.6 + はんだと熱収縮チューブ 5 + 線を下へ曲げる分 2.4
     cable_hole=(6.0, 6.0),            # 張り出しの底の、ケーブルを出す穴（ふたの柱をよけた所）
     pot_hole=6.0,                     # 半固定抵抗を回す穴の径
+    pot_hole_dx=0.5,                  # 穴をねじの中心から 4 ピンと反対の側へずらす量（試し刷りで、外から見て左へ寄せた）
     lid_boss=5.2,
+    edge_chamfer=1.0,                 # 台とケースの外の角の面取り（触って痛くないように）。前のケースとふたの合わせ目は落とさない
     saddle_gap=1.0, saddle_t=3.0, arm_t=7.6, arm_y0=7.0, arm_bottom=-15.0,
     technic_d=4.9,                                     # 腕のピンの穴（試し刷りで合わせる）
     # --- 3D プリントのピン。頭の穴は Ø4.85、外の面から 1.0 の座ぐり、壁の内側まで 7.0（MainBody.stl で実測） ---
@@ -75,7 +77,9 @@ P = dict(
     bay_groove=(1.8, 3.6),                             # 奥の溝の、腕の外の面からの範囲
     bay_detent=0.2,                                    # 止まる手前の段（出っぱりと重なる量）。カチッと止まる
     pin_flat=4.4,                                      # 寝かせて印刷するため、上下を平らに削った厚さ
-    stud_d=4.8, stud_h=1.7, stud_hole_d=4.95, pitch=8.0, studs=(6, 2),
+    # 台とケースをつなぐ六角のポッチ（対辺の幅）。台もケースもポッチの軸を寝かせて印刷するので、
+    # 丸いと下側が垂れる。角を印刷の上下（頭の前後 = Y）に向けた六角なら、張り出しは垂直から 30° で済む
+    stud_af=4.4, stud_h=1.7, stud_hole_af=4.6, pitch=8.0, studs=(6, 2),
     case_y=22.0,                      # ケースの前後の中心（胴の後ろの面から）
 )
 
@@ -91,6 +95,17 @@ def span(x0, x1, y0, y1, z0, z1):
 
 def cyl(d, h, x, y, z):
     return cq.Workplane("XY").circle(d / 2).extrude(h).translate((x, y, z))
+
+
+def chamfer_except(wp, c, skip):
+    """skip(中点) が真でない辺をすべて c だけ面取りする"""
+    keep = [e for e in wp.edges().vals() if not skip(e.Center())]
+    return wp.newObject(keep).chamfer(c)
+
+
+def hex_prism(af, h, x, y, z):
+    """対辺の幅 af の六角柱。角を ±Y に向ける"""
+    return cq.Workplane("XY").polygon(6, af / math.cos(math.radians(30))).extrude(h).rotate((0, 0, 0), (0, 0, 1), 90).translate((x, y, z))
 
 
 # ---------------- 液晶と I2C の基板（液晶の座標） ----------------
@@ -178,7 +193,8 @@ def case_front_lcd():
     p = P
     ix0, ix1, iy0, iy1, iz0, iz1 = inner()
     ox0, ox1, oy0, oy1, oz0, oz1 = outer()
-    s = span(ox0, ox1, oy0, oy1, oz0, oz1).cut(span(ix0, ix1, iy0, iy1, oz0 - 1, iz1))
+    s = chamfer_except(span(ox0, ox1, oy0, oy1, oz0, oz1), p["edge_chamfer"], lambda c: abs(c.z - oz0) < 1e-6)   # 合わせ目は残す
+    s = s.cut(span(ix0, ix1, iy0, iy1, oz0 - 1, iz1))
     m = p["win_margin"]
     vx, vy = lcd_x(p["va_l"] + p["va_w"] / 2), lcd_y(p["va_top"] + p["va_h"] / 2)
     s = s.cut(box(p["va_w"] + 2 * m, p["va_h"] + 2 * m, p["front"] + 2, vx, vy, iz1 - 1))   # 表示の窓
@@ -204,7 +220,7 @@ def case_back_lcd():
     p = P
     ix0, ix1, iy0, iy1, iz0, _ = inner()
     ox0, ox1, oy0, oy1, _, _ = outer()
-    lid = span(ox0, ox1, oy0, oy1, iz0 - p["back"], iz0)
+    lid = chamfer_except(span(ox0, ox1, oy0, oy1, iz0 - p["back"], iz0), p["edge_chamfer"], lambda c: abs(c.z - iz0) < 1e-6)
     lip = span(ix0 + 0.2, ix1 - 0.2, iy0 + 0.2, iy1 - 0.2, iz0, iz0 + 1.5).cut(span(ix0 + 1.6, ix1 - 1.6, iy0 + 1.6, iy1 - 1.6, iz0, iz0 + 2))
     for x, y in lid_bosses():   # 柱の当たるところは縁を切る
         lip = lip.cut(box(p["lid_boss"] + 0.6, p["lid_boss"] + 0.6, 2, x, y, iz0))
@@ -212,7 +228,7 @@ def case_back_lcd():
     for x, y in lid_bosses():
         lid = lid.cut(cyl(2.8, 5, x, y, iz0 - 3)).cut(cyl(4.8, 1.2, x, y, iz0 - p["back"] - 0.01))
     # 半固定抵抗のねじの真上に、ドライバーを通す丸い穴
-    return lid.cut(cyl(p["pot_hole"], p["back"] + 2, lcd_x(p["pot_a"]), lcd_y(p["pot_b"]), iz0 - p["back"] - 1))
+    return lid.cut(cyl(p["pot_hole"], p["back"] + 2, lcd_x(p["pot_a"] + p["pot_hole_dx"]), lcd_y(p["pot_b"]), iz0 - p["back"] - 1))
 
 
 # ---------------- 液晶の座標 → 頭の座標 ----------------
@@ -233,7 +249,7 @@ def to_head(shape):
 def case_front():
     s = to_head(case_front_lcd())
     for x, y in stud_xy():   # 底にポッチを受ける穴
-        s = s.cut(cyl(P["stud_hole_d"], P["stud_h"] + 0.4, x, y, base_z() - 0.01))
+        s = s.cut(hex_prism(P["stud_hole_af"], P["stud_h"] + 0.4, x, y, base_z() - 0.01))
     return s
 
 
@@ -249,20 +265,23 @@ def saddle():
     zt = p["saddle_gap"]
     out = hw + p["arm_t"]
     s = span(-out, out, y0, y1, zt, zt + p["saddle_t"])
+    for side in (-1, 1):
+        xi, xo = (hw, out) if side > 0 else (-out, -hw)
+        s = s.union(span(xi, xo, y0, y1, p["arm_bottom"], zt + p["saddle_t"]))
+    # U の字の外の角を面取り。腕の内側と上の板の裏が出会う 2 本（へこんだ角。頭の上の角が来る）は残す
+    s = chamfer_except(s.clean(), p["edge_chamfer"], lambda c: abs(abs(c.x) - hw) < 1e-6 and abs(c.z - zt) < 1e-6)
     a0, a1, lz0, lz1 = p["led_slot"]
     for side in (-1, 1):
         xi, xo = (hw, out) if side > 0 else (-out, -hw)
-        arm = span(xi, xo, y0, y1, p["arm_bottom"], zt + p["saddle_t"])
-        arm = arm.cut(span(xi - 1, xo + 1, max(a0, y0 + 4.0), min(a1, y1 - 2.5), lz1, lz0))   # 光る帯の窓
+        s = s.cut(span(xi - 1, xo + 1, max(a0, y0 + 4.0), min(a1, y1 - 2.5), lz1, lz0))   # 光る帯の窓
         for i, py in enumerate(p["pin_y"]):
             hole = cq.Workplane("YZ").circle(p["technic_d"] / 2).extrude(p["arm_t"] + 2).translate((xi - 1, py, p["pin_z"]))
-            arm = arm.cut(hole)
+            s = s.cut(hole)
             if i in p["pins_used"]:
                 cut, rib = bayonet()
-                arm = arm.cut(place_pin(cut, side, py)).union(place_pin(rib, side, py))
-        s = s.union(arm)
+                s = s.cut(place_pin(cut, side, py)).union(place_pin(rib, side, py))
     for x, y in stud_xy():
-        s = s.union(cyl(p["stud_d"], p["stud_h"], x, y, base_z()))
+        s = s.union(hex_prism(p["stud_af"], p["stud_h"], x, y, base_z()))
     return s
 
 

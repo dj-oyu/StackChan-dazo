@@ -2,6 +2,7 @@
 #include <math.h>
 #include "devices/devices.h"
 #include "esp_log.h"
+#include "esp_random.h"
 
 static const char *TAG = "dev";
 static const char *PART[] = {"head", "led", "face"};
@@ -22,16 +23,20 @@ void robot_give(RobotPart part, RobotDriver driver) {
         s_motion.neck_on = driver == DRIVER_IDLE_ANIM || driver == DRIVER_TOOL;
         motion_stop(s_motion);   // 持ち主が替わったら、前の動きを続けない
     }
-    if (part == ROBOT_FACE) s_motion.face_on = driver == DRIVER_IDLE_ANIM || driver == DRIVER_TOOL;
+    if (part != ROBOT_FACE) return;
+    s_motion.face_on = driver == DRIVER_IDLE_ANIM || driver == DRIVER_TOOL || driver == DRIVER_STATUS;
+    if (driver != DRIVER_STATUS) motion_status(s_motion, STATUS_NONE);   // 会話の段は、顔をモードの表示が持つ間だけ
 }
+void robot_status(MotionStatus status) { motion_status(s_motion, status); }
 void robot_mood(MotionMood mood) {
     static const char *MOOD[] = {"Calm", "Thinking", "Replying", "Sorry"};
     ESP_LOGI(TAG, "mood=%s", MOOD[mood]);
     motion_mood(s_motion, mood);
 }
 void robot_play(int i) {
-    ESP_LOGI(TAG, "play: %s", motion_name(i));
+    s_motion.rng ^= esp_random();   // 起動のたびに同じ順で選ばないように
     motion_play(s_motion, i);
+    ESP_LOGI(TAG, "play: %s → %s", motion_name(i), motion_clip_name(s_motion));
 }
 void robot_wear(bool hood) {
     ESP_LOGI(TAG, "outfit=%s", hood ? "Hacker" : "Bare");

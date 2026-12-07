@@ -12,6 +12,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "voice/voice.h"
+#include "voice/caption.h"
 #include "en_kana.h"
 #include "tts_text.h"
 extern "C" {
@@ -52,6 +53,9 @@ static uint32_t s_ready, s_sent;              // 鳴らしてよいところ / �
 static uint32_t s_skip, s_skip_to;            // 1 なら s_skip_to まで鳴らさずに飛ばす（止めたとき。鳴らすタスクが飛ばして 0 に戻す）
 static uint32_t s_from;                       // 途切れずに鳴らし始めたところと、その時刻
 static int64_t s_from_at;
+static constexpr int kMarks = 128;            // 字幕の印（原文の文ごと）。輪の 24 秒に短い文が並んでも足りる数
+EXT_RAM_BSS_ATTR static CaptionMark s_mark[kMarks];
+static int s_marks;                           // 今の文で置いた印の数（s_mux で守る。喋り終えたら 0）
 
 static uint32_t get(uint32_t *v) {
     portENTER_CRITICAL(&s_mux);
@@ -139,6 +143,30 @@ static void player(void *) {
         s_sent = t + n;
         portEXIT_CRITICAL(&s_mux);
     }
+}
+
+// 原文の文の音が、輪のどこから始まるかを残す（合成し始める前に呼ぶ）
+static void mark(const char *s, size_t n) {
+    const char *t = caption_trim(s, &n);
+    if (!n) return;
+    portENTER_CRITICAL(&s_mux);
+    s_mark[s_marks % kMarks] = {s_head, t, (uint16_t)n};
+    s_marks++;
+    portEXIT_CRITICAL(&s_mux);
+}
+
+bool voice_caption(char *out, size_t cap, float *frac) {
+    static constexpr int64_t kLead = SAAN_SR / 2;   // 声より 0.5 秒先に出す（ユーザー: 字幕が先に見えるほうが聞き取りやすい）
+    *frac = 0;
+    portENTER_CRITICAL(&s_mux);
+    int64_t played = (esp_timer_get_time() - s_from_at) * SAAN_SR / 1000000, sent = (int32_t)(s_sent - s_from);
+    uint32_t heard = s_from + (uint32_t)(played < sent ? played : sent);   // 鳴らし始める前は、送ったところ（次の文の頭）
+    int i = caption_pick(s_mark, s_marks, kMarks, heard, (uint32_t)kLead, s_head, frac);
+    size_t n = i < 0 ? 0 : s_mark[i].len < cap - 1 ? s_mark[i].len : cap - 1;
+    if (n) memcpy(out, s_mark[i].text, n);   // 原文は、喋り終えて印を消すまで放さない
+    out[n] = '\0';
+    portEXIT_CRITICAL(&s_mux);
+    return n > 0;
 }
 
 float voice_level() {
@@ -247,7 +275,8 @@ static size_t cut_raw(const char *s, size_t n, size_t max) {
 
 static void speak(const char *text) {
     for (const char *r = text, *rend = text + strlen(text); r < rend && !s_stop;) {
-        size_t rn = cut_raw(r, rend - r, kPiece - 1);
+        size_t rn = cut_raw(r, caption_sentence(r, rend - r), kPiece - 1);   // 原文を文で切ってから前処理する（字幕の位置を原文で持つ）
+        mark(r, rn);
         memcpy(s_raw, r, rn), s_raw[rn] = '\0';
         r += rn;
         if (tts_text_prep(&s_ek, s_raw, s_tmp, kTmp, s_full, kFull) != 0) {
@@ -273,7 +302,6 @@ static void task(void *) {
     for (bool awake = false; xQueueReceive(s_q, &text, portMAX_DELAY) == pdTRUE; awake = true) {
         if (!awake) devices_play(SAAN_SR, nullptr, 0);
         speak(text);
-        free(text);
         while (!s_stop && get(&s_sent) != get(&s_ready)) vTaskDelay(pdMS_TO_TICKS(20));   // 鳴り終わるまで
         if (s_stop) {   // 鳴らしていない音を捨て、鳴らすタスクが捨て終えるのを待つ
             portENTER_CRITICAL(&s_mux);
@@ -281,6 +309,10 @@ static void task(void *) {
             portEXIT_CRITICAL(&s_mux);
             while (get(&s_skip)) vTaskDelay(1);
         }
+        portENTER_CRITICAL(&s_mux);   // 字幕が指す原文を放す前に、印を消す
+        s_marks = 0;
+        portEXIT_CRITICAL(&s_mux);
+        free(text);
         s_busy = false;
     }
 }

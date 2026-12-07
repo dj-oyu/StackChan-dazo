@@ -67,7 +67,7 @@ static bool submit(const Job &j) { return xQueueSend(s_jobs, &j, 0) == pdTRUE; }
 
 // ---------- 返事を渡す ----------
 static void deliver(sc_source_t to, const char *text) {
-    if (to == SC_FROM_DEVICE) {
+    if (to == SC_FROM_DEVICE || to == SC_FROM_VOICE) {   // 本体で頼まれた返事は、吹き出しとコンソールに出す
         s_ports.show(text);
         jw w;   // 1 回目で長さを数え、ちょうどの置き場に書く
         jw_init(&w, nullptr, 0);
@@ -164,7 +164,7 @@ static void start_turn() {
     s_turn = s_w->ag.phase == SC_AWAIT_LLM;
     s_asked = false;
     if (!s_turn) return;
-    ESP_LOGI(NOTE, "頼みごとを受けた（%s）", s_w->ag.source == SC_FROM_DEVICE ? "本体" : "Telegram");
+    ESP_LOGI(NOTE, "頼みごとを受けた（%s）", s_w->ag.source == SC_FROM_DEVICE ? "本体" : s_w->ag.source == SC_FROM_VOICE ? "声" : "Telegram");
     chat_begin(s_chat, s_user, s_w->ag.turn_start == 0);
 }
 
@@ -241,14 +241,16 @@ static void run_tool() {
 
 static void finish_turn() {
     const sc_result_t &r = s_w->ag.result;
+    const char *text = s_chat.text ? s_chat.text : "";
     if (r.kind == SC_FAILED) {
         chat_rollback(s_chat);
-        const char *why = failure(r.reason);   // 決まった文だけで、会話の文は入らない
-        ESP_LOGW(NOTE, "%s", why);
-        deliver(s_w->ag.source, why);
-    } else {
-        deliver(s_w->ag.source, s_chat.text ? s_chat.text : "");
+        text = failure(r.reason);   // 決まった文だけで、会話の文は入らない
+        ESP_LOGW(NOTE, "%s", text);
     }
+    deliver(s_w->ag.source, text);
+    sc_event_t e = {};
+    e.kind = SC_EV_CHAT_REPLY;   // 声の会話の返事は、読み上げに渡してから片づける（渡せなければ吹き出しだけ）
+    if (sc_can(s_w, &e)) e.ok = s_ports.say(text), s_ports.post(&e);
     s_turn = false;
     int queued = (int)s_w->queue;
     post(SC_EV_FINISH);   // 返事は、仕様が読み上げに積んだ（queue が増えた）ときだけ、文を渡す

@@ -124,11 +124,11 @@ int main() {
         for (int i = 0; i < 40; i++) { motion_step(m, 0.35f); CHECK(m.yaw.neck < 61); }
         CHECK(fabsf(m.yaw.neck - 60) < 0.5f);
     }
-    // 頼まれた動き（robot_motion）: 名前はどれも違う。首の範囲と速さを守り、1 回で終わって元に戻り、見て分かる
-    for (int i = 0; motion_name(i); i++) {
+    // 頼まれた動き（robot_motion）: 名前はどれも違う。首の範囲と速さを守り、1 回で終わって元に戻り、見て分かる（乱数を変えて、グループの動きを全部試す）
+    for (int i = 0; motion_name(i); i++) for (int k = 0; k < 12; k++) {
         for (int j = 0; j < i; j++) CHECK(strcmp(motion_name(i), motion_name(j)) != 0);
         Motion m = {};
-        m.neck_on = m.face_on = true;
+        m.neck_on = m.face_on = true, m.rng = 1 + k * 7919;
         motion_play(m, i);
         CHECK(motion_acting(m));
         float fast = 0, seen = 0, sec = 0;
@@ -154,7 +154,59 @@ int main() {
         float top = 0;
         while (motion_acting(m)) { motion_step(m, 0.02f); top = fmaxf(top, m.pitch.neck); }
         CHECK(top > kPitchMin + 3);
-        CHECK(find("backflip") < 0);
+        CHECK(find("backflip") < 0 && find("gloom") < 0 && find("mischief") >= 0);   // 気持ちは、1 つずつの動きではなくグループで頼む
+    }
+    // 暗くなるエモート: gloom・scheme・glare だけ顔が暗くなる。なめらかに暗くなり、終われば明るさと頭の傾きが戻る。顔を持たなければ暗くしない
+    for (int i = 0; motion_name(i); i++) for (int k = 0; k < 24; k++) {
+        Motion m = {}; m.neck_on = true, m.face_on = k & 1, m.rng = 1 + k * 7919; motion_play(m, i);
+        const char *clip = motion_clip_name(m);
+        bool dark = m.face_on && (!strcmp(clip, "gloom") || !strcmp(clip, "scheme") || !strcmp(clip, "glare"));
+        float top = 0, jump = 0, s = 0;
+        for (; motion_acting(m); s = motion_face(m).shadow) { motion_step(m, 0.02f); top = fmaxf(top, motion_face(m).shadow); jump = fmaxf(jump, fabsf(motion_face(m).shadow - s)); }
+        run(m, 1.5f);
+        CHECK((dark ? top > 0.6f : top == 0) && jump < 0.08f && motion_face(m).shadow < 0.02f && fabsf(motion_face(m).roll) < 0.01f && motion_face(m).blush < 0.01f);
+    }
+    // 気持ちの名前は、そのグループの動きからランダムに 1 つ選ぶ。今やっている動きとは違うものにし、どの動きも出てくる
+    static const char *const GROUP[][4] = {{"happy", "happy", "beam", "bounce"}, {"sad", "sad", "gloom", "sigh"}, {"angry", "angry", "pout", "glare"},
+                                           {"doubt", "doubt", "tilt", "ponder"}, {"sleepy", "sleepy", "doze"}, {"mischief", "scheme", "smirk"}};
+    for (auto &g : GROUP) {
+        Motion m = {}; m.neck_on = m.face_on = true;
+        int n = 0, seen = 0;
+        while (n < 3 && g[n + 1]) n++;
+        for (int k = 0; k < 60; k++) {
+            const char *was = motion_acting(m) ? motion_clip_name(m) : "";
+            motion_play(m, find(g[0]));
+            int j = 0;
+            while (j < n && strcmp(motion_clip_name(m), g[j + 1])) j++;
+            CHECK(j < n && strcmp(motion_clip_name(m), was) != 0);
+            seen |= 1 << j;
+            run(m, 0.3f);
+        }
+        CHECK(seen == (1 << n) - 1);
+    }
+    // 気持ちの動きには、頭の傾きと、グループに合えば頬の赤みを、乱数で重ねる（重ねないこともある）。動作には重ねない
+    for (int i = 0; motion_name(i); i++) {
+        bool feel = false, may_blush = !strcmp(motion_name(i), "happy") || !strcmp(motion_name(i), "angry") || !strcmp(motion_name(i), "mischief");
+        for (auto &g : GROUP) feel |= !strcmp(g[0], motion_name(i));
+        int left = 0, right = 0, red = 0, plain = 0;
+        Motion m = {}; m.face_on = true;
+        for (int k = 0; k < 80; k++) { motion_play(m, i); left += m.add_roll < 0; right += m.add_roll > 0; red += m.add_blush > 0; plain += m.add_roll == 0 && m.add_blush == 0; }
+        CHECK(feel ? left && right && plain : !left && !right && !red);
+        CHECK(may_blush ? red && red < 80 : !red);
+    }
+    {   // 重ねた赤みは顔に出て、動きが終われば消える
+        Motion m = {}; m.face_on = true;
+        float top = 0;
+        for (int k = 0; k < 80 && m.add_blush == 0; k++) motion_play(m, find("happy"));
+        while (motion_acting(m)) { motion_step(m, 0.02f); top = fmaxf(top, motion_face(m).blush); }
+        run(m, 1.5f);
+        CHECK(top > 0.2f && motion_face(m).blush < 0.01f);
+    }
+    {   // 小首をかしげる動きでは、画面の頭が傾く
+        Motion m = {}; m.face_on = true;
+        float roll = 0;
+        for (int k = 0; k < 60 && roll < 0.15f; k++) { motion_play(m, find("doubt")); for (int t = 0; t < 100; t++) { motion_step(m, 0.02f); roll = fmaxf(roll, fabsf(motion_face(m).roll)); } }
+        CHECK(roll > 0.15f);
     }
     // エージェントの様子: 考えている間は首をかしげ続け、返事ができたら 1 回だけ喜ぶ。すぐ次の様子になっても、途中で切らない
     {
@@ -253,6 +305,33 @@ int main() {
         float sa = 0, sb = 0;
         for (int i = 0; i < 300; i++) { motion_step(a, 0.02f); motion_step(b, 0.02f); sa += motion_face(a).mouth; sb += motion_face(b).mouth; }
         CHECK(sb > sa * 1.5f);
+    }
+    // 会話の間の顔（持ち主は Status）。段ごとに型を変える。首は持たないので、画面の頭と目だけで動く
+    {
+        Motion m = {};
+        m.face_on = true;
+        bool doubt = false, happy = false;
+        float lo = 99, hi = -99, turn = 0;
+        motion_status(m, STATUS_THINK);   // 考えている: 首をかしげて上のほうを見る
+        for (int i = 0; i < 250; i++) { motion_step(m, 0.02f); doubt |= m.emotion == FACE_DOUBT; turn = fmaxf(turn, fabsf(m.yaw.head)); }
+        CHECK(doubt && turn > 5 && m.yaw.neck == 0 && m.pitch.neck == kPitchMin);
+        motion_status(m, STATUS_HEAR);    // 声が来ている: うんうんと小さくうなずく
+        run(m, 0.5f);
+        for (int i = 0; i < 150; i++) { motion_step(m, 0.02f); lo = fminf(lo, m.pitch.head); hi = fmaxf(hi, m.pitch.head); doubt |= m.emotion == FACE_DOUBT; }
+        CHECK(hi - lo > 4 && m.pitch.neck == kPitchMin);
+        motion_status(m, STATUS_LISTEN);  // 声を待っている: 相手を見上げて、にこやか
+        for (int i = 0; i < 150; i++) { motion_step(m, 0.02f); happy |= m.emotion == FACE_HAPPY; }
+        CHECK(happy && m.pitch.head > 3);
+        motion_status(m, STATUS_SPEAK);   // 喋っている: にこやか
+        run(m, 1);
+        CHECK(m.emotion == FACE_HAPPY);
+        motion_play(m, find("nod"));      // 頼まれた動きは止めない
+        motion_status(m, STATUS_THINK);
+        CHECK(motion_acting(m));
+        while (motion_acting(m)) motion_step(m, 0.02f);
+        CHECK(m.clip == MOTION_THINK);    // 終わったら、今の段の型に戻る
+        motion_status(m, STATUS_NONE);    // 会話が終われば、今までどおり
+        CHECK(m.clip == MOTION_STILL);
     }
     printf("motion: %s\n", s_bad ? "NG" : "ok");
     return s_bad != 0;

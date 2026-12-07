@@ -19,6 +19,7 @@ struct FaceInput {
     float battery;            // 頭の電池の残量 0..1（目盛りは 4 段階）
     float shadow;             // 暗くなるエモート 0..1（1 でシルエット。目の光や柄は光って残り、瞳の光が顔に映る）
     bool hood;                // ハッカーの服を着る
+    float blush;              // 頬の赤みを、表情の赤みに足す 0..1
 };
 
 void face3d_init();
