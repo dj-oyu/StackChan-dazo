@@ -5,6 +5,7 @@
 #include <string.h>
 #include "esp_event.h"
 #include "esp_log.h"
+#include "esp_idf_version.h"
 #include "esp_netif.h"
 #include "esp_netif_sntp.h"
 #include "esp_wifi.h"
@@ -17,7 +18,8 @@
 // ---------- TLS でつなぐたびにメモリが漏れるのを止める ----------
 // CERTIFICATE_BUNDLE_CROSS_SIGNED_VERIFY のとき、ESP-IDF 6.0.1 は認証局の名前を写して渡すが、mbedTLS は写しの中身を消さない。
 // 写しは child の issuer と同じで、child は確認が終わるまで残るので、写しを消して child の中を指す。
-// どの通信にも効くように、登録する関数を差し替える（CMakeLists.txt の --wrap）。確認のしかたは変えない
+// どの通信にも効くように、登録する関数を差し替える（CMakeLists.txt の --wrap）。確認のしかたは変えない。
+// ESP-IDF 6.2（ESP-Mosaico）は写さずに束や child の中を指すようになったので、そのまま渡す（消すとヒープの外を free して落ちる）
 static int ca_without_leak(void *find, const mbedtls_x509_crt *child, mbedtls_x509_crt **ca) {
     int err = ((mbedtls_x509_crt_ca_cb_t)find)(nullptr, child, ca);   // ESP-IDF は ctx を使わない
     if (err || !*ca) return err;
@@ -34,7 +36,8 @@ static int ca_without_leak(void *find, const mbedtls_x509_crt *child, mbedtls_x5
 }
 extern "C" void __real_mbedtls_ssl_conf_ca_cb(mbedtls_ssl_config *conf, mbedtls_x509_crt_ca_cb_t find, void *ctx);
 extern "C" void __wrap_mbedtls_ssl_conf_ca_cb(mbedtls_ssl_config *conf, mbedtls_x509_crt_ca_cb_t find, void *) {
-    __real_mbedtls_ssl_conf_ca_cb(conf, ca_without_leak, (void *)find);
+    if (ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 2, 0)) __real_mbedtls_ssl_conf_ca_cb(conf, find, nullptr);
+    else __real_mbedtls_ssl_conf_ca_cb(conf, ca_without_leak, (void *)find);
 }
 
 // よそのコード（microlink・zclaw）が立てるタスクのスタックを PSRAM に置く。内蔵 RAM は読み上げの合成の作業領域に回す。

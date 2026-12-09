@@ -1,5 +1,6 @@
 // ESP-Mosaico（ESP32-S31）の板。液晶は CO5300（480×480 の AMOLED、QSPI）、タッチは CST9217、スピーカーは ES8311。
 // ドライバーは BSP（next/esp-mosaico-bsp。python fetch_repos.py next/esp-mosaico-bsp）。首のサーボ・カメラ・マイクはない
+#include <stdio.h>
 #include <string.h>
 #include "bsp/audio.h"
 #include "bsp/display.h"
@@ -8,16 +9,51 @@
 #include "esp_attr.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_memory_utils.h"
+#include "esp_private/panic_internal.h"
 #include "esp_partition.h"
+#include "esp_system.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/semphr.h"
+#include "riscv/rvruntime-frames.h"
+
+static const char *TAG = "dev";
+
+// panic の表示は UART0 にしか出ない（USB の CDC には出ない）。落ちた場所を、リセットで消えない RAM に残して、次の起動で USB に出す。
+// 次に落ちるまで残すので、起動のたびに出る（ログは riscv32-esp-elf-addr2line -e build_mosaico/stackchan_next.elf で読む）
+struct PanicLog { uint32_t magic, mepc, ra, sp, mcause, mtval; char task[16], reason[40]; uint32_t stack[24]; };
+static __NOINIT_ATTR PanicLog s_panic;
+constexpr uint32_t kPanicMagic = 0x50414e43;
+extern "C" void __real_esp_panic_handler(panic_info_t *info);
+extern "C" void __wrap_esp_panic_handler(panic_info_t *info) {
+    const RvExcFrame *f = (const RvExcFrame *)info->frame;
+    s_panic = {};
+    if (f) s_panic.mepc = f->mepc, s_panic.ra = f->ra, s_panic.sp = f->sp, s_panic.mcause = f->mcause, s_panic.mtval = f->mtval;
+    const char *t = pcTaskGetName(nullptr);
+    if (t) strncpy(s_panic.task, t, sizeof s_panic.task - 1);
+    if (info->reason) strncpy(s_panic.reason, info->reason, sizeof s_panic.reason - 1);
+    const uint32_t *sp = (const uint32_t *)s_panic.sp;
+    if (sp && !((uintptr_t)sp & 3) && (esp_ptr_internal(sp) || esp_ptr_external_ram(sp)))
+        for (int i = 0; i < 24; i++) s_panic.stack[i] = sp[i];
+    s_panic.magic = kPanicMagic;
+    __real_esp_panic_handler(info);
+}
+
+static void panic_report() {
+    if (s_panic.magic != kPanicMagic) return;
+    s_panic.task[sizeof s_panic.task - 1] = s_panic.reason[sizeof s_panic.reason - 1] = 0;
+    ESP_LOGW(TAG, "前の panic: %s（タスク %s）pc=0x%08lx ra=0x%08lx sp=0x%08lx mcause=0x%lx mtval=0x%08lx", s_panic.reason, s_panic.task,
+             (unsigned long)s_panic.mepc, (unsigned long)s_panic.ra, (unsigned long)s_panic.sp, (unsigned long)s_panic.mcause, (unsigned long)s_panic.mtval);
+    char line[24 * 11 + 1] = "";
+    for (int i = 0; i < 24; i++) snprintf(line + strlen(line), sizeof line - strlen(line), " %08lx", (unsigned long)s_panic.stack[i]);
+    ESP_LOGW(TAG, "前の panic のスタック:%s", line);
+}
 
 extern "C" esp_err_t mosaico_usb_init(void);
 extern "C" int mosaico_usb_read(uint8_t *c, int timeout_ms);
 
-static const char *TAG = "dev";
 static constexpr int kW = BSP_LCD_H_RES, kH = BSP_LCD_V_RES, kBright = 80;
 static_assert(kH % kBandRows == 0, "帯は液晶を割り切る");
 
@@ -163,5 +199,13 @@ void devices_init() {
     if (mosaico_usb_init() != ESP_OK) ESP_LOGE(TAG, "USB のコンソールを始められない（ログは UART0 だけ）");
     lcd_init();
     touch_init();
-    ESP_LOGI(TAG, "ESP-Mosaico: 液晶 %dx%d", kW, kH);
+    // 落ちたときの panic の表示は UART0 にしか出ない（USB の CDC には出ない）ので、前のリセットの理由だけでもここに出す
+    static const char *const kReason[] = {"unknown", "poweron", "ext", "sw", "panic", "int_wdt", "task_wdt", "wdt", "deepsleep", "brownout", "sdio", "usb", "jtag", "efuse", "pwr_glitch", "cpu_lockup"};
+    const esp_reset_reason_t r = esp_reset_reason();
+    ESP_LOGI(TAG, "ESP-Mosaico: 液晶 %dx%d、前のリセット: %s", kW, kH, (unsigned)r < sizeof kReason / sizeof *kReason ? kReason[r] : "?");
+    panic_report();
+    static esp_timer_handle_t again;   // 起動の直後は、PC が USB を開き直す前でログが落ちることがあるので、10 秒後にもう一度
+    esp_timer_create_args_t a = {};
+    a.callback = [](void *) { panic_report(); }, a.name = "panic_log";
+    if (esp_timer_create(&a, &again) == ESP_OK) esp_timer_start_once(again, 10 * 1000 * 1000);
 }

@@ -21,6 +21,9 @@ idf_component_register(
 if(NOT CONFIG_SC_BOARD_QEMU)
     target_link_options(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=mbedtls_ssl_conf_ca_cb" "-Wl,--wrap=xTaskCreatePinnedToCore")   # net/net.cpp
 endif()
+if(CONFIG_SC_BOARD_MOSAICO)
+    target_link_options(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_panic_handler")   # devices/mosaico.cpp（落ちた場所を残す）
+endif()
 if(NOT CONFIG_SC_BOARD_QEMU AND NOT CONFIG_SC_BOARD_MOSAICO)
     foreach(f malloc calloc free heap_caps_malloc heap_caps_calloc heap_caps_aligned_alloc heap_caps_aligned_calloc heap_caps_calloc_prefer heap_caps_free)
         target_link_options(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=${f}")   # devices/arena.cpp

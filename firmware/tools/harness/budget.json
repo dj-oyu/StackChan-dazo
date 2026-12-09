@@ -49,7 +49,7 @@
       "max_files": 2
     },
     "firmware/next/main": {
-      "max_lines": 6489,
+      "max_lines": 6536,
       "max_files": 51
     },
     "firmware/next/components/zclaw": {
@@ -213,6 +213,7 @@
     "2026-12-09: face3d に手を足した（ユーザーの希望。hands.cpp・hands.h と、Blender の make_hands.py が書き出す hand_model.h（頂点・骨・ポーズの表））。手の陰影のため raster.cpp に raster_put_view を足して 406 行。面と頂点の上限も手の分だけ上げた。face3d の上限は 9 ファイル",
     "2026-12-09: ESP-Mosaico（ESP32-S31、480×480 の AMOLED）の板を足した（ユーザーの希望: CoreS3 とほぼ同じコードで動かす）。devices/mosaico.cpp（液晶・タッチ・スピーカー・辞書。サーボ・カメラ・マイクはない）と devices/mosaico_usb.c（板の USB-C の TinyUSB の CDC のコンソール。esp-mosaico の hw_kit から）。2D の画面は 320×240 の座標のまま 1.5 倍に広げる（text.h の band_at・text_blend）。face3d は画面の大きさをコンパイル時に選ぶ（raster.cpp 408 行、face3d 2860 行）。main.cpp は板ごとのコンソールと帯で 471 行。next/main の上限は 6475 行・51 ファイル",
     "2026-12-10: provision.ps1 の最後の再起動を、esptool の reset からシリアルの reboot（main.cpp +1）に替えた。ESP-Mosaico の USB の CDC は esptool の reset でダウンロードモードに入り、そのまま止まって見えたため。Wi-Fi の SSID が見つからない（reason 201）ときに 1 回だけ見えている電波を出す（net.cpp +10。ESP32-S31 と S3 は 2.4 GHz だけで、5 GHz の SSID を入れると黙ってつながらなかった）。next/main の上限は 6485 行",
-    "2026-12-10: 手を出しっぱなしにしない（ユーザー: 手がずっと出ているのは気になる。待機の動きを作り込む）。動きのキーごとに手のしぐさを持たせ（motion.cpp の Key、motion.h の Motion に +1 ずつ）、待機の動きの中で、考えごと（あご）・あくび（口）・にこっと（頬）のときだけ手を出す。ふだんは引っ込める。next/main の上限は 6489 行"
+    "2026-12-10: 手を出しっぱなしにしない（ユーザー: 手がずっと出ているのは気になる。待機の動きを作り込む）。動きのキーごとに手のしぐさを持たせ（motion.cpp の Key、motion.h の Motion に +1 ずつ）、待機の動きの中で、考えごと（あご）・あくび（口）・にこっと（頬）のときだけ手を出す。ふだんは引っ込める。next/main の上限は 6489 行",
+    "2026-12-10: ESP-Mosaico が TLS の最初の通信で落ちて再起動を繰り返していた（ユーザー: 再起動を繰り返してて怪しい）。原因は ESP-IDF 6.0.1 向けの証明書の漏れの回避策（net.cpp）で、6.2 は写さずに指すので、ヒープの外を free していた。6.2 以降では回避策を通さない（+2 行）。panic の表示は UART0 にしか出ないので、落ちた場所を消えない RAM に残し、次の起動で USB に出す（devices/mosaico.cpp、+45 行）。next/main の上限は 6536 行"
   ]
 }
