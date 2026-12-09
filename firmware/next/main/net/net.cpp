@@ -141,6 +141,8 @@ void net_save_choice(const char *key, bool second) {
     else ESP_LOGW("sc", "%s を保存できない（再起動すると前の選択に戻る）", key);
 }
 
+static NetConfig s_cfg;
+
 static void on_event(void *, esp_event_base_t base, int32_t id, void *data) {
     if (base == WIFI_EVENT && id == WIFI_EVENT_STA_START) {
         esp_wifi_connect();
@@ -150,6 +152,15 @@ static void on_event(void *, esp_event_base_t base, int32_t id, void *data) {
         if (r != s_reason) ESP_LOGW(TAG, "Wi-Fi につながらない（reason=%u）", (unsigned)(s_reason = r));
         if (s_up) post(SC_EV_WIFI_DOWN);   // 下の層から順に落ちる（tailnet・遠隔操作も消える）
         s_up = false;
+        static bool s_scanned;   // SSID が見つからないときは 1 回だけ、見えている電波を出す（5 GHz の SSID は見えない）
+        if (r == WIFI_REASON_NO_AP_FOUND && !s_scanned && esp_wifi_scan_start(nullptr, false) == ESP_OK) s_scanned = true;
+        else esp_wifi_connect();
+    } else if (base == WIFI_EVENT && id == WIFI_EVENT_SCAN_DONE) {
+        wifi_ap_record_t ap[12];
+        uint16_t n = sizeof ap / sizeof *ap;
+        if (esp_wifi_scan_get_ap_records(&n, ap) != ESP_OK) n = 0;
+        ESP_LOGW(TAG, "%s が見えない。見えている Wi-Fi（2.4 GHz）は %u 個:", s_cfg.wifi_ssid, (unsigned)n);
+        for (int i = 0; i < n; i++) ESP_LOGW(TAG, "  %s（ch %u、%d dBm）", (const char *)ap[i].ssid, ap[i].primary, ap[i].rssi);
         esp_wifi_connect();
     } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
         auto *ip = (ip_event_got_ip_t *)data;
@@ -164,7 +175,6 @@ static void on_event(void *, esp_event_base_t base, int32_t id, void *data) {
 
 static void on_time(struct timeval *) { post(SC_EV_NTP_SYNC); }
 
-static NetConfig s_cfg;
 const NetConfig *net_config() { return &s_cfg; }
 const char *net_url() { return s_url; }
 

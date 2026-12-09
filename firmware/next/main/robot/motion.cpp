@@ -5,17 +5,19 @@
 // ---------- 動きの定義 ----------
 // sec 秒の間、動きの中心から (yaw, pitch) だけ離れたところを、emotion の顔で見る。
 // neck は、そのうち首を使う割合（0 なら顔と目だけ、1 なら最後は首だけで向く）。shadow は暗くなるエモートの深さ（0..1）
-// roll は画面の頭の傾き（度。右へ傾けるのが正）
-struct Key { float sec, yaw, pitch, neck; FaceEmotion emotion; float shadow = 0, roll = 0; };   // 暗くなる・傾く動きは、最後のキーで戻す
+// roll は画面の頭の傾き（度。右へ傾けるのが正）。gesture は、このキーの間の手のしぐさ（NONE なら動きの Clip のしぐさ）
+struct Key { float sec, yaw, pitch, neck; FaceEmotion emotion; float shadow = 0, roll = 0; FaceGesture gesture = GESTURE_NONE; };   // 暗くなる・傾く動きは、最後のキーで戻す
 static const Key kStill[] = {{1, 0, 0, 0, FACE_NEUTRAL}};
+// 手はふだん引っ込めておき、ときどき出す（ユーザー: 手が出っぱなしなのは気になる）
 static const Key kIdle[] = {
     {9, 0, 0, 0.5f, FACE_NEUTRAL},
     {4, -26, 6, 0.5f, FACE_NEUTRAL},
-    {8, 0, 0, 0.5f, FACE_NEUTRAL},
+    {7, -6, 8, 0.3f, FACE_DOUBT, 0, -6, GESTURE_CHIN},   // 考えごと: あごに手を当てて、少し首をかしげる
     {2, 16, -4, 0, FACE_NEUTRAL},      // 顔と目だけで、ちらっと見る
     {7, 26, 12, 0.5f, FACE_NEUTRAL},
+    {2.5f, 0, 10, 0.3f, FACE_SLEEPY, 0, 0, GESTURE_COVER_MOUTH},   // あくび
     {4, 0, 4, 0.5f, FACE_NEUTRAL},
-    {6, 0, 0, 0.5f, FACE_HAPPY},
+    {5, 0, 0, 0.5f, FACE_HAPPY, 0, 8, GESTURE_CHEEKS},   // にこっと、頬に手
 };
 static const Key kThink[] = {      // 考えている間、右上と左上をゆっくり見る
     {3, 16, 12, 0.4f, FACE_DOUBT},
@@ -52,8 +54,8 @@ static const Key kDoze[] = {{1.2f, 0, -8, 0, FACE_SLEEPY, 0, 6}, {1.2f, 0, -14, 
 static const Key kSmirk[] = {{0.6f, -6, 2, 0, FACE_SMIRK_L, 0, -6}, {1.6f, -10, 0, 0.3f, FACE_SMIRK_L, 0, -6}, {0.8f, 0, 2, 0, FACE_NEUTRAL}};
 
 // 名前は、頼める動きだけにある。group は気持ちのグループで、エージェントはこの名前で頼む（ないものは、動きの名前で頼む）。
-// gesture は、その動きの間の手のしぐさ（手を出せる大きさの画面だけ。motion_face）
-struct Clip { const char *name; const Key *keys; int n; const char *group = nullptr; FaceGesture gesture = GESTURE_REST; };
+// gesture は、その動きの間の手のしぐさ（手を出せる大きさの画面だけ。motion_face）。NONE なら手を引っ込める
+struct Clip { const char *name; const Key *keys; int n; const char *group = nullptr; FaceGesture gesture = GESTURE_NONE; };
 #define CLIP(name, keys, ...) {name, keys, sizeof keys / sizeof *keys, __VA_ARGS__}
 static const Clip kClips[] = {   // MotionClip の順
     CLIP(nullptr, kStill), CLIP(nullptr, kIdle), CLIP(nullptr, kThink, nullptr, GESTURE_CHIN), CLIP(nullptr, kListen), CLIP(nullptr, kHear),
@@ -149,6 +151,7 @@ void motion_step(Motion &m, float dt) {
     axis(m, m.yaw, k->yaw, k->neck, -kYawMax, kYawMax, dt);
     axis(m, m.pitch, k->pitch, k->neck, kPitchMin, kPitchMax, dt);
     m.emotion = m.face_on ? k->emotion : FACE_NEUTRAL;   // ほかの持ち主の感情の指定は、まだない
+    m.gesture = !m.face_on ? GESTURE_NONE : k->gesture != GESTURE_NONE ? k->gesture : c.gesture;
     m.shadow += ((m.face_on ? k->shadow : 0) - m.shadow) * (1 - expf(-dt / kShadowSec));
     const bool over = m.face_on && motion_acting(m);   // 重ねたものは、頼まれた動きの間だけ
     m.roll += ((m.face_on ? k->roll : 0) + (over ? m.add_roll : 0) - m.roll) * (1 - expf(-dt * kHeadRate));
@@ -230,6 +233,6 @@ FaceInput motion_face(const Motion &m) {
     if (m.blink_t < kBlinkSec) in.blink = sinf(3.14159265f * m.blink_t / kBlinkSec);
     // 手は 480 行の画面（ESP-Mosaico）だけ。CoreS3 の 240 行では、手の多くが画面の下に切れる
     static constexpr bool kHands = kFaceH >= 480;
-    if (kHands) in.gesture = m.face_on ? kClips[m.clip].gesture : GESTURE_REST;
+    if (kHands) in.gesture = m.gesture;
     return in;
 }

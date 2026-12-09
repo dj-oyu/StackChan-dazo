@@ -31,6 +31,7 @@ struct Motion {
     bool neck_on, face_on;    // clip で首・顔を動かしてよいか（仕様の持ち主）
     MotionAxis yaw = {}, pitch = {kPitchMin, kPitchMin, kPitchMin, 0, 0, 0};
     FaceEmotion emotion;
+    FaceGesture gesture = GESTURE_NONE;   // 手のしぐさ（今のキーか、動きのもの）
     float shadow = 0;         // 暗くなるエモートの今の深さ（0..1）
     float roll = 0;           // 画面の頭の傾き（度）
     float blush = 0;          // 足している頬の赤み

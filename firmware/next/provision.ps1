@@ -36,7 +36,7 @@ import sys, time, serial
 port = sys.argv[1]
 lines = [l for l in sys.stdin.read().splitlines() if l]
 s = serial.Serial(port, 115200, timeout=5)
-time.sleep(0.5)
+time.sleep(1.0)   # 開いてすぐ送ると、ESP-Mosaico の USB の CDC は最初の行を落とすことがある
 s.reset_input_buffer()
 for l in lines:
     key = l.split(" ")[1]
@@ -49,8 +49,17 @@ for l in lines:
             ok = '"ok"' in r
             break
     print(f"{key}: {'書いた' if ok else '失敗'}")
+# 再起動して設定を読み直す。ESP-Mosaico（USB の CDC。303A:0020）は、esptool の reset ではダウンロードモードに入ったまま止まるので、
+# シリアルの reboot で。ほかの板は esptool で（reboot を知らない前のファームでも再起動するように）
+from serial.tools import list_ports
+mosaico = any(q.device == port and q.vid == 0x303A and q.pid == 0x0020 for q in list_ports.comports())
+if mosaico:
+    s.write(b"reboot\n")
+    s.flush()
+    time.sleep(0.5)
 s.close()
+sys.exit(3 if mosaico else 0)
 '@
 ($lines -join "`n") | python -c $py $Port
-python -m esptool --port $Port run *> $null   # 再起動して設定を読み直す
-Write-Host "再起動した。ログは: idf.py -p $Port monitor"
+if ($LASTEXITCODE -ne 3) { python -m esptool --port $Port run *> $null }
+Write-Host "再起動した"
