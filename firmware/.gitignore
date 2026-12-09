@@ -95,6 +95,9 @@ next/sanotts/
 next/esp-video-components/
 # Tailscale microlink（MIT AND BSD-3-Clause。fetch_repos.py が取ってくる。v2.3.0。patches/microlink.patch で cJSON を jscan にする）
 next/microlink/
+# ESP-Mosaico の BSP（Apache-2.0。fetch_repos.py が取ってくる。ESP32-S31 の板だけが使う）
+next/esp-mosaico-bsp/
+next/build_mosaico/
 # cJSON（MIT。fetch_repos.py が取ってくる。ファームには入れず、PC のテストで jscan の答え合わせに使うだけ）
 test/cjson/
 # 音声の部品のモデルと辞書（next/voice_data.ps1 が取ってくる。配布元のライセンスのまま。Git に入れない）

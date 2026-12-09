@@ -31,8 +31,10 @@
 #else
 #include "brain/brain.h"
 #include "dict.h"
-#include "driver/usb_serial_jtag.h"
 #include "net/net.h"
+#if !CONFIG_SC_BOARD_MOSAICO
+#include "driver/usb_serial_jtag.h"
+#endif
 #endif
 
 static QueueHandle_t s_events;
@@ -133,18 +135,23 @@ static void sentry_tick(const sc_world_t *w) {
 }
 
 // ---------- 画面: 顔か、2D の画面のどちらか ----------
-static_assert(kFaceW == kScreenW && kFaceH == kScreenH && kFaceBandRows >= kBandRows, "顔は画面と同じ大きさ");
+static_assert(kFaceW == kPanelW && kFaceH == kPanelH && kFaceBandRows >= kBandRows && kPanelH % kBandRows == 0, "顔は液晶と同じ大きさ");
 static bool s_face_on, s_dirty;   // 顔を出すか / 2D の画面を描き直すか
 static int64_t s_next_draw;       // 次に描いてよい時刻
 static constexpr int64_t kFaceUs = 100 * 1000;   // 顔は 10 fps まで。実機で測ってから見直す
 
+// 顔は液晶の大きさで描き、2D の画面は液晶に合わせて広げる（apps/text.h の band_at）
 static void draw_screen() {
-    for (int y = 0; y < kScreenH; y += kBandRows) {
+    for (int y = 0; y < kPanelH; y += kBandRows) {
         uint16_t *px = devices_band();
+        const Band b = band_at(px, y, kBandRows);
         if (s_face_on) {
             face3d_band(y, kBandRows, px);
-            ui_home({px, y, kBandRows});
-        } else ui_band({px, y, kBandRows});
+            ui_home(b);
+        } else {
+            if (kUiScaled) memset(px, 0, kPanelW * kBandRows * sizeof *px);   // 上下の余りで、画面が塗らないところ
+            ui_band(b);
+        }
         devices_send_band(y, px);
     }
 }
@@ -288,7 +295,8 @@ static void speak_tick() {
 }
 #endif
 
-static void touched(bool down, int x, int y, int64_t t) {
+static void touched(bool down, int x, int y, int64_t t) {   // x, y は液晶の座標
+    x = screen_x(x), y = screen_y(y);
     sc_event_t e;
     if (!touch_event(mode_world(), down, x, y, t, &e)) return;
     if (e.kind == SC_EV_LOG_SCROLL && e.arg > 0 && !logview_more()) return;   // もう古い行がない
@@ -297,7 +305,9 @@ static void touched(bool down, int x, int y, int64_t t) {
 
 static void console_line(char *line) {
     if (strncmp(line, "echo", 4) == 0) { devices_echo_probe(strcmp(line, "echo talk") == 0 ? 1 : strcmp(line, "echo rec") == 0 ? 2 : 0); return; }   // スピーカーからマイクへのエコーを測る（tools/echo_probe.py）
+#if defined(__XTENSA__)   // PIE は ESP32-S3 だけ（ESP-Mosaico の ESP32-S31 は RISC-V）
     if (strcmp(line, "jscan") == 0) { jscan_probe_start(); return; }   // PIE の分類を試す（docs/jscan-spec.md の 8 章）
+#endif
 #if !CONFIG_SC_BOARD_QEMU
     if (strncmp(line, "cfg ", 4) == 0) {   // 設定を書く: cfg <key> <value>（next/provision.ps1 が送る）
         char *key = line + 4, *value = strchr(key, ' ');
@@ -344,6 +354,8 @@ static void state_json(char *buf, size_t n) {   // ページの /state（別の�
 static int read_byte(uint8_t *c) {
 #if CONFIG_SC_BOARD_QEMU
     return uart_read_bytes(UART_NUM_0, c, 1, pdMS_TO_TICKS(20));
+#elif CONFIG_SC_BOARD_MOSAICO
+    return devices_console_read(c);
 #else
     return usb_serial_jtag_read_bytes(c, 1, pdMS_TO_TICKS(20));
 #endif
@@ -380,8 +392,10 @@ extern "C" void app_main(void) {
     uart_driver_install(UART_NUM_0, 1024, 0, 0, nullptr, 0);
     uart_vfs_dev_use_driver(UART_NUM_0);
 #else
+#if !CONFIG_SC_BOARD_MOSAICO   // ESP-Mosaico のコンソールは devices_init が用意する（USB の CDC）
     usb_serial_jtag_driver_config_t uc = USB_SERIAL_JTAG_DRIVER_CONFIG_DEFAULT();
     usb_serial_jtag_driver_install(&uc);
+#endif
     brain_init({apply, motion_name, robot_play, show_reply, voice_push});
     if (configured) {
         net_tg_start();

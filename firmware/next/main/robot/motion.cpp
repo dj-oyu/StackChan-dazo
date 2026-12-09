@@ -51,18 +51,20 @@ static const Key kPonder[] = {{1.5f, -16, 14, 0.5f, FACE_DOUBT}, {1.2f, -10, 10,
 static const Key kDoze[] = {{1.2f, 0, -8, 0, FACE_SLEEPY, 0, 6}, {1.2f, 0, -14, 0, FACE_SLEEPY, 0, 12}, {0.3f, 0, 8, 0.4f, FACE_NEUTRAL}, {1, 0, 0, 0, FACE_SLEEPY}};   // うとうとして、はっと起きる
 static const Key kSmirk[] = {{0.6f, -6, 2, 0, FACE_SMIRK_L, 0, -6}, {1.6f, -10, 0, 0.3f, FACE_SMIRK_L, 0, -6}, {0.8f, 0, 2, 0, FACE_NEUTRAL}};
 
-// 名前は、頼める動きだけにある。group は気持ちのグループで、エージェントはこの名前で頼む（ないものは、動きの名前で頼む）
-struct Clip { const char *name; const Key *keys; int n; const char *group = nullptr; };
+// 名前は、頼める動きだけにある。group は気持ちのグループで、エージェントはこの名前で頼む（ないものは、動きの名前で頼む）。
+// gesture は、その動きの間の手のしぐさ（手を出せる大きさの画面だけ。motion_face）
+struct Clip { const char *name; const Key *keys; int n; const char *group = nullptr; FaceGesture gesture = GESTURE_REST; };
 #define CLIP(name, keys, ...) {name, keys, sizeof keys / sizeof *keys, __VA_ARGS__}
 static const Clip kClips[] = {   // MotionClip の順
-    CLIP(nullptr, kStill), CLIP(nullptr, kIdle), CLIP(nullptr, kThink), CLIP(nullptr, kListen), CLIP(nullptr, kHear), CLIP(nullptr, kSpeak),
-    CLIP(nullptr, kReply), CLIP(nullptr, kSorry),
-    CLIP("nod", kNod), CLIP("shake", kShake), CLIP("look_left", kLeft), CLIP("look_right", kRight), CLIP("look_up", kUp),
-    CLIP("happy", kHappy, "happy"), CLIP("beam", kBeam, "happy"), CLIP("bounce", kBounce, "happy"),
-    CLIP("sad", kSorry, "sad"), CLIP("gloom", kGloom, "sad"), CLIP("sigh", kSigh, "sad"),
-    CLIP("angry", kAngry, "angry"), CLIP("pout", kPout, "angry"), CLIP("glare", kGlare, "angry"),
-    CLIP("doubt", kDoubt, "doubt"), CLIP("tilt", kTilt, "doubt"), CLIP("ponder", kPonder, "doubt"),
-    CLIP("sleepy", kSleepy, "sleepy"), CLIP("doze", kDoze, "sleepy"), CLIP("scheme", kScheme, "mischief"), CLIP("smirk", kSmirk, "mischief"),
+    CLIP(nullptr, kStill), CLIP(nullptr, kIdle), CLIP(nullptr, kThink, nullptr, GESTURE_CHIN), CLIP(nullptr, kListen), CLIP(nullptr, kHear),
+    CLIP(nullptr, kSpeak), CLIP(nullptr, kReply, nullptr, GESTURE_THUMBS_UP), CLIP(nullptr, kSorry, nullptr, GESTURE_COVER_MOUTH),
+    CLIP("nod", kNod), CLIP("shake", kShake, nullptr, GESTURE_WAVE), CLIP("look_left", kLeft), CLIP("look_right", kRight), CLIP("look_up", kUp),
+    CLIP("happy", kHappy, "happy", GESTURE_CHEEKS), CLIP("beam", kBeam, "happy", GESTURE_CHEEKS), CLIP("bounce", kBounce, "happy", GESTURE_BANZAI),
+    CLIP("sad", kSorry, "sad", GESTURE_COVER_EYES), CLIP("gloom", kGloom, "sad", GESTURE_COVER_EYES), CLIP("sigh", kSigh, "sad", GESTURE_CHIN),
+    CLIP("angry", kAngry, "angry", GESTURE_FISTS), CLIP("pout", kPout, "angry"), CLIP("glare", kGlare, "angry", GESTURE_FISTS),
+    CLIP("doubt", kDoubt, "doubt", GESTURE_CHIN), CLIP("tilt", kTilt, "doubt", GESTURE_CHEEKS), CLIP("ponder", kPonder, "doubt", GESTURE_CHIN),
+    CLIP("sleepy", kSleepy, "sleepy", GESTURE_COVER_MOUTH), CLIP("doze", kDoze, "sleepy"), CLIP("scheme", kScheme, "mischief", GESTURE_CHIN),
+    CLIP("smirk", kSmirk, "mischief", GESTURE_COVER_MOUTH),
 };
 // 気持ちのグループに重ねる、頭の傾き（度）と頬の赤みの上限。頼まれるたびに、それぞれ半分の確率で、上限の半分から上限までを重ねる
 struct Overlay { const char *group; float roll, blush; };
@@ -226,5 +228,8 @@ FaceInput motion_face(const Motion &m) {
     in.battery = 1;   // 残量はまだ読んでいない
     in.mouth = m.mouth;
     if (m.blink_t < kBlinkSec) in.blink = sinf(3.14159265f * m.blink_t / kBlinkSec);
+    // 手は 480 行の画面（ESP-Mosaico）だけ。CoreS3 の 240 行では、手の多くが画面の下に切れる
+    static constexpr bool kHands = kFaceH >= 480;
+    if (kHands) in.gesture = m.face_on ? kClips[m.clip].gesture : GESTURE_REST;
     return in;
 }

@@ -3,7 +3,25 @@
 #pragma once
 #include <stdint.h>
 
-static constexpr int kFaceW = 320, kFaceH = 240;
+// 画面の大きさ・頭の中心・全体の倍率はコンパイル時に変えられる（既定は CoreS3 の 320x240）。
+// ESP-Mosaico（CONFIG_SC_BOARD_MOSAICO）は 480x480 に 1.6 倍で描く（CMakeLists.txt）
+#ifndef FACE3D_W
+#define FACE3D_W 320
+#endif
+#ifndef FACE3D_H
+#define FACE3D_H 240
+#endif
+#ifndef FACE3D_CX
+#define FACE3D_CX 160
+#endif
+#ifndef FACE3D_CY
+#define FACE3D_CY 134
+#endif
+#ifndef FACE3D_SCALE
+#define FACE3D_SCALE 1.0f
+#endif
+static constexpr int kFaceW = FACE3D_W, kFaceH = FACE3D_H;
+static constexpr float kFaceCx = FACE3D_CX, kFaceCy = FACE3D_CY, kFaceScale = FACE3D_SCALE;
 static constexpr int kFaceBandRows = 10;   // 一度に描ける行数の上限（z バッファの大きさ）
 
 // face3d_data.cpp の kPoses と同じ並び。名前の L / R は画面の左右（口のずれる向き）

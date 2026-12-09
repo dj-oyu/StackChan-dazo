@@ -67,21 +67,16 @@ static int alpha(const uint8_t *bits, const lv_font_fmt_txt_glyph_dsc_t *g, int 
 
 static void draw_glyph(const Band &b, int x, int y, uint16_t color, const lv_font_fmt_txt_dsc_t *d,
                        const lv_font_fmt_txt_glyph_dsc_t *g) {
-    if (x >= kScreenW || x + g->box_w <= 0) return;   // 画面の外（流れる字幕の、はみ出した字）
+    if (x >= kScreenW || x + g->box_w <= 0 || y >= b.y0 + b.rows || y + g->box_h <= b.y0) return;   // 画面・帯の外（流れる字幕の、はみ出した字）
     const uint8_t *bits = d->glyph_bitmap + g->bitmap_index;
-    for (int r = std::max(0, b.y0 - y), end = std::min<int>(g->box_h, b.y0 + b.rows - y); r < end; r++) {
-        uint16_t *row = b.px + (y + r - b.y0) * kScreenW;
-        for (int c = 0; c < g->box_w; c++) {
-            int a = alpha(bits, g, c, r), px = x + c;
-            if (a && px >= 0 && px < kScreenW) row[px] = mix(color, row[px], a);
-        }
-    }
+    text_blend(b, x, y, g->box_w, g->box_h, color, [&](int c, int r) { return alpha(bits, g, c, r); });
 }
 
+// 画面の上下の端に接する塗りは、液晶の端まで伸ばす（倍率が 1 でない液晶の、上下の余り）
 void fill_rect(const Band &b, int x, int y, int w, int h, uint16_t color) {
-    int x0 = std::max(x, 0), n = std::min(x + w, kScreenW) - x0;
-    for (int r = std::max(y, b.y0); n > 0 && r < std::min(y + h, b.y0 + b.rows); r++)
-        std::fill_n(b.px + (r - b.y0) * kScreenW + x0, n, color);
+    const int x0 = std::max(panel_x(x), 0), n = std::min(panel_x(x + w), kPanelW) - x0;
+    const int y0 = std::max(y <= 0 ? 0 : panel_y(y), b.py0), y1 = std::min(y + h >= kScreenH ? kPanelH : panel_y(y + h), b.py0 + b.prows);
+    for (int r = y0; n > 0 && r < y1; r++) std::fill_n(b.px + (r - b.py0) * kPanelW + x0, n, color);
 }
 
 int text_width(const char *s) {
@@ -123,13 +118,11 @@ void draw_half(const Band &b, int x, int y, uint16_t color, const char *s) {
     const uint8_t *bits = d->glyph_bitmap + g->bitmap_index;
     x += g->ofs_x / 2;
     y += (font_noto_jp_20_4.line_height - font_noto_jp_20_4.base_line - g->box_h - g->ofs_y) / 2;
-    for (int r = std::max(0, b.y0 - y), end = std::min((g->box_h + 1) / 2, b.y0 + b.rows - y); r < end; r++)
-        for (int c = 0; c < (g->box_w + 1) / 2; c++) {
-            int a = alpha(bits, g, 2 * c, 2 * r) + alpha(bits, g, 2 * c + 1, 2 * r) + alpha(bits, g, 2 * c, 2 * r + 1) +
-                    alpha(bits, g, 2 * c + 1, 2 * r + 1);
-            uint16_t *px = b.px + (y + r - b.y0) * kScreenW + x + c;
-            if (a && x + c >= 0 && x + c < kScreenW) *px = mix(color, *px, std::min(15, a * 2 / 5));   // 細い線が消えないよう、少し濃くする
-        }
+    text_blend(b, x, y, (g->box_w + 1) / 2, (g->box_h + 1) / 2, color, [&](int c, int r) {
+        int a = alpha(bits, g, 2 * c, 2 * r) + alpha(bits, g, 2 * c + 1, 2 * r) + alpha(bits, g, 2 * c, 2 * r + 1) +
+                alpha(bits, g, 2 * c + 1, 2 * r + 1);
+        return std::min(15, a * 2 / 5);   // 細い線が消えないよう、少し濃くする
+    });
 }
 
 const char *text_row_end(const char *s, int w) {

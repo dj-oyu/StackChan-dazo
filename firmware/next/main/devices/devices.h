@@ -1,16 +1,23 @@
 // 板の初期化とドライバー（§15.1 devices/）。ハードへの入口はここだけ。
-// 実機（M5Stack CoreS3 + StackChan の胴体）は cores3.cpp、QEMU のテスト用は qemu.cpp（CONFIG_SC_BOARD_QEMU）。
+// 実機（M5Stack CoreS3 + StackChan の胴体）は cores3.cpp、QEMU のテスト用は qemu.cpp（CONFIG_SC_BOARD_QEMU）、
+// ESP-Mosaico（ESP32-S31、480×480 の AMOLED）は mosaico.cpp（CONFIG_SC_BOARD_MOSAICO）。
 // devices_init() は液晶も用意する。切り替えたことは "dev: <名前>=<値>" のログで知らせる（QEMU のテストが読む）。
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
+#include "sdkconfig.h"
 
 void devices_init();
 void devices_display(bool on);
-// 液晶（320×240）に 1 画面を送る。上から kBandRows 行ずつ、次に送る帯を受け取り、全部の画素（RGB565。上位バイトが先）を描いてから送る:
-//   for (int y = 0; y < 240; y += kBandRows) { uint16_t *px = devices_band(); …描く…; devices_send_band(y, px); }
+// 液晶（kPanelW × kPanelH。apps/text.h）に 1 画面を送る。上から kBandRows 行ずつ、次に送る帯を受け取り、全部の画素（RGB565。上位バイトが先）を描いてから送る:
+//   for (int y = 0; y < kPanelH; y += kBandRows) { uint16_t *px = devices_band(); …描く…; devices_send_band(y, px); }
 // 実機の帯は 2 枚。1 枚を送る間に、もう 1 枚を描ける。devices_band は、どちらかが空くまで待つ
+#if CONFIG_SC_BOARD_MOSAICO
+static constexpr int kBandRows = 8;   // BSP が QSPI の 1 回の転送を 8 行（480 × 8 × 2 B）までにしている
+int devices_console_read(uint8_t *c);   // USB の CDC のコンソールから 1 字読む（最大 20 ms 待つ）。読めたら 1
+#else
 static constexpr int kBandRows = 10;
+#endif
 uint16_t *devices_band();
 void devices_send_band(int y, uint16_t *px);
 // 内蔵 RAM の作業領域（devices/arena.cpp。実機だけ）。起動の最初に n バイトを連続で取って返す（読み上げが丸ごと使う）。

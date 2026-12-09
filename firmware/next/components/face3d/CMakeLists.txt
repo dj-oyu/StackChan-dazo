@@ -4,3 +4,7 @@ idf_component_register(
     INCLUDE_DIRS "include"
 )
 target_compile_options(${COMPONENT_LIB} PRIVATE -O3 -Wno-missing-braces -Wno-missing-field-initializers)
+# ESP-Mosaico: 480x480 の画面に 1.6 倍で描く
+if(CONFIG_SC_BOARD_MOSAICO)
+    target_compile_definitions(${COMPONENT_LIB} PUBLIC FACE3D_W=480 FACE3D_H=480 FACE3D_CX=240 FACE3D_CY=246 FACE3D_SCALE=1.6f)
+endif()

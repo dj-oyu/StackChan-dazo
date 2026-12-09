@@ -103,16 +103,11 @@ void voiceui_comments(const Band &b) {
     for (int i = 0; i < kComments; i++) {
         if (!s_com[i].on || !s_com[i].t0) continue;
         const int x = ui_comment_x(s_now - s_com[i].t0, s_com[i].w) - 1, y = ui_comment_y(s_com[i].lane);   // 絵は縁の 1 px だけ左から
-        const int c0 = std::max(0, -x), c1 = std::min({s_com[i].w + 2, kBitsW, kScreenW - x});
-        for (int r = std::max(y, b.y0); r < std::min(y + kLineH, b.y0 + b.rows); r++) {
-            uint16_t *row = b.px + (r - b.y0) * kScreenW;
-            const uint8_t *a = s_cbits[i] + (r - y) * kBitsW;
-            for (int c = c0; c < c1; c++) {
-                if (!a[c]) continue;
-                if (a[c] & 15) row[x + c] = text_mix(kBlack, row[x + c], a[c] & 15);
-                if (a[c] >> 4) row[x + c] = text_mix(kWhite, row[x + c], a[c] >> 4);
-            }
-        }
+        if (y >= b.y0 + b.rows || y + kLineH <= b.y0) continue;
+        const uint8_t *bits = s_cbits[i];
+        const int w = std::min(s_com[i].w + 2, kBitsW);   // 絵の 1 バイトは、下の 4 bit が縁（黒）、上の 4 bit が字（白）の濃さ
+        text_blend(b, x, y, w, kLineH, kBlack, [&](int c, int r) { return bits[r * kBitsW + c] & 15; });
+        text_blend(b, x, y, w, kLineH, kWhite, [&](int c, int r) { return bits[r * kBitsW + c] >> 4; });
     }
 }
 

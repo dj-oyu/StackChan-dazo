@@ -2,16 +2,18 @@
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
+#include <type_traits>
 
 static constexpr int kMaxVerts = 2500, kMaxTris = 2700, kMaxTexVerts = 560;   // 両手の分（約 650 頂点、見える三角形 約 650）を足した
-static constexpr float kEye = 620;            // カメラまでの距離（小さいほど遠近が強い）
-static constexpr float kCx = 160, kCy = 134;  // 頭の中心の画面での位置
+static constexpr float kEye = 620 * kFaceScale;     // カメラまでの距離（小さいほど遠近が強い）
+static constexpr float kCx = kFaceCx, kCy = kFaceCy;  // 頭の中心の画面での位置
 
 // 計算した頂点。8 バイトの固定小数点で持つ
 struct Vert { int16_t x, y, z, u; };   // 画面座標と奥行き（大きいほど手前）は 1/32 画素、u は 64 倍
 struct Tri { uint16_t a, b, c, mat; };   // mat の上位 8 bit は塗り方
 enum Kind { K_SOLID, K_CAP, K_GLOW, K_BLEND, K_FACE, K_CLOTH };
-struct Rows { uint8_t top, bottom; };  // 三角形がかかる行（両端を含む）
+using Row = std::conditional_t<(kFaceH > 256), uint16_t, uint8_t>;   // 行の番号。256 行までの画面は 1 バイトで持つ
+struct Rows { Row top, bottom; };  // 三角形がかかる行（両端を含む）
 
 // 大きい 2 つは malloc で取る（実機では PSRAM に置かれる）。三角形は、不透明のものを前から、半透明のものを後ろから入れる
 static Vert *s_v;
@@ -158,9 +160,9 @@ static Vec to_head(float x, float y, float z) {   // 画面に固定した向き
 
 void raster_begin(const float rot[9], float scale, float y, bool body) {
     memcpy(s_r, rot, sizeof s_r);
-    s_scale = scale;
-    s_y = y;
-    s_body = body;
+    s_scale = scale * kFaceScale;
+    s_y = y * kFaceScale;
+    s_body = body && kFaceScale == 1.0f;   // 肩と胸は画素の絵なので、倍率を変えたときは出さない
     float n = 1.0f / sqrtf(0.45f * 0.45f + 0.72f * 0.72f + 0.62f * 0.62f);
     s_light = to_head(-0.45f, -0.72f, 0.62f);
     s_half = to_head(-0.45f * n, -0.72f * n, 0.62f * n + 1);
@@ -211,7 +213,7 @@ void raster_tri(int a, int b, int c, int mat, bool both) {
     int i = mat < kBlend ? s_nt++ : kMaxTris - ++s_nb;
     const int kind = mat < RAMPS ? (s_cap[mat] ? K_CAP : K_SOLID) : mat == HOOD_FACE ? K_FACE : mat < kBlend ? K_CLOTH : mat == B_GLOW ? K_GLOW : K_BLEND;
     s_t[i] = {(uint16_t)a, (uint16_t)b, (uint16_t)c, (uint16_t)(kind << 8 | mat)};
-    s_rows[i] = {(uint8_t)top, (uint8_t)bottom};
+    s_rows[i] = {(Row)top, (Row)bottom};
 }
 
 // 明るさ: 回り込む光 + 下からの照り返し + 広めのハイライト + 輪郭の光
@@ -388,7 +390,7 @@ void face3d_band(int y0, int rows, uint16_t *px) {
     const int y1 = y0 + rows;
     for (int y = y0; y < y1; y++) {
         uint16_t *row = px + (y - y0) * kFaceW;
-        for (int x = 0; x < 4; x++) row[x] = s_bg[clampi(y + (kBayer[y & 3][x] >> 1), 255)];
+        for (int x = 0; x < 4; x++) row[x] = s_bg[clampi(y * 240 / kFaceH + (kBayer[y & 3][x] >> 1), 255)];   // 240 行ぶんのグラデーションを画面の高さに伸ばす
         for (int n = 4; n < kFaceW; n *= 2)   // 4 画素の繰り返しなので、あとは写すだけ
             memcpy(row + n, row, (n * 2 < kFaceW ? n : kFaceW - n) * 2);
         if (!s_body || y < kBodyTop || y >= kBodyTop + kBodyRows) continue;

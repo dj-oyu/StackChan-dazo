@@ -2,4 +2,8 @@ menu "StackChan"
     config SC_BOARD_QEMU
         bool "QEMU の仮想の板（テスト用。実機のドライバーを使わない）"
         default n
+    config SC_BOARD_MOSAICO
+        bool "ESP-Mosaico（ESP32-S31、480x480 の AMOLED。サーボ・カメラ・マイクなし）"
+        depends on IDF_TARGET_ESP32S31 && !SC_BOARD_QEMU
+        default y
 endmenu

@@ -22,8 +22,9 @@
     "firmware/components/sc_core/sc_core.c": 710,
     "firmware/components/sc_core/include/sc_core.h": 240,
     "firmware/next/main/devices/cores3.cpp": 478,
-    "firmware/next/main/main.cpp": 457,
+    "firmware/next/main/main.cpp": 471,
     "firmware/next/components/face3d/face3d_data.cpp": 2020,
+    "firmware/next/components/face3d/raster.cpp": 408,
     "firmware/next/components/jscan/jscan.c": 560,
     "firmware/test/host/jscan_test.cpp": 580,
     "firmware/test/host/ml_json_test.cpp": 715
@@ -48,16 +49,16 @@
       "max_files": 2
     },
     "firmware/next/main": {
-      "max_lines": 6080,
-      "max_files": 49
+      "max_lines": 6475,
+      "max_files": 51
     },
     "firmware/next/components/zclaw": {
       "max_lines": 210,
       "max_files": 4
     },
     "firmware/next/components/face3d": {
-      "max_lines": 2650,
-      "max_files": 6
+      "max_lines": 2860,
+      "max_files": 9
     },
     "firmware/next/components/tts_dict": {
       "max_lines": 315,
@@ -208,6 +209,8 @@
     "2026-12-06: AI が気持ちで動きを頼む（ユーザーの希望: 感情をグループに分け、ツールで指定されたら、そのグループの動きから、今やっている動きとは違うものをランダムに選ぶ）。robot_motion の名前は、動作（nod など）と気持ちのグループ（happy・sad・angry・doubt・sleepy・mischief）にし、使っていなかった表情（ぷいっ・ニヤリ）、暗くなるエモート（shadow）、頭の傾き（roll）を使う動きを 11 個足した。ツールの種類は増やしていないので、仕様の状態と遷移は変えていない。motion.cpp +43、motion.h +5、robot.cpp +3、chat.cpp +2、test/host +26 行（motion_test.cpp）。next/main の上限は 6055 行、test/host は 4195 行",
     "2026-12-06: 気持ちの動きに、頭の傾きと頬の赤みを乱数で重ねる（ユーザーの希望: 関連する気持ちのグループが選ばれたとき、ランダムで重ねがけ）。傾きは全部の気持ち、赤みは happy・angry・mischief だけ。頼まれた動きの間だけ重ね、終われば戻す。頬の赤みは face3d の入力に足した（表情の赤みに足す）。motion.cpp +11、motion.h +2、test/host +18 行。next/main の上限は 6065 行、test/host は 4210 行",
     "2026-12-07: 割り込みが効かない原因を実際の会話で調べるため、エコーの試しに echo rec を足す（Realtime で話している最中に 13 秒、マイク・参照・AEC の後・門を録る。鳴らさず、マイクと AEC は会話のもの）。echo.cpp +12、門の説明 +1 行。next/main の上限は 6080 行",
-    "2026-12-07: Realtime を半二重にする（ユーザーの決定: AEC をあきらめ、返事の間はマイクを送らず、割り込みは顔のタッチ）。spec の talkSendsMic と rt_sends_mic のテスト。rt_test +4 行、stackchan_test.qnt は上限の外。test/host の上限は 4220 行"
+    "2026-12-07: Realtime を半二重にする（ユーザーの決定: AEC をあきらめ、返事の間はマイクを送らず、割り込みは顔のタッチ）。spec の talkSendsMic と rt_sends_mic のテスト。rt_test +4 行、stackchan_test.qnt は上限の外。test/host の上限は 4220 行",
+    "2026-12-09: face3d に手を足した（ユーザーの希望。hands.cpp・hands.h と、Blender の make_hands.py が書き出す hand_model.h（頂点・骨・ポーズの表））。手の陰影のため raster.cpp に raster_put_view を足して 406 行。面と頂点の上限も手の分だけ上げた。face3d の上限は 9 ファイル",
+    "2026-12-09: ESP-Mosaico（ESP32-S31、480×480 の AMOLED）の板を足した（ユーザーの希望: CoreS3 とほぼ同じコードで動かす）。devices/mosaico.cpp（液晶・タッチ・スピーカー・辞書。サーボ・カメラ・マイクはない）と devices/mosaico_usb.c（板の USB-C の TinyUSB の CDC のコンソール。esp-mosaico の hw_kit から）。2D の画面は 320×240 の座標のまま 1.5 倍に広げる（text.h の band_at・text_blend）。face3d は画面の大きさをコンパイル時に選ぶ（raster.cpp 408 行、face3d 2860 行）。main.cpp は板ごとのコンソールと帯で 471 行。next/main の上限は 6475 行・51 ファイル"
   ]
 }

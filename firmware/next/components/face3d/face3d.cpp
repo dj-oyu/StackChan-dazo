@@ -242,7 +242,7 @@ void face3d_update(const FaceInput &in, float dt) {
                           -sy * cr - cy * sp * sr, sy * sr - cy * sp * cr, cy * cp};
     const float scale = in.hood ? kHoodScale : 1;
     raster_begin(rot, scale, (in.hood ? kHoodY : 0) + sinf(s_time * kBreath) * 1.8f * scale, in.hood);
-    s_edge = 0.9f / scale;
+    s_edge = 0.9f / (scale * kFaceScale);
 
     raster_shadow(clamp(in.shadow, 0, 1));
     raster_flat(B_GLOW, 24, 190, 255);

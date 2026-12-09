@@ -97,6 +97,26 @@ pwsh -File firmware/next/provision.ps1 -Port COM9
 tailnet につながったかは `http://<本体の IP>/state` の `tailnet` で分かります。`heap` は内蔵 RAM の空き、`heap_block` は一度に取れる最大の大きさ、`heap_min` は起動してからの最小の空きです（バイト）。くり返す処理で確保と解放をくり返すと断片化するので、バッファーやタスクは使い回し、`heap_block` が減り続けないか確かめます。再起動してから開けるようになるまで、15 秒ほどかかります。
 `tailnet` が `true` なのに開けないときは、80 と 81 の許可を確かめてください。許可のない通信は、エラーを返さずに捨てます。
 
+### ESP-Mosaico（ESP32-S31）
+
+CoreS3 と同じコードを、ESP-Mosaico（480×480 の AMOLED）でも動かせます。ESP-IDF v6.2 を使います（ESP32-S31 はプレビューの対象）。
+
+```powershell
+python firmware/fetch_repos.py next/zclaw next/skk next/skk_prep next/microlink next/esp-mosaico-bsp
+```
+
+```powershell
+pwsh -File firmware/next/flash_mosaico.ps1
+```
+
+ビルドは `build_mosaico` に作ります。書き込みは板の USB-C からです。動いているファームに USB の CDC（`devices/mosaico_usb.c`）があれば、ダウンロードモードへ自分で切り替えます（`mosaico_flash.py`）。初めてのときは、BOOT を押しながら USB-C を挿してから実行します。ログはその CDC に出ます（`-Monitor 秒`。0 で見ない）。
+
+- 板は Kconfig の `SC_BOARD_MOSAICO` で、ESP32-S31 なら自動で選ばれます（`sdkconfig.defaults.mosaico`）
+- 顔は液晶の大きさ（480×480、1.6 倍）で描き、手も出します。手のしぐさは動きごとに決めます（`robot/motion.cpp` の `kClips`。考える → あご、喜ぶ → 頬、怒る → 構えて突く など）。CoreS3 の 240 行では手が切れるので、出しません
+- 2D の画面（設定・キーボード・ログ・吹き出し）は 320×240 の座標のまま、1.5 倍に広げて描きます（`apps/text.h` の `band_at`）。上下に 60 行ずつ余ります。タッチは 320×240 の座標に直してから渡します
+- まだないもの: 声（読み上げ・文字起こし・Realtime。esp-sr と esp-dl が ESP32-S31 に対応していない）、マイク、カメラ、首のサーボ。スピーカー（ES8311）の `devices_play` は書いたが、まだ鳴らしていない
+- 設定は `provision.ps1` で入れられるはずです（ポートは CDC の COM。まだ試していない）。CDC は esptool の DTR/RTS の並びでダウンロードモードに入るので、ほかの道具でポートを開くときは DTR/RTS を交互に切り替えないでください
+
 ## かな漢字変換（SKK）
 
 辞書はファームに入っていません。自分で取ってきて、Flash の専用の領域（`skk_dict`、2MB）に書きます。**辞書がなくても、壊れていても、かなのまま打てます。**

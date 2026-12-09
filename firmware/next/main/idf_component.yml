@@ -2,18 +2,32 @@ dependencies:
   idf: ">=6.0"
   espressif/qrcode: "0.2.0"   # 見張りの画面の QR コード
   # QEMU の仮想液晶（テスト用）
-  espressif/esp_lcd_qemu_rgb: "^1"
+  espressif/esp_lcd_qemu_rgb:
+    version: "^1"
+    rules:
+      - if: "target == esp32s3"
   # 実機（CoreS3）: 液晶 ILI9342、カメラ GC0308（esp_video の DVP）、JPEG（S3 には JPEG の回路がないのでソフトで）。
   # 版は元のファーム（firmware/dependencies.lock）と同じにそろえる
-  espressif/esp_lcd_ili9341: ">=2.0"   # 1.2.0 は ESP-IDF v6 の rgb_endian の変更で通らない
-  espressif/esp_video: "*"   # 1.3.1 は ESP-IDF v6.0.1 の CAM_CTLR_COLOR_YUV422 の変更で通らない
+  espressif/esp_lcd_ili9341:   # 1.2.0 は ESP-IDF v6 の rgb_endian の変更で通らない
+    version: ">=2.0"
+    rules:
+      - if: "target == esp32s3"
+  espressif/esp_video:   # 1.3.1 は ESP-IDF v6.0.1 の CAM_CTLR_COLOR_YUV422 の変更で通らない
+    version: "*"
+    rules:
+      - if: "target == esp32s3"
   # esp_video が使うカメラのドライバーは、直したコピーに差し替える（python fetch_repos.py next/esp-video-components）。
   # 元の 2.7.0 は、VSYNC の割り込みを登録して（登録と同時に有効になる）からイベントのキューを作るので、
   # カメラを始め直すと、割り込みが空のキューに送ってアサートで止まる。パッチで、キューを先に作る
   espressif/esp_cam_sensor:
     version: "2.7.0"
     override_path: "../esp-video-components/esp_cam_sensor"
-  espressif/esp_new_jpeg: "^1"   # esp-dl 3.3.13 が ^1 を求める（0.6 と符号器の使い方は同じ）
+    rules:
+      - if: "target == esp32s3"
+  espressif/esp_new_jpeg:   # esp-dl 3.3.13 が ^1 を求める（0.6 と符号器の使い方は同じ）
+    version: "^1"
+    rules:
+      - if: "target == esp32s3"
   # Tailscale（計画書 §11）。実機だけが使う。
   # 元の 2.3.0 を python fetch_repos.py next/microlink で取ってきて、cJSON を jscan に置き換えるパッチ
   # （patches/microlink.patch。docs/jscan-spec.md 10.9）を当てたコピーに差し替える
@@ -21,6 +35,26 @@ dependencies:
     version: "2.3.0"
     override_path: "../microlink/components/microlink"
   # 文字起こし Ralomi（ayousanz/ralomi の esp32s3。.espdl は ESP-PPQ 1.3.11 で書き出し、配布元は esp-dl 3.3.13 で確かめている）
-  espressif/esp-dl: "3.3.13"
+  espressif/esp-dl:
+    version: "3.3.13"
+    rules:
+      - if: "target == esp32s3"
   # エコーキャンセル（AEC。Realtime の会話で、喋りながら聞く）。スピーカーに送った音を参照にする（devices/mic.cpp）。実機だけが使う
-  espressif/esp-sr: "^2.6"
+  espressif/esp-sr:
+    version: "^2.6"
+    rules:
+      - if: "target == esp32s3"
+  # ESP-Mosaico（ESP32-S31）: 板の BSP（python fetch_repos.py next/esp-mosaico-bsp）。液晶 CO5300・タッチ・ES8311 のドライバー
+  esp-mosaico-bsp:
+    path: ../esp-mosaico-bsp/components/esp-mosaico-bsp
+    rules:
+      - if: "target == esp32s31"
+  espressif/esp_lcd_touch:   # BSP の display.h が使うのに、BSP が出していない
+    version: "^1.1"
+    rules:
+      - if: "target == esp32s31"
+  # コンソールは板の USB-C（HS USB OTG。USB Serial/JTAG ではない）の TinyUSB の CDC（devices/mosaico_usb.c）
+  espressif/esp_tinyusb:
+    version: ">=2.2.1,<3.0.0"
+    rules:
+      - if: "target == esp32s31"

@@ -1,8 +1,12 @@
-# 板は Kconfig の SC_BOARD_QEMU で選ぶ（QEMU のテストは sdkconfig.defaults.qemu、実機は sdkconfig.defaults.cores3）
+# 板は Kconfig で選ぶ。SC_BOARD_QEMU（QEMU のテスト。sdkconfig.defaults.qemu）、SC_BOARD_MOSAICO（ESP32-S31 なら自動で。
+# sdkconfig.defaults.mosaico）、どちらでもなければ CoreS3（sdkconfig.defaults.cores3）
 set(srcs "main.cpp" "mode.cpp" "voice/voice.cpp" "robot/robot.cpp" "robot/motion.cpp" "apps/ui.cpp" "apps/text.cpp" "apps/touch.cpp"
          "apps/log.cpp" "apps/logview.cpp" "apps/voiceui.cpp")
+set(net_srcs "net/net.cpp" "net/web.cpp" "net/tg.cpp" "net/tailnet.cpp" "brain/brain.cpp" "brain/chat.cpp" "dict.cpp")
 if(CONFIG_SC_BOARD_QEMU)
     list(APPEND srcs "devices/qemu.cpp")
+elseif(CONFIG_SC_BOARD_MOSAICO)   # 声（esp-sr・esp-dl）とカメラはまだない
+    list(APPEND srcs "devices/mosaico.cpp" "devices/mosaico_usb.c" ${net_srcs})
 else()
     list(APPEND srcs "devices/cores3.cpp" "net/net.cpp" "net/web.cpp" "net/tg.cpp" "net/tailnet.cpp"
          "brain/brain.cpp" "brain/chat.cpp" "dict.cpp" "voice/tts.cpp" "voice/stt.cpp" "voice/listen.cpp" "voice/realtime.cpp" "voice/rt.cpp" "devices/mic.cpp" "devices/echo.cpp" "devices/pcm.cpp" "devices/arena.cpp" "devices/charlcd.cpp" "devices/marquee.cpp")
@@ -12,9 +16,12 @@ idf_component_register(
     INCLUDE_DIRS "."
     REQUIRES sc_core sc_console ui_font face3d esp_driver_uart esp_driver_usb_serial_jtag esp_driver_i2c esp_driver_i2s esp_driver_spi
              esp_lcd esp_timer nvs_flash esp_wifi esp_netif esp_event esp_http_server esp_http_client
-             esp-tls mbedtls zclaw skk_core tts_dict esp_partition jscan esp-sr)
+             esp-tls mbedtls zclaw skk_core tts_dict esp_partition jscan)
+# 板ごとの部品（esp-sr、BSP など）は idf_component.yml の rules で選び、そこから REQUIRES に入る
 if(NOT CONFIG_SC_BOARD_QEMU)
     target_link_options(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=mbedtls_ssl_conf_ca_cb" "-Wl,--wrap=xTaskCreatePinnedToCore")   # net/net.cpp
+endif()
+if(NOT CONFIG_SC_BOARD_QEMU AND NOT CONFIG_SC_BOARD_MOSAICO)
     foreach(f malloc calloc free heap_caps_malloc heap_caps_calloc heap_caps_aligned_alloc heap_caps_aligned_calloc heap_caps_calloc_prefer heap_caps_free)
         target_link_options(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=${f}")   # devices/arena.cpp
     endforeach()
@@ -25,4 +32,9 @@ if("espressif__esp-dl" IN_LIST build_components)
     idf_component_get_property(espdl_dir espressif__esp-dl COMPONENT_DIR)
     include(${espdl_dir}/cmake/compile_register.cmake)
     esp_dl_compile_add_yml(${CMAKE_CURRENT_SOURCE_DIR}/espdl_all.compile_req.yml)
+endif()
+# ESP-IDF v6.2 の GCC（ESP-Mosaico）は、microlink の strncpy を -Werror=stringop-truncation で止める。終端は microlink が自分で書いているので、警告に戻す
+if("microlink" IN_LIST build_components)
+    idf_component_get_property(ml_lib microlink COMPONENT_LIB)
+    target_compile_options(${ml_lib} PRIVATE "-Wno-error=stringop-truncation")
 endif()
