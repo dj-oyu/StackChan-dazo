@@ -3,7 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-static constexpr int kMaxVerts = 1850, kMaxTris = 2050, kMaxTexVerts = 560;
+static constexpr int kMaxVerts = 2500, kMaxTris = 2700, kMaxTexVerts = 560;   // 両手の分（約 650 頂点、見える三角形 約 650）を足した
 static constexpr float kEye = 620;            // カメラまでの距離（小さいほど遠近が強い）
 static constexpr float kCx = 160, kCy = 134;  // 頭の中心の画面での位置
 
@@ -176,6 +176,16 @@ int raster_put(Vec p, float u) {
     // kEye / (kEye - z)。割り算は ROM の関数で遅いので、1 + t + t² から 2 回近づける（t = z / kEye は ±0.3 まで。誤差は 100 万分の 1 より小さい）
     const float t = z * (1 / kEye), d = 1 - t, k0 = 1 + t + t * t, k1 = k0 * (2 - d * k0), k = k1 * (2 - d * k1);
     s_v[s_nv] = {(int16_t)((kCx + x * k) * 32), (int16_t)((kCy + y * k) * 32), (int16_t)(z * 32), (int16_t)(clamp(u, 0, 255) * 64)};
+    return s_nv++;
+}
+
+int raster_put_view(Vec p, Vec n) {
+    if (s_nv >= kMaxVerts) { s_full = true; return 0; }
+    const float x = p.x * s_scale, y = p.y * s_scale + s_y, z = p.z * s_scale;
+    // raster_put と同じ近づけ方。手はカメラの近くまで来る（突きで t が 0.6 ほど）: 誤差は t の 12 乗で、それでも 0.3% より小さい
+    const float t = z * (1 / kEye), d = 1 - t, k0 = 1 + t + t * t, k1 = k0 * (2 - d * k0), k = k1 * (2 - d * k1);
+    const int nx = clampi((int)(n.x * 127.5f + 128), 255), ny = clampi((int)(n.y * 127.5f + 128), 255);
+    s_v[s_nv] = {(int16_t)((kCx + x * k) * 32), (int16_t)((kCy + y * k) * 32), (int16_t)(z * 32), (int16_t)(ny << 8 | nx)};
     return s_nv++;
 }
 

@@ -1,4 +1,5 @@
 #include "raster.h"
+#include "hands.h"
 #include <math.h>
 
 // 頭: |x/a|^3 + |y/b|^3 + (z/c)^2 = 1。正面の z が平方根 1 回で出るので、目や口を表面に貼るのが軽い。
@@ -212,6 +213,7 @@ void face3d_init() {
     s_pose_v = {};
     s_time = s_open = 0;
     raster_init();
+    hands_reset();
 }
 
 // 表情のモーフ: 全部の値を、行きすぎないばね（臨界減衰）で目標に寄せる。位置も速さも続いているので、
@@ -248,6 +250,8 @@ void face3d_update(const FaceInput &in, float dt) {
     raster_flat(B_TONGUE, 246, 130, 130);
     raster_flat(B_SHINE, 255, 255, 255);
     raster_flat(B_BLUSH, 255, 110, 120);
+
+    hands_draw(in, dt, in.yaw, in.pitch, roll, rot);   // 手は顔より手前にあることが多いので、先に塗る
 
     // 手前にあるものから描くと、隠れる画素を塗らずに済む（フード、縁、目や口、頭、電池、フードの内側の順）
     const Part *parts = in.hood ? kHoodParts : kBareParts;

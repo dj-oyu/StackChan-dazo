@@ -10,6 +10,7 @@
 | `export_face.py` | ゴールデンから、実機用の形・色・表情・服の柄（`face3d_data.cpp`）を書き出す |
 | `render.cpp` | 実機と同じ描画コードを PC で動かし、絵の書き出しと、表情のモーフの検査をする |
 | `lod/` | 服を着た顔を、実機向けにどこまで軽くできるか試したもの |
+| `blender/make_hands.py` | 手（ミトン）の形・骨・5 つの姿勢を作り、実機用の `hand_model.h` を書き出す（[手](#手)） |
 
 ## デザインを変えるとき
 
@@ -30,6 +31,7 @@ mkdir -p build/out
 zig c++ -std=c++17 -O2 -I../../next/components/face3d/include render.cpp ../../next/components/face3d/*.cpp -o build/render.exe
 build/render.exe build/out sheet
 build/render.exe build/out morph
+build/render.exe build/out hands
 ```
 
 `morph` は、普段の姿とフード姿で、表情 12 種の間の 132 通りずつの移り変わりを 1 ms ずつ描き、大きく変わった画素を数えます。
@@ -77,3 +79,23 @@ build/render.exe build/out morph
 画像: [部品](../../docs/face-3d/blender-parts.png)、[表情とまつ毛](../../docs/face-3d/blender-faces.png)、[フーディー 5 案](../../docs/face-3d/blender-hoods.png)（上から正面・斜め・シルエット）、[47 とシルエットのエモート](../../docs/face-3d/blender-hacker.png)、[笑顔 2 と 51 の比較](../../docs/face-3d/blender-smiles.png)（2 枚ずつの組で、左が 2、右が 51）、[服の柄](../../docs/face-3d/blender-cloth.png)（上から 55・56・57）、段階的に暗くなるエモートの動き（[無地](../../docs/face-3d/blender-shadow.gif)、[蛍光ドリップ](../../docs/face-3d/blender-shadow-drip.gif)）。
 動画の動きは `shadow` を動かして撮ったもので、`.blend` にアニメーションは入っていません。
 
+## 手
+
+腕のない、浮いたミトンの手が 2 つ。`FaceInput.gesture` でしぐさを選びます（`GESTURE_NONE` なら手は出ず、今までと同じ見た目です）。
+実機の描画は [hands.cpp](../../next/components/face3d/hands.cpp)、形は `blender/make_hands.py` から書き出した [hand_model.h](../../next/components/face3d/hand_model.h) です。
+
+- 形: 手首から指先までの輪と、横から出した親指でできた 1 つのかご。指は分かれていないが、3 か所の関節（それぞれ近い関節の組）で曲がり、にぎると四角い巻きずしのようにたたまれる。手のひらは人差し指の側へ寄り、親指の付け根は指を曲げるほど、折りたたんだ指の側へふくらむ（シェイプキー `ThenarBulge`）
+- 姿勢: 開く・ゆるめる・半分・にぎる・親指を立てる の 5 つ。実機では骨ごとの回りを混ぜて曲げ、点を骨に乗せて動かす。左手は右手の鏡
+- 手全体は、手のひらの中ほどから小指と手の甲の側へずらした点（`HAND_PIVOT`、`.blend` の `HandPivot`）のまわりで回る
+- しぐさ: 休む・手を振る・ほっぺ・ばんざい・構え（空手。右手で突き、左手を引く）・あご・口をおおう・目をおおう・親指を立てる。手のひらをまっすぐ手前に向けると「止まれ」「いや」の手になるので、どのしぐさも腕をひねって、手のひらを内側へ向けている
+- 位置は ESP-Mosaico（480x480 に 1.6 倍）の画面で決めた。320x240 では画面が低いので、休む・あご・構えの下の手は、ほとんど画面の下に隠れる
+
+形を変えるとき（`blender/` で、Git Bash から）:
+
+```bash
+blender --background --factory-startup --python make_hands.py -- build/hands.blend build/renders
+python hands_sheet.py build/renders build/hands.png   # 5 姿勢 x 4 向きの表（1A〜5D）
+HANDS_EXPORT=../../../next/components/face3d/hand_model.h blender --background --factory-startup --python make_hands.py -- build/hands.blend build/renders
+```
+
+Microsoft Store の Blender は、`run_blender.ps1 make_hands.py build\hands.blend buildenders`（PowerShell）で動かします。`stackchan_hands.blend` は、決まった形を書き出したものです。

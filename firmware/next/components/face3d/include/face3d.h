@@ -10,6 +10,10 @@ static constexpr int kFaceBandRows = 10;   // 一度に描ける行数の上限�
 enum FaceEmotion { FACE_NEUTRAL, FACE_HAPPY, FACE_ANGRY, FACE_SAD, FACE_DOUBT, FACE_SLEEPY,
                    FACE_SMIRK_L, FACE_SMIRK_R, FACE_POUT_L, FACE_POUT_R, FACE_GRIN_L, FACE_GRIN_R, FACE_EMOTIONS };
 
+// 手のしぐさ（hands.cpp）。NONE は手を出さない（手のない、今までの見た目）
+enum FaceGesture { GESTURE_NONE, GESTURE_REST, GESTURE_WAVE, GESTURE_CHEEKS, GESTURE_BANZAI, GESTURE_FISTS,
+                   GESTURE_CHIN, GESTURE_COVER_MOUTH, GESTURE_COVER_EYES, GESTURE_THUMBS_UP, GESTURES };
+
 struct FaceInput {
     FaceEmotion emotion;
     float yaw, pitch, roll;   // 頭の向き（ラジアン）。右・下・右へ傾ける向きが正
@@ -20,6 +24,7 @@ struct FaceInput {
     float shadow;             // 暗くなるエモート 0..1（1 でシルエット。目の光や柄は光って残り、瞳の光が顔に映る）
     bool hood;                // ハッカーの服を着る
     float blush;              // 頬の赤みを、表情の赤みに足す 0..1
+    FaceGesture gesture;      // 手のしぐさ（0 = 手なし）。FISTS は構えから右手で突く
 };
 
 void face3d_init();

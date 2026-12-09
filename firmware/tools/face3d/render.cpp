@@ -2,6 +2,7 @@
 //   zig c++ -std=c++17 -O2 -I../../next/components/face3d/include render.cpp ../../next/components/face3d/*.cpp -o render.exe
 //   render <出力フォルダー> sheet   表情 12 種（普段の姿とフード姿）と、向き・口・まばたき・電池・暗くなるエモートの見本
 //   render <出力フォルダー> morph   表情から表情への移り変わり（全部の組み合わせ）と、まばたき・口・暗くなるエモートに飛びがないかの検査
+//   render <出力フォルダー> hands   手のしぐさ 9 種と、構え（FISTS）からの突きの 4 こま
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -28,8 +29,7 @@ static void settle(FaceInput in) {
     paint();
 }
 
-static void save(const char *dir, const char *name, FaceInput in) {
-    settle(in);
+static void write(const char *dir, const char *name) {
     char path[512];
     snprintf(path, sizeof path, "%s/%s.ppm", dir, name);
     FILE *f = fopen(path, "wb");
@@ -42,6 +42,11 @@ static void save(const char *dir, const char *name, FaceInput in) {
     }
     fclose(f);
     printf("%-14s 頂点 %4d 三角形 %4d\n", name, face3d_stats().vertices, face3d_stats().triangles);
+}
+
+static void save(const char *dir, const char *name, FaceInput in) {
+    settle(in);
+    write(dir, name);
 }
 
 static int channel_diff(uint16_t a, uint16_t b) {
@@ -169,12 +174,43 @@ static void sheet(const char *dir, FaceInput base) {
     }
 }
 
+// 手のしぐさ。secs 秒ぶん 60 fps で動かしてから描く（手の姿勢は、ばねで 1 秒ほどかけて移る）
+static void hands(const char *dir, FaceInput base) {
+    static const char *kGestureNames[GESTURES] = {"none", "rest", "wave", "cheeks", "banzai", "fists", "chin", "cover_mouth",
+                                                  "cover_eyes", "thumbs_up"};
+    static const FaceEmotion kMood[GESTURES] = {FACE_NEUTRAL, FACE_NEUTRAL, FACE_HAPPY, FACE_HAPPY, FACE_HAPPY, FACE_ANGRY,
+                                                FACE_DOUBT, FACE_SLEEPY, FACE_SAD, FACE_GRIN_R};
+    auto run = [&](const char *name, FaceInput in, float secs) {
+        face3d_init();
+        for (int i = 0, n = (int)(secs * 60); i < n; i++) face3d_update(in, 1 / 60.0f);
+        paint();
+        write(dir, name);
+    };
+    char name[48];
+    for (int g = GESTURE_REST; g < GESTURES; g++) {
+        FaceInput in = base;
+        in.gesture = (FaceGesture)g;
+        in.emotion = kMood[g];
+        snprintf(name, sizeof name, "hands_%d_%s", g, kGestureNames[g]);
+        run(name, in, 2);
+    }
+    // 突きは 2.2 秒ごと: 構え 1.3 秒 → 突く 0.12 秒 → 止める 0.28 秒 → 戻す 0.5 秒（hands.cpp）
+    FaceInput in = base;
+    in.gesture = GESTURE_FISTS;
+    in.emotion = FACE_ANGRY;
+    run("punch_1_guard", in, 2.2f * 2 + 0.6f);
+    run("punch_2_strike", in, 2.2f * 2 + 1.36f);
+    run("punch_3_out", in, 2.2f * 2 + 1.55f);
+    run("punch_4_back", in, 2.2f * 2 + 1.95f);
+}
+
 int main(int argc, char **argv) {
     if (argc < 3) return 2;
     FaceInput base = {};
     base.battery = 1;
     int result = 0;
     if (!strcmp(argv[2], "morph")) result = morph(base);
+    else if (!strcmp(argv[2], "hands")) hands(argv[1], base);
     else sheet(argv[1], base);
     printf("最大: 頂点 %d 三角形 %d\n", s_max_verts, s_max_tris);
     return result;
