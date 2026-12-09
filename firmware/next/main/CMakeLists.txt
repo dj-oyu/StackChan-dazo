@@ -5,8 +5,8 @@ set(srcs "main.cpp" "mode.cpp" "voice/voice.cpp" "robot/robot.cpp" "robot/motion
 set(net_srcs "net/net.cpp" "net/web.cpp" "net/tg.cpp" "net/tailnet.cpp" "brain/brain.cpp" "brain/chat.cpp" "dict.cpp")
 if(CONFIG_SC_BOARD_QEMU)
     list(APPEND srcs "devices/qemu.cpp")
-elseif(CONFIG_SC_BOARD_MOSAICO)   # 声（esp-sr・esp-dl）とカメラはまだない
-    list(APPEND srcs "devices/mosaico.cpp" "devices/mosaico_usb.c" ${net_srcs})
+elseif(CONFIG_SC_BOARD_MOSAICO)   # 読み上げと文字起こしはある。ウェイクワード・エコーキャンセル（esp-sr）・Realtime・カメラはない
+    list(APPEND srcs "devices/mosaico.cpp" "devices/mosaico_usb.c" "voice/tts.cpp" "voice/stt.cpp" "voice/listen.cpp" ${net_srcs})
 else()
     list(APPEND srcs "devices/cores3.cpp" "net/net.cpp" "net/web.cpp" "net/tg.cpp" "net/tailnet.cpp"
          "brain/brain.cpp" "brain/chat.cpp" "dict.cpp" "voice/tts.cpp" "voice/stt.cpp" "voice/listen.cpp" "voice/realtime.cpp" "voice/rt.cpp" "devices/mic.cpp" "devices/echo.cpp" "devices/pcm.cpp" "devices/arena.cpp" "devices/charlcd.cpp" "devices/marquee.cpp")
@@ -34,7 +34,11 @@ idf_build_get_property(build_components BUILD_COMPONENTS)
 if("espressif__esp-dl" IN_LIST build_components)
     idf_component_get_property(espdl_dir espressif__esp-dl COMPONENT_DIR)
     include(${espdl_dir}/cmake/compile_register.cmake)
-    esp_dl_compile_add_yml(${CMAKE_CURRENT_SOURCE_DIR}/espdl_all.compile_req.yml)
+    if(CONFIG_SC_BOARD_MOSAICO)   # esp-sr がないので、文字起こしの分だけ（全部だとアプリが 4 MB に入らない）
+        esp_dl_compile_add_yml(${CMAKE_CURRENT_SOURCE_DIR}/ralomi.compile_req.yml)
+    else()
+        esp_dl_compile_add_yml(${CMAKE_CURRENT_SOURCE_DIR}/espdl_all.compile_req.yml)
+    endif()
 endif()
 # ESP-IDF v6.2 の GCC（ESP-Mosaico）は、microlink の strncpy を -Werror=stringop-truncation で止める。終端は microlink が自分で書いているので、警告に戻す
 if("microlink" IN_LIST build_components)

@@ -3,12 +3,14 @@
 // 作業のテンソルは PSRAM に置く（max_internal_size=0）。1 秒ごとに、各ブロックの直前 8 ステップ（state_0〜）を次の 1 秒に渡す。
 // 使い方は配布元のファーム（ayousanz/ralomi の esp32s3/firmware/main/main.cpp、Apache-2.0）と同じ
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 #include "devices/devices.h"
 #include "dl_model_base.hpp"
 #include "esp_attr.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_partition.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -33,6 +35,17 @@ static volatile bool s_on, s_busy;
 static volatile int s_result = -1;   // 1: 聞き取った、0: 何も聞き取れなかった、-1: まだ
 static volatile int s_stage;         // voice_listen_stage の値
 static TaskHandle_t s_task;
+static const int16_t *s_src;   // 試しの音（voice_stt_pcm）。あればマイクの代わりに読む
+static int s_src_n;
+
+// 試しの音から kRead サンプルを読む。読み終わったら無音を返し、話し終わりを決めさせる
+static int src_read(int16_t *pcm) {
+    int k = s_src_n < kRead ? s_src_n : kRead;
+    memcpy(pcm, s_src, k * sizeof *pcm);
+    memset(pcm + k, 0, (kRead - k) * sizeof *pcm);
+    s_src += k, s_src_n -= k;
+    return kRead;
+}
 
 static void mem(const char *at) {
     ESP_LOGI(TAG, "%s: 内蔵 %u（最大の塊 %u、最小 %u）PSRAM %u（最大の塊 %u）", at, (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
@@ -65,7 +78,7 @@ static void feed(int frames, float gain) {
 // 話し終わるか、止められるまで聞く
 static void listen_once() {
     mem("聞く前");
-    if (!devices_mic(true)) {
+    if (!s_src && !devices_mic(true)) {
         ESP_LOGE(TAG, "マイクを始められなかった");
         s_result = 0;
         return;
@@ -80,7 +93,7 @@ static void listen_once() {
     Ep r = EP_MORE;
     float out[4 * kMel], db[4];   // 20 ms の音から出るのは 2 フレームまで
     while (s_on && r == EP_MORE) {
-        int n = devices_mic_read(s_pcm, kRead);
+        int n = s_src ? src_read(s_pcm) : devices_mic_read(s_pcm, kRead);
         int got = mel_push(s_mel, s_pcm, n, out, db, 4);
         for (int f = 0; f < got && r == EP_MORE; f++) {
             memcpy(s_feat + have * kMel, out + f * kMel, sizeof(float) * kMel);
@@ -97,12 +110,13 @@ static void listen_once() {
     if (r == EP_END && have > 0) feed(have, ep_offset(ep));
     int tail = (int)((esp_timer_get_time() - end) / 1000);
     mem("聞いている間");
-    if (!devices_mic(false)) ESP_LOGE(TAG, "マイクの DMA が作業領域に返っていない");
+    if (!s_src && !devices_mic(false)) ESP_LOGE(TAG, "マイクの DMA が作業領域に返っていない");
     if (!s_on) return;
     // 話し終わってから結果までは、静かな 0.8 秒（kEndFrames）＋ 読む遅れ（lag）＋ 残りの推論（tail）
     ESP_LOGI(TAG, "%s: %d フレーム、推論 %d ms（RTF %.2f）、lag %d ms、tail %d ms、音量 %+.0f dB、%u バイト", r == EP_END ? "話し終わった" : "何も言わなかった",
              frames, (int)(s_run_us / 1000), s_run_us / (frames * 10000.0), lag, tail, ep_offset(ep) * 10 / logf(10.0f), (unsigned)strlen(s_text));
     ESP_LOGI(TAG, "かな: %s", s_text);
+    if (s_src) printf("stt: %s | %d frames, infer %d ms, gain %+.0f dB\n", s_text, frames, (int)(s_run_us / 1000), ep_offset(ep) * 10 / logf(10.0f)), fflush(stdout);
     s_result = r == EP_END && s_text[0] ? 1 : 0;
 }
 
@@ -119,7 +133,18 @@ void voice_listen_init() {
     mel_init();
     int64_t t0 = esp_timer_get_time();
     heap_caps_malloc_extmem_enable(0);
+#if CONFIG_SC_BOARD_MOSAICO   // ESP-Mosaico は flash を mmap で読むと極端に遅い（voice/tts.cpp と同じ）。PSRAM（32 MB）に写して読む
+    const esp_partition_t *p = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, "stt");
+    void *copy = p ? heap_caps_aligned_alloc(64, p->size, MALLOC_CAP_SPIRAM) : nullptr;
+    if (!copy || esp_partition_read(p, 0, copy, p->size) != ESP_OK) {
+        heap_caps_malloc_extmem_enable(CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL);
+        ESP_LOGE(TAG, "区画 stt を PSRAM に写せない");
+        return free(copy);
+    }
+    s_model = new dl::Model((const char *)copy, fbs::MODEL_LOCATION_IN_FLASH_RODATA, 0, dl::MEMORY_MANAGER_GREEDY, nullptr, false);
+#else
     s_model = new dl::Model("stt", fbs::MODEL_LOCATION_IN_FLASH_PARTITION, 0, dl::MEMORY_MANAGER_GREEDY, nullptr, false);
+#endif
     heap_caps_malloc_extmem_enable(CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL);
     auto &in = s_model->get_inputs();
     auto &out = s_model->get_outputs();
@@ -140,7 +165,12 @@ void voice_listen_init() {
     ESP_LOGI(TAG, "モデルを開いた（%d ms）: %d フレームずつ、状態 %d 個、読み %d 個", (int)((esp_timer_get_time() - t0) / 1000), s_chunk, s_states,
              s_out->shape.back());
     mem("モデルを開いたあと");
-    xTaskCreatePinnedToCoreWithCaps(task, "stt", 24576, nullptr, 5, &s_task, 1, MALLOC_CAP_SPIRAM);
+#if CONFIG_SC_BOARD_MOSAICO   // 読み上げと同じく、core 1 の Tailscale のタスク（5・7）より上にする（voice/tts.cpp）。マイクを待つ間は休む
+    constexpr UBaseType_t kPrio = 8;
+#else
+    constexpr UBaseType_t kPrio = 5;
+#endif
+    xTaskCreatePinnedToCoreWithCaps(task, "stt", 24576, nullptr, kPrio, &s_task, 1, MALLOC_CAP_SPIRAM);
 }
 
 void voice_stt(bool on) {
@@ -160,6 +190,28 @@ void voice_stt(bool on) {
 }
 
 int voice_listen_stage() { return s_stage; }
+
+#if CONFIG_SC_BOARD_MOSAICO
+void voice_stt_pcm(int n) {
+    int16_t *pcm = n > 0 && n <= 15 * kRate ? (int16_t *)heap_caps_malloc(n * sizeof *pcm, MALLOC_CAP_SPIRAM) : nullptr;
+    if (!pcm || !s_task) {
+        printf("stt: bad %d\n", n), fflush(stdout);
+        return free(pcm);
+    }
+    printf("stt: ready\n"), fflush(stdout);
+    size_t got = mosaico_usb_recv((uint8_t *)pcm, n * sizeof *pcm, 3000);
+    if (got == n * sizeof *pcm) {
+        voice_stt(false);
+        s_src = pcm, s_src_n = n;
+        voice_stt(true);
+        while (s_busy) vTaskDelay(pdMS_TO_TICKS(20));
+        s_src = nullptr, s_result = -1;   // 試しの結果は会話に渡さない
+    } else {
+        printf("stt: got %u of %u bytes\n", (unsigned)got, (unsigned)(n * sizeof *pcm)), fflush(stdout);
+    }
+    free(pcm);
+}
+#endif
 
 int voice_heard(char *out, size_t cap) {
     int r = s_result;

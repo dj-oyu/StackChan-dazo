@@ -22,7 +22,7 @@
     "firmware/components/sc_core/sc_core.c": 710,
     "firmware/components/sc_core/include/sc_core.h": 240,
     "firmware/next/main/devices/cores3.cpp": 478,
-    "firmware/next/main/main.cpp": 472,
+    "firmware/next/main/main.cpp": 476,
     "firmware/next/components/face3d/face3d_data.cpp": 2020,
     "firmware/next/components/face3d/raster.cpp": 408,
     "firmware/next/components/jscan/jscan.c": 560,
@@ -49,7 +49,7 @@
       "max_files": 2
     },
     "firmware/next/main": {
-      "max_lines": 6536,
+      "max_lines": 6748,
       "max_files": 51
     },
     "firmware/next/components/zclaw": {
@@ -214,6 +214,8 @@
     "2026-12-09: ESP-Mosaico（ESP32-S31、480×480 の AMOLED）の板を足した（ユーザーの希望: CoreS3 とほぼ同じコードで動かす）。devices/mosaico.cpp（液晶・タッチ・スピーカー・辞書。サーボ・カメラ・マイクはない）と devices/mosaico_usb.c（板の USB-C の TinyUSB の CDC のコンソール。esp-mosaico の hw_kit から）。2D の画面は 320×240 の座標のまま 1.5 倍に広げる（text.h の band_at・text_blend）。face3d は画面の大きさをコンパイル時に選ぶ（raster.cpp 408 行、face3d 2860 行）。main.cpp は板ごとのコンソールと帯で 471 行。next/main の上限は 6475 行・51 ファイル",
     "2026-12-10: provision.ps1 の最後の再起動を、esptool の reset からシリアルの reboot（main.cpp +1）に替えた。ESP-Mosaico の USB の CDC は esptool の reset でダウンロードモードに入り、そのまま止まって見えたため。Wi-Fi の SSID が見つからない（reason 201）ときに 1 回だけ見えている電波を出す（net.cpp +10。ESP32-S31 と S3 は 2.4 GHz だけで、5 GHz の SSID を入れると黙ってつながらなかった）。next/main の上限は 6485 行",
     "2026-12-10: 手を出しっぱなしにしない（ユーザー: 手がずっと出ているのは気になる。待機の動きを作り込む）。動きのキーごとに手のしぐさを持たせ（motion.cpp の Key、motion.h の Motion に +1 ずつ）、待機の動きの中で、考えごと（あご）・あくび（口）・にこっと（頬）のときだけ手を出す。ふだんは引っ込める。next/main の上限は 6489 行",
-    "2026-12-10: ESP-Mosaico が TLS の最初の通信で落ちて再起動を繰り返していた（ユーザー: 再起動を繰り返してて怪しい）。原因は ESP-IDF 6.0.1 向けの証明書の漏れの回避策（net.cpp）で、6.2 は写さずに指すので、ヒープの外を free していた。6.2 以降では回避策を通さない（+2 行）。panic の表示は UART0 にしか出ないので、落ちた場所を消えない RAM に残し、次の起動で USB に出す（devices/mosaico.cpp、+45 行）。next/main の上限は 6536 行"
+    "2026-12-10: ESP-Mosaico が TLS の最初の通信で落ちて再起動を繰り返していた（ユーザー: 再起動を繰り返してて怪しい）。原因は ESP-IDF 6.0.1 向けの証明書の漏れの回避策（net.cpp）で、6.2 は写さずに指すので、ヒープの外を free していた。6.2 以降では回避策を通さない（+2 行）。panic の表示は UART0 にしか出ないので、落ちた場所を消えない RAM に残し、次の起動で USB に出す（devices/mosaico.cpp、+45 行）。next/main の上限は 6536 行",
+    "2026-12-10: ESP-Mosaico で読み上げを使う（ユーザー: 音声合成ができていないか、スピーカーから音が出ない）。tts.cpp を Mosaico のビルドに入れ、作業領域の関数を mosaico.cpp に置く（+6 行）。Mosaico では声のデータを flash の mmap ではなく PSRAM に写して読む（mmap だと初めての文が極端に遅く、温まった後も 2 倍遅い。+6 行）。スピーカーの音量を 60 から 100 にする（ユーザー: 音量小さすぎ）。Mosaico では読み上げのタスクを Tailscale のタスクより上の優先度にする（起動の直後は 1 文に 16 秒かかっていた。0.4 秒になった。+9 行）。ダウンロードモードへの切り替えが半分ほど失敗する（ROM が USB に出ず、電源を入れ直すまで消える）ことと、試して効かなかったやり方を mosaico_usb.c に書き残す。next/main の上限は 6568 行",
+    "2026-12-10: ESP-Mosaico で文字起こしを使う（ユーザー: esp-mosaico で文字起こしはまだ動いてない／何を話しかけても「お」になってる）。stt.cpp・listen.cpp を Mosaico のビルドに入れ、マイク（ES8311 の 48 kHz ステレオを 16 kHz に FIR で間引く）を mosaico.cpp に足した。「お」の原因は esp-dl の核を全部外していたこと（MatMul は 1x1 の Conv の核で動く。ralomi.compile_req.yml）。確かめるたびにユーザーに話しかけてもらわないよう、PC の音を USB で送って文字にする stt pcm（stt.cpp）と、ダウンロードモードに入らずに USB でアプリを書き換える flash（mosaico_usb.c。ダウンロードモードへの切り替えは半分ほどしか効かず、そのたびに BOOT とリセットを頼んでいた）を足した（main.cpp +4）"
   ]
 }

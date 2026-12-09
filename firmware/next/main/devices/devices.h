@@ -15,6 +15,10 @@ void devices_display(bool on);
 #if CONFIG_SC_BOARD_MOSAICO
 static constexpr int kBandRows = 8;   // BSP が QSPI の 1 回の転送を 8 行（480 × 8 × 2 B）までにしている
 int devices_console_read(uint8_t *c);   // USB の CDC のコンソールから 1 字読む（最大 20 ms 待つ）。読めたら 1
+extern "C" {   // USB から中身をそのまま受け取る（devices/mosaico_usb.c。PC は next/mosaico_usb_send.py）
+size_t mosaico_usb_recv(uint8_t *buf, size_t n, int idle_ms);
+void mosaico_usb_flash(uint32_t addr, uint32_t size);
+}
 #else
 static constexpr int kBandRows = 10;
 #endif

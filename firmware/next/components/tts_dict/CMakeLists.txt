@@ -3,7 +3,8 @@
 # パッチは値プールを塊ごとに deflate した形（poolz。next/tts_dict_pack.py が作る）を読めるようにする。展開は ROM の tinfl。
 # 辞書を引く前に、Open JTalk の text2mecab（sanoTTS-jp に入っている。修正 BSD）で半角の英数字・記号・カナを全角に直す。
 # 辞書の英字の見出し語は全角しかないので、直さないと英単語に読みが付かず、音から消える。
-# 合成の組み立ては sanoTTS-jp の esp32/components/saanotts_core と同じ（ESP32-S3 なので W8A8 + PIE、Open JTalk の一時ヒープは PSRAM）
+# 合成の組み立ては sanoTTS-jp の esp32/components/saanotts_core と同じ（W8A8 + PIE、Open JTalk の一時ヒープは PSRAM）。
+# PIE は ESP32-S3 の Xtensa 版と、ESP-Mosaico（ESP32-S31）の RISC-V 版（xespv。patches/sanotts.patch で足した）
 set(s "${CMAKE_CURRENT_LIST_DIR}/../../sanotts/csrc")
 set(e "${CMAKE_CURRENT_LIST_DIR}/../../sanotts/esp32")
 if(NOT CMAKE_BUILD_EARLY_EXPANSION AND NOT EXISTS "${s}/jdict.c")

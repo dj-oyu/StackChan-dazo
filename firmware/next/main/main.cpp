@@ -305,6 +305,10 @@ static void touched(bool down, int x, int y, int64_t t) {   // x, y は液晶の
 
 static void console_line(char *line) {
     if (strncmp(line, "echo", 4) == 0) { devices_echo_probe(strcmp(line, "echo talk") == 0 ? 1 : strcmp(line, "echo rec") == 0 ? 2 : 0); return; }   // スピーカーからマイクへのエコーを測る（tools/echo_probe.py）
+#if CONFIG_SC_BOARD_MOSAICO   // USB で続けて送る中身を flash に書く（flash <番地> <バイト数>）・文字にする（stt pcm <サンプル数>）。PC は next/mosaico_usb_send.py
+    if (unsigned long a, n; sscanf(line, "flash %lx %lu", &a, &n) == 2) return mosaico_usb_flash(a, n);
+    if (strncmp(line, "stt pcm ", 8) == 0) return voice_stt_pcm(atoi(line + 8));
+#endif
     if (strcmp(line, "reboot") == 0) esp_restart();   // provision.ps1 が設定を書いたあと（esptool の reset では、ESP-Mosaico はダウンロードモードに入ったまま）
 #if defined(__XTENSA__)   // PIE は ESP32-S3 だけ（ESP-Mosaico の ESP32-S31 は RISC-V）
     if (strcmp(line, "jscan") == 0) { jscan_probe_start(); return; }   // PIE の分類を試す（docs/jscan-spec.md の 8 章）

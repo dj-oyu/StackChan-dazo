@@ -34,11 +34,12 @@ dependencies:
   camm2325/microlink:
     version: "2.3.0"
     override_path: "../microlink/components/microlink"
-  # 文字起こし Ralomi（ayousanz/ralomi の esp32s3。.espdl は ESP-PPQ 1.3.11 で書き出し、配布元は esp-dl 3.3.13 で確かめている）
+  # 文字起こし Ralomi（ayousanz/ralomi の esp32s3。.espdl は ESP-PPQ 1.3.11 で書き出し、配布元は esp-dl 3.3.13 で確かめている）。
+  # esp-dl 3.3.13 は ESP32-S31 にも対応している（ESP32-P4 と同じ命令の版を使う）
   espressif/esp-dl:
     version: "3.3.13"
     rules:
-      - if: "target == esp32s3"
+      - if: "target in [esp32s3, esp32s31]"
   # エコーキャンセル（AEC。Realtime の会話で、喋りながら聞く）。スピーカーに送った音を参照にする（devices/mic.cpp）。実機だけが使う
   espressif/esp-sr:
     version: "^2.6"

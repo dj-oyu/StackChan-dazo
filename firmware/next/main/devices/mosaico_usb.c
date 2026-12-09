@@ -8,16 +8,21 @@
 #include "freertos/stream_buffer.h"
 #include "freertos/task.h"
 #include "esp_check.h"
+#include "esp_flash.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_mac.h"
 #include "esp_system.h"
 #include "esp_timer.h"
+#include "esp_rom_crc.h"
 #include "soc/lp_system_reg.h"
 #include "soc/soc.h"
 #include "tinyusb.h"
 #include "tinyusb_cdc_acm.h"
 #include "tinyusb_console.h"
 #include "tinyusb_default_config.h"
+#include "tusb.h"
+#include "device/usbd_pvt.h"   // usbd_defer_func: USB のタスクで呼んでもらう
 
 static const char *TAG = "usb_console";
 
@@ -87,6 +92,11 @@ static void download_restart(void *arg)
     (void)arg;
     tinyusb_driver_uninstall();  // USB DMA quiet before the reset
     REG_SET_BIT(LP_SYSTEM_REG_SYS_CTRL_REG, LP_SYSTEM_REG_FORCE_DOWNLOAD_BOOT);
+    // About half the time the ROM then never shows up on USB: the board vanishes
+    // until a power cycle, which brings it up in download mode (the request
+    // survived, the USB did not). Tried and no better: clearing the ROM's USB
+    // persist flags, stopping Wi-Fi first, an RTC-watchdog system reset (same
+    // failure), and an RTC reset (clears the request: boots the app).
     esp_restart();
 }
 
@@ -110,14 +120,38 @@ static void line_state_cb(int itf, cdcacm_event_t *e)
 
 /* ---------- what the host types: the console reads it one byte at a time ---------- */
 
-static StreamBufferHandle_t s_rx;
+static StreamBufferHandle_t s_rx;   // 受け取った字（16 KB、PSRAM）
+static volatile bool s_pump_pending;
+
+// TinyUSB から s_rx に移す。TinyUSB の読み出しは受け口（OUT）を開け直すので、USB のタスクの中でだけ呼ぶ
+// （別のタスクから読むと、開け直しが USB のタスクとぶつかって受け取りが止まった。11 KB、512 バイトで止まった）。
+// s_rx がいっぱいなら残りは TinyUSB に置いたまま受け口を閉じ、PC の書き込みを待たせる。空いたら読む側が pump を頼む
+static void pump(void *arg)
+{
+    (void)arg;
+    s_pump_pending = false;
+    uint8_t buf[64];
+    for (;;) {
+        size_t room = xStreamBufferSpacesAvailable(s_rx);
+        uint32_t n = tud_cdc_n_read(TINYUSB_CDC_ACM_0, buf, room < sizeof buf ? room : sizeof buf);   // 空でも呼べば開け直す
+        if (!n) break;
+        xStreamBufferSend(s_rx, buf, n, 0);
+    }
+}
 
 static void rx_cb(int itf, cdcacm_event_t *e)
 {
-    (void)e;
-    uint8_t buf[64];
-    size_t n = 0;
-    while (tinyusb_cdcacm_read(itf, buf, sizeof buf, &n) == ESP_OK && n > 0) xStreamBufferSend(s_rx, buf, n, 0);
+    (void)itf, (void)e;
+    pump(NULL);
+}
+
+// 読んで空きができたら、TinyUSB に残っている分を USB のタスクに移してもらう
+static void refill(void)
+{
+    if (!s_pump_pending && tud_cdc_n_available(TINYUSB_CDC_ACM_0) && xStreamBufferSpacesAvailable(s_rx) >= 4096) {
+        s_pump_pending = true;
+        usbd_defer_func(pump, NULL, false);
+    }
 }
 
 int mosaico_usb_read(uint8_t *c, int timeout_ms)
@@ -126,7 +160,62 @@ int mosaico_usb_read(uint8_t *c, int timeout_ms)
         vTaskDelay(pdMS_TO_TICKS(timeout_ms));
         return 0;
     }
-    return xStreamBufferReceive(s_rx, c, 1, pdMS_TO_TICKS(timeout_ms)) == 1;
+    int got = xStreamBufferReceive(s_rx, c, 1, pdMS_TO_TICKS(timeout_ms)) == 1;
+    refill();
+    return got;
+}
+
+/* ---------- raw bytes from the PC (next/mosaico_usb_send.py): flash writes and test audio ---------- */
+
+// n バイトをそのまま受け取る（1 行のコマンドのあとに呼ぶ）。届かない間が idle_ms 続けば、そこまでで返す（返すのは受け取ったバイト数）
+size_t mosaico_usb_recv(uint8_t *buf, size_t n, int idle_ms)
+{
+    size_t got = 0;
+    while (got < n) {
+        refill();
+        size_t k = xStreamBufferReceive(s_rx, buf + got, n - got, pdMS_TO_TICKS(idle_ms));
+        if (!k) break;
+        got += k;
+    }
+    refill();
+    return got;
+}
+
+// USB から flash に書く（flash <番地> <バイト数>）。ダウンロードモードに入らずに、アプリもデータも書き換える。
+// アプリは PSRAM から動いている（CONFIG_SPIRAM_XIP_FROM_PSRAM）ので、動いているアプリの区画も書ける
+// （sdkconfig.defaults.mosaico の SPI_FLASH_DANGEROUS_WRITE_ALLOWED）。書いたあとに読み直した CRC32 を返し、PC が比べる。
+// 書き終わったら reboot で新しいアプリが動く。ブートローダーと区画表（0x20000 より前）は書かない
+void mosaico_usb_flash(uint32_t addr, uint32_t size)
+{
+    enum { kBlock = 4096 };
+    uint32_t chip = 0;
+    esp_flash_get_size(NULL, &chip);
+    uint8_t *blk = heap_caps_malloc(kBlock, MALLOC_CAP_INTERNAL);
+    if (addr < 0x20000 || addr % kBlock || !size || addr + size > chip || !blk) {
+        printf("flash: bad %08lx %lu\n", (unsigned long)addr, (unsigned long)size);
+        free(blk);
+        return;
+    }
+    int64_t t0 = esp_timer_get_time();
+    esp_err_t err = esp_flash_erase_region(NULL, addr, (size + kBlock - 1) / kBlock * kBlock);
+    printf("flash: ready (erase %d ms)\n", (int)((esp_timer_get_time() - t0) / 1000));
+    fflush(stdout);
+    uint32_t done = 0, crc = 0;
+    while (!err && done < size) {
+        size_t want = size - done < kBlock ? size - done : kBlock;
+        if (mosaico_usb_recv(blk, want, 5000) != want) {
+            err = ESP_ERR_TIMEOUT;
+            break;
+        }
+        err = esp_flash_write(NULL, blk, addr + done, want);
+        if (!err) err = esp_flash_read(NULL, blk, addr + done, want);
+        crc = esp_rom_crc32_le(crc, blk, want);
+        done += want;
+    }
+    free(blk);
+    printf("flash: %s %lu crc %08lx in %d ms\n", err ? esp_err_to_name(err) : "done", (unsigned long)done, (unsigned long)crc,
+           (int)((esp_timer_get_time() - t0) / 1000));
+    fflush(stdout);
 }
 
 esp_err_t mosaico_usb_init(void)
@@ -143,7 +232,7 @@ esp_err_t mosaico_usb_init(void)
     cfg.descriptor.device = &k_device;
     cfg.descriptor.string = s_strings;
     cfg.descriptor.string_count = sizeof(s_strings) / sizeof(s_strings[0]);
-    s_rx = xStreamBufferCreate(1024, 1);
+    s_rx = xStreamBufferCreateWithCaps(16384, 1, MALLOC_CAP_SPIRAM);
     ESP_RETURN_ON_FALSE(s_rx, ESP_ERR_NO_MEM, TAG, "rx buffer");
     ESP_RETURN_ON_ERROR(tinyusb_driver_install(&cfg), TAG, "tinyusb");
 

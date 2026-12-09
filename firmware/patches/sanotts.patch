@@ -126,3 +126,156 @@ index b3e5f60..f6fc900 100644
  typedef struct { uint32_t len; uint32_t rank; } jdict_hit_t;
  /* entry の最上位ビットが立っていたら **未知語**で、下位は unk エントリの番号。 */
  #define JDICT_UNKNOWN_FLAG 0x80000000u
+diff --git a/csrc/saanotts_int8.c b/csrc/saanotts_int8.c
+index 56075cd..dec6cfb 100644
+--- a/csrc/saanotts_int8.c
++++ b/csrc/saanotts_int8.c
+@@ -47,6 +47,13 @@
+  * 詳細は `csrc/int8_pad_test.c`。 */
+ #if defined(__XTENSA__) && defined(SAAN_PIE) && SAAN_PIE
+ #define SAAN_HAVE_PIE 1
++#define SAAN_PIE_XT 1
++#define SAAN_AL16 __attribute__((aligned(16)))
++#elif defined(__riscv_xespv) && defined(SAAN_PIE) && SAAN_PIE
++/* ESP32-P4 / ESP32-S31 の PIE（RISC-V の xespv）。命令は Xtensa 版の名前替え
++ * （ee.* → esp.*、accx → xacc）だが、ループは別物（下の RISC-V 版を参照） */
++#define SAAN_HAVE_PIE 1
++#define SAAN_PIE_RV 1
+ #define SAAN_AL16 __attribute__((aligned(16)))
+ #else
+ #define SAAN_HAVE_PIE 0
+@@ -65,7 +72,7 @@
+  *   - k == 1（cinp = 16。cup 12→16）は `loopnez` の回数が 0 で本体を飛ばし、締めの 1 命令だけ走る
+  * 整数演算なので旧ループと **bit 同一**（esp32/pie_probe の B 節 11 形状 + QEMU の checksum で確認）。
+  * ⚠️ QEMU が併合形の意味論を実機と同じに実装しているかは、実機の checksum が一致するかで分かる。 */
+-#if SAAN_HAVE_PIE
++#if SAAN_PIE_XT
+ /* ⚠️ **`static` ではない。** `esp32/pie_probe` の D 節が S5b の前後を実機で比べる
+  * ために「旧い形」を組み直す。宣言は saanotts_int8.h（同じ #if の下）。 */
+ int32_t saan_dot_i8_pie(const int8_t *a, const int8_t *b, int n) {
+@@ -136,7 +143,7 @@ int32_t saan_dot_i8_pie(const int8_t *a, const int8_t *b, int n) {
+  * ⚠️ 最後の 1 組だけ `.ld.ip` を使わない理由は S5a と同じ（配列の 16 B 先を読まない）。
+  * 1 dot での `%[pa]` の前進は 16 × (m − 1) + 16 = cinp ちょうどで、次のフレームの
+  * 行頭に着く（活性化は [T][cinp] の連続配置）。 */
+-#if SAAN_HAVE_PIE
++#if SAAN_PIE_XT
+ 
+ /* 重み 1 レーン（16 B）を q#i に読む */
+ #define WS_LDW(i)       "ee.vld.128.ip q" #i ", %[pw], 16\n"
+@@ -208,6 +215,103 @@ static int saan_dot_rows_i8_pie(int32_t *out, const int8_t *w, const int8_t *a,
+ }
+ #endif
+ 
++/* --- RISC-V の PIE（ESP32-P4 / ESP32-S31。xespv）------------------------------
++ *
++ * 上の Xtensa 版と同じ計算を、同じ形で書く。違いは 4 つ:
++ *   - ゼロオーバーヘッドループ（esp.lp.setup）は使わない。本体が 32 bit 命令 6 個以上で、
++ *     最後の命令が PIE でないことが条件なので、2 命令の本体には使えない。ふつうの分岐で回す
++ *   - 40 bit の xacc は esp.movx.r.xacc.l で下位 32 bit を読む（int8 の内積は最大でも
++ *     128 × 128 × 304 ≈ 5.0e6 で int32 に収まるので、Xtensa 版の srs と同じ値）
++ *   - `.ld.ip` の読み込み先は、掛ける 2 本のどちらとも別のレジスタにする（Xtensa 版の
++ *     S5a のような「積和はロード前の値」に頼らない）
++ *   - PIE の命令が取れる汎用レジスタは x8〜x15 だけ（asm の制約 "cr"）
++ *   ESP-Mosaico（ESP32-S31）の実機で、C の経路と合成の出力が bit 同一なことを確かめた
++ *   （3 文の PCM の FNV-1a が一致）。速さは同じ文で C の 4.1 倍 */
++#if SAAN_PIE_RV
++int32_t saan_dot_i8_pie(const int8_t *a, const int8_t *b, int n) {
++    int32_t out = 0;
++    const int8_t *pa = a, *pb = b;
++    int k = n >> 4;
++    if (k <= 0) return 0;
++    __asm__ volatile(
++        "esp.zero.xacc\n"
++        "1:\n"
++        "esp.vld.128.ip q0, %[pa], 16\n"
++        "esp.vld.128.ip q1, %[pb], 16\n"
++        "esp.vmulas.s8.xacc q0, q1\n"
++        "addi %[k], %[k], -1\n"
++        "bnez %[k], 1b\n"
++        "esp.movx.r.xacc.l %[out]\n"
++        : [out] "=&cr"(out), [pa] "+&cr"(pa), [pb] "+&cr"(pb), [k] "+&r"(k)
++        :
++        : "memory");
++    return out;
++}
++
++#define WS_LDW(i)       "esp.vld.128.ip q" #i ", %[pw], 16\n"
++#define WS_HEAD(a)      "esp.zero.xacc\n" \
++                        "esp.vld.128.ip q" #a ", %[pa], 16\n"
++#define WS_MID(w, a, u) "esp.vmulas.s8.xacc.ld.ip q" #u ", %[pa], 16, q" #w ", q" #a "\n"
++#define WS_TAIL(w, a)   "esp.vmulas.s8.xacc q" #w ", q" #a "\n" \
++                        "esp.movx.r.xacc.l %[tp]\n" \
++                        "sw %[tp], 0(%[po])\n" \
++                        "addi %[po], %[po], 4\n"
++
++#define WS_ASM(LOADW, BODY)                                                    \
++    __asm__ volatile(                                                          \
++        LOADW                                                                  \
++        "1:\n"                                                                 \
++        BODY                                                                   \
++        "addi %[n], %[n], -1\n"                                                \
++        "bnez %[n], 1b\n"                                                      \
++        : [pa] "+&cr"(pa), [pw] "+&cr"(pw), [po] "+&r"(po), [tp] "=&cr"(tp),      \
++          [n] "+&r"(n)                                                         \
++        :                                                                      \
++        : "memory")
++
++static int saan_dot_rows_i8_pie(int32_t *out, const int8_t *w, const int8_t *a,
++                                int cinp, int n) {
++    const int8_t *pa = a;
++    const int8_t *pw = w;
++    int32_t *po = out;
++    int32_t tp = 0;
++    if (n <= 0) return 1;
++    switch (cinp >> 4) {
++    case 1:
++        WS_ASM(WS_LDW(0),
++               WS_HEAD(1) WS_TAIL(0, 1));
++        break;
++    case 2:
++        WS_ASM(WS_LDW(0) WS_LDW(1),
++               WS_HEAD(2) WS_MID(0, 2, 3) WS_TAIL(1, 3));
++        break;
++    case 3:
++        WS_ASM(WS_LDW(0) WS_LDW(1) WS_LDW(2),
++               WS_HEAD(3) WS_MID(0, 3, 4) WS_MID(1, 4, 3) WS_TAIL(2, 3));
++        break;
++    case 4:
++        WS_ASM(WS_LDW(0) WS_LDW(1) WS_LDW(2) WS_LDW(3),
++               WS_HEAD(4) WS_MID(0, 4, 5) WS_MID(1, 5, 4) WS_MID(2, 4, 5)
++               WS_TAIL(3, 5));
++        break;
++    case 5:
++        WS_ASM(WS_LDW(0) WS_LDW(1) WS_LDW(2) WS_LDW(3) WS_LDW(4),
++               WS_HEAD(5) WS_MID(0, 5, 6) WS_MID(1, 6, 5) WS_MID(2, 5, 6)
++               WS_MID(3, 6, 5) WS_TAIL(4, 5));
++        break;
++    case 6:
++        WS_ASM(WS_LDW(0) WS_LDW(1) WS_LDW(2) WS_LDW(3) WS_LDW(4) WS_LDW(5),
++               WS_HEAD(6) WS_MID(0, 6, 7) WS_MID(1, 7, 6) WS_MID(2, 6, 7)
++               WS_MID(3, 7, 6) WS_MID(4, 6, 7) WS_TAIL(5, 7));
++        break;
++    default:
++        return 0;
++    }
++    (void)tp; (void)pa; (void)pw; (void)po;
++    return 1;
++}
++#endif
++
+ /* この (cin, W) で PIE を使ってよいか。**整列条件をここ 1 箇所で判定する**。
+  *
+  * 活性化も重みも **`cinp = align16(cin)` のストライド**に揃えたので、
+diff --git a/csrc/saanotts_int8.h b/csrc/saanotts_int8.h
+index 6232e7e..24b6fe1 100644
+--- a/csrc/saanotts_int8.h
++++ b/csrc/saanotts_int8.h
+@@ -182,7 +182,7 @@ void saan_dwconv1d_i8a_r(float *y, const float *x, const int8_t *W, const float
+  * **本番でも cinp > 96（dec の pw2 = 304）では今もこちらが呼ばれる。**
+  * `esp32/pie_probe` の D 節が、これで旧い形のループを組み直して cyc/dot を比べる。
+  * ⚠️ ホストや PIE 無効のビルドには**存在しない**。 */
+-#if defined(__XTENSA__) && defined(SAAN_PIE) && SAAN_PIE
++#if (defined(__XTENSA__) || defined(__riscv_xespv)) && defined(SAAN_PIE) && SAAN_PIE
+ int32_t saan_dot_i8_pie(const int8_t *a, const int8_t *b, int n);
+ #endif
+ 

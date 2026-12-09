@@ -1,0 +1,40 @@
+# 文字起こし Ralomi（ralomi_w16a16_stream100.espdl）が使う esp-dl の演算だけを登録する（ESP-Mosaico。main/CMakeLists.txt が登録する）。
+# 何も登録しないと esp-dl は演算を全部コンパイルして 1.6 MB になり、アプリが 4 MB の区画に入らない。
+# 並びは .espdl の中の演算の名前から取った（モデルを替えたら作り直す）。
+# MatMul（重みが packed）は 1x1 の Conv の核で動く。核がないと「no Conv kernel」を出して何も計算しない（どんな声も「お」になった）。
+# 核は esp-dl の spec/select/Conv.yml の s16・1x1 の行から、ESP32-S31（pie_v2）と C の分を取った
+kernel_abi: 1
+
+ops:
+  - MatMul
+  - Add
+  - Mul
+  - Relu
+  - LayerNormalization
+  - RequantizeLinear
+  - Concat
+  - Reshape
+  - Slice
+
+kernels:
+  - dl_c_s16_conv2d_11cn
+  - dl_c_s16_tail_bias_linear
+  - dl_c_s16_tail_bias_relu
+  - dl_c_s16_tail_linear
+  - dl_c_s16_tail_relu
+  - dl_esp32p4_s16_conv2d_11cn
+  - dl_esp32p4_s16_conv2d_11cn_bias
+  - dl_esp32p4_s16_conv2d_11cn_bias_relu
+  - dl_esp32p4_s16_conv2d_11cn_relu
+  - dl_esp32p4_s16_conv2d_per_channel_11cn
+  - dl_esp32p4_s16_conv2d_per_channel_11cn_bias
+  - dl_esp32p4_s16_conv2d_per_channel_11cn_bias_relu
+  - dl_esp32p4_s16_conv2d_per_channel_11cn_relu
+  - dl_esp32p4_s16_unaligned_conv2d_11cn
+  - dl_esp32p4_s16_unaligned_conv2d_11cn_bias
+  - dl_esp32p4_s16_unaligned_conv2d_11cn_bias_relu
+  - dl_esp32p4_s16_unaligned_conv2d_11cn_relu
+  - dl_esp32p4_s16_unaligned_conv2d_per_channel_11cn
+  - dl_esp32p4_s16_unaligned_conv2d_per_channel_11cn_bias
+  - dl_esp32p4_s16_unaligned_conv2d_per_channel_11cn_bias_relu
+  - dl_esp32p4_s16_unaligned_conv2d_per_channel_11cn_relu

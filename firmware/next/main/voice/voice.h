@@ -18,6 +18,10 @@ void voice_stt(bool on);
 void voice_listen_init();   // モデルを開く。起動のタスクで、voice_init のあとに呼ぶ（区画を mmap するので）
 // 聞き終わっていれば、聞き取ったかな（UTF-8）を out に入れて 1、何も聞き取れなかったら 0。聞いている間と、聞いていないときは -1
 int voice_heard(char *out, size_t cap);
+#if CONFIG_SC_BOARD_MOSAICO
+// 試し: PC から USB で 16 kHz の音（int16）を n サンプル受け取り、マイクの代わりに文字にして「stt: かな」を出す（シリアルの stt pcm <n>）
+void voice_stt_pcm(int n);
+#endif
 int voice_listen_stage();   // 聞いている間の段。0: 声を待っている、1: 声が来ている、2: 黙り始めて文字にしている（ui.h の UiListen と同じ並び）
 // 読み上げ（sanoTTS-jp。実機だけ）。text（UTF-8、長さは問わない）を PSRAM に写して、読み上げを待つ列に積む。積めなければ false。
 // 喋るのは仕様が tts を立てたとき（voice_tts(true)。積んだ順に 1 つ）。鳴り終わるまで voice_busy() が true

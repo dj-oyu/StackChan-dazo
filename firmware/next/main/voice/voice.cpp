@@ -5,13 +5,15 @@
 static const char *TAG = "dev";
 
 void voice_wakenet(bool on) { ESP_LOGI(TAG, "wakenet=%d", on); }
-// 読み上げ（voice/tts.cpp）と文字起こし（voice/stt.cpp）、Realtime（voice/realtime.cpp）は CoreS3 だけ。
-// ESP-Mosaico は、まだ声なし（esp-sr・esp-dl が ESP32-S31 に対応していない。マイクとスピーカーのドライバーもこれから）
+// Realtime（voice/realtime.cpp）は CoreS3 だけ（喋りながら聞くのに esp-sr のエコーキャンセルを使う。esp-sr は ESP32-S31 に対応していない）。
+// 読み上げ（voice/tts.cpp）と文字起こし（voice/stt.cpp）は CoreS3 と ESP-Mosaico
 #if CONFIG_SC_BOARD_QEMU || CONFIG_SC_BOARD_MOSAICO
 void voice_realtime(bool on) { ESP_LOGI(TAG, "realtime=%d", on); }
 int voice_rt_event() { return VRT_NONE; }
 void voice_rt_barge() {}
 float voice_rt_level() { return 0; }
+#endif
+#if CONFIG_SC_BOARD_QEMU
 void voice_stt(bool on) { ESP_LOGI(TAG, "stt=%d", on); }
 void voice_listen_init() {}
 int voice_heard(char *, size_t) { return -1; }

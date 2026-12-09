@@ -67,8 +67,14 @@ static uint32_t get(uint32_t *v) {
 static const void *map(const char *label, size_t *n) {
     const esp_partition_t *p = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, label);
     const void *base = nullptr;
+#if CONFIG_SC_BOARD_MOSAICO   // ESP-Mosaico は flash を mmap で読むと極端に遅い（初めての文で数十秒）。PSRAM（32 MB）に写して読む
+    void *copy = p ? heap_caps_aligned_alloc(64, p->size, MALLOC_CAP_SPIRAM) : nullptr;
+    if (!copy || esp_partition_read(p, 0, copy, p->size) != ESP_OK) return free(copy), nullptr;
+    base = copy;
+#else
     esp_partition_mmap_handle_t h;
     if (!p || esp_partition_mmap(p, 0, p->size, ESP_PARTITION_MMAP_DATA, &base, &h) != ESP_OK) return nullptr;
+#endif
     *n = p->size;
     return base;
 }
@@ -325,9 +331,17 @@ void voice_init() {
     s_arena = arena_init(s_arena_n);   // 作業領域は読み上げがいちばん大きく使うので、その大きさで取る
     s_q = xQueueCreateWithCaps(1, sizeof(char *), MALLOC_CAP_SPIRAM);
     s_fifo = xQueueCreateWithCaps(4, sizeof(char *), MALLOC_CAP_SPIRAM);   // 仕様の queue は 3 まで
-    // 合成は重いので、描画とネットワークのある core 0 とは別の core 1 で回す
+    // 合成は重いので、描画とネットワークのある core 0 とは別の core 1 で回す。
+    // ESP-Mosaico では、core 1 にある Tailscale の ml_coord（5）・ml_wg_mgr（7）より上にする。起動の直後は
+    // 鍵の交換が続いて、1 文に 16 秒かかっていた。合成は 1 文で 0.5 秒ほどで、そのあいだ待たせるだけ。
+    // CoreS3 は core 1 にマイク（7）と AEC（6）があり、上にすると録音が落ちるので変えない
+#if CONFIG_SC_BOARD_MOSAICO
+    constexpr UBaseType_t kPrio = 8;
+#else
+    constexpr UBaseType_t kPrio = 5;
+#endif
     s_ok = s_q && s_fifo && open_all() &&
-           xTaskCreatePinnedToCoreWithCaps(task, "tts", 16384, nullptr, 5, nullptr, 1, MALLOC_CAP_SPIRAM) == pdPASS &&
+           xTaskCreatePinnedToCoreWithCaps(task, "tts", 16384, nullptr, kPrio, nullptr, 1, MALLOC_CAP_SPIRAM) == pdPASS &&
            xTaskCreatePinnedToCoreWithCaps(player, "speaker", 4096, nullptr, 6, nullptr, 0, MALLOC_CAP_SPIRAM) == pdPASS;
 }
 
