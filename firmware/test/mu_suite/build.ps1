@@ -14,7 +14,8 @@ foreach ($chip in $Chips) {
     $pre = if ($chip -eq "esp32s31") { "'--preview', " } else { "" }   # 配列で渡す（文字列の中に直に書くと idf.py が -C を読めない）
     Say "${chip}: building with IDF $idf (log $log)"
     # 文字列で渡す（スクリプトブロックだと、子の出力が終わるまで返ってこない）
-    $cmd = ". 'C:\Espressif\tools\Microsoft.$idf.PowerShell_profile.ps1' *> `$null; " +
+    $cmd = "`$env:MSYSTEM = `$null; " +   # Git Bash から呼ばれても idf.py が断らないように
+           ". 'C:\Espressif\tools\Microsoft.$idf.PowerShell_profile.ps1' *> `$null; " +
            "`$a = @($pre'-C', '$here', '-B', '$b', '-D', 'IDF_TARGET=$chip', '-D', 'SDKCONFIG=$b\sdkconfig'); " +
            "idf.py @a build; if (`$LASTEXITCODE) { exit `$LASTEXITCODE }; " +
            "Set-Location '$b'; python -m esptool --chip $chip merge-bin --pad-to-size 16MB -o merged_flash.bin '@flash_args'; exit `$LASTEXITCODE"
