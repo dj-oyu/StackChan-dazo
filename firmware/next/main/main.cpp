@@ -160,17 +160,17 @@ static void draw_screen(mu_obj_t *, const mu_dc_t *dc, const mu_area_t *) {
 
 // mu が 1 枚描き終えるたびに（mu のタスクで、鍵を持って）呼ぶ
 static void drawn(const mu_frame_stats_t *f, void *) {
-    static int64_t busy, render;
+    static int64_t busy, render, px;
     static int frames;
     if (!s_face_on) {   // ログを見ている間に出すと、その行でまた描き直すことになる
         if (mode_world()->log == SC_LOFF && (!kDevice || mode_world()->kbd != SC_KSETTING)) ESP_LOGI("main", "ui: drawn in %d ms", (int)(f->total_us / 1000));
         return;
     }
-    busy += f->total_us, render += f->render_us;
+    busy += f->total_us, render += f->render_us, px += f->px;
     if (++frames < 100) return;
-    ESP_LOGI("main", "face: 1 枚 %d us（描く %d us、送り待ち %d us。ほかに頂点の計算 %d us）", (int)(busy / frames), (int)(render / frames),
-             (int)((busy - render) / frames), (int)(s_update_us / frames));
-    busy = render = s_update_us = frames = 0;
+    ESP_LOGI("main", "face: 1 枚 %d us（描く %d us、送り待ち %d us、画面の %d%%。ほかに頂点の計算 %d us）", (int)(busy / frames),
+             (int)(render / frames), (int)((busy - render) / frames), (int)(px * 100 / frames / (kPanelW * kPanelH)), (int)(s_update_us / frames));
+    busy = render = px = s_update_us = frames = 0;
 }
 
 static void screen_init() {
@@ -196,9 +196,9 @@ static void draw_tick() {
     int64_t t = esp_timer_get_time();
     s_dirty = ui_tick() || s_dirty;
     if (t < s_next_draw || (!s_face_on && !s_dirty)) return;
+    const bool all = s_dirty;
     s_dirty = false;
-    mu_obj_invalidate(s_screen);
-    if (!s_face_on) return;
+    if (!s_face_on) return mu_obj_invalidate(s_screen);
     s_next_draw = s_next_draw + kFaceUs > t ? s_next_draw + kFaceUs : t + kFaceUs;
     float dt = (float)(t - last) * 1e-6f, at;   // at: 字幕の文のどこまで声が来たか
     last = t;
@@ -206,6 +206,11 @@ static void draw_tick() {
     voice_caption(cap, sizeof cap, &at), ui_set_caption(cap, at, t);
     robot_face_update(dt < 0.2f ? dt : 0.2f);   // しばらく止まっていたときは、続きからゆっくり動かす
     s_update_us += esp_timer_get_time() - t;
+    int y0, y1;   // 待機で画面の表示が変わらなければ、顔の変わった行だけ描き直す（字幕は流れるので全部）
+    face3d_changed_rows(&y0, &y1);
+    const mu_area_t rows = {0, (int16_t)y0, kPanelW - 1, (int16_t)(y1 - 1)};
+    if (all || cap[0] || mode_world()->mode != SC_IDLE) mu_obj_invalidate(s_screen);
+    else if (y1 > y0) mu_obj_invalidate_area(&rows);
 }
 
 // 変換中なら、見せる候補を入れる。QEMU のテストでは、仕様と同じ代わりの辞書を引く。読みと候補はログに出さない

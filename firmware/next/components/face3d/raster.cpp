@@ -22,6 +22,9 @@ static Rows *s_rows;                           // 帯ごとに全部調べるの
 static const TexPos **s_tex;   // 頂点ごとの絵の位置（kMaxVerts 個。フードの頂点は手のあとに来ることがあるので、全部の頂点の分を持つ）
 static int s_nv, s_nt, s_nb;
 static bool s_full, s_body;
+// 描いた三角形がかかる行の範囲（このフレームと前のフレーム。top > bottom なら空）と、次は画面全体を描き直す印
+static int s_top = kFaceH, s_bottom = -1, s_prev_top = kFaceH, s_prev_bottom = -1;
+static bool s_all = true;
 static int16_t s_z[kFaceBandRows * kFaceW];
 
 static float s_r[9], s_scale, s_y;
@@ -106,6 +109,7 @@ void raster_shadow(float shadow) {
     static float now = -1;
     if (shadow == now) return;
     now = shadow;
+    s_all = true;   // 肩と胸の色も変わる
     // 光の強さを k^2.4 倍にする。sRGB のままで計算できる。[0] は、光の強さが (1 - shadow)² 倍
     const float k[2] = {powf(1 - shadow, 2 / 2.4f), powf(1 - 0.25f * shadow, 1 / 2.4f)};
     for (int glow = 0; glow < 2; glow++)
@@ -163,7 +167,9 @@ void raster_begin(const float rot[9], float scale, float y, bool body) {
     memcpy(s_r, rot, sizeof s_r);
     s_scale = scale * kFaceScale;
     s_y = y * kFaceScale;
+    if (s_body != (body && kFaceScale == 1.0f)) s_all = true;
     s_body = body && kFaceScale == 1.0f;   // 肩と胸は画素の絵なので、倍率を変えたときは出さない
+    s_prev_top = s_top, s_prev_bottom = s_bottom, s_top = kFaceH, s_bottom = -1;
     float n = 1.0f / sqrtf(0.45f * 0.45f + 0.72f * 0.72f + 0.62f * 0.62f);
     s_light = to_head(-0.45f, -0.72f, 0.62f);
     s_half = to_head(-0.45f * n, -0.72f * n, 0.62f * n + 1);
@@ -211,6 +217,8 @@ void raster_tri(int a, int b, int c, int mat, bool both) {
     if (bottom > kFaceH - 1) bottom = kFaceH - 1;
     if (top > bottom) return;
     if (s_nt + s_nb >= kMaxTris) { s_full = true; return; }
+    if (top < s_top) s_top = top;
+    if (bottom > s_bottom) s_bottom = bottom;
     int i = mat < kBlend ? s_nt++ : kMaxTris - ++s_nb;
     const int kind = mat < RAMPS ? (s_cap[mat] ? K_CAP : K_SOLID) : mat == HOOD_FACE ? K_FACE : mat < kBlend ? K_CLOTH : mat == B_GLOW ? K_GLOW : K_BLEND;
     s_t[i] = {(uint16_t)a, (uint16_t)b, (uint16_t)c, (uint16_t)(kind << 8 | mat)};
@@ -402,6 +410,12 @@ void face3d_band(int y0, int rows, uint16_t *px) {
         if (s_rows[i].bottom >= y0 && s_rows[i].top < y1) kFill[s_t[i].mat >> 8](s_t[i], s_rows[i], y0, y1, px);
     for (int i = kMaxTris - 1; i >= kMaxTris - s_nb; i--)
         if (s_rows[i].bottom >= y0 && s_rows[i].top < y1) kFill[s_t[i].mat >> 8](s_t[i], s_rows[i], y0, y1, px);
+}
+
+void face3d_changed_rows(int *y0, int *y1) {
+    const int top = s_top < s_prev_top ? s_top : s_prev_top, bottom = s_bottom > s_prev_bottom ? s_bottom : s_prev_bottom;
+    *y0 = s_all ? 0 : top, *y1 = s_all ? kFaceH : bottom + 1 > top ? bottom + 1 : top;   // 背景はいつも同じ
+    s_all = false;
 }
 
 FaceStats face3d_stats() { return {s_nv, s_nt + s_nb, s_full}; }

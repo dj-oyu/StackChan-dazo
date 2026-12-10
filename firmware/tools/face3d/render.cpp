@@ -3,6 +3,8 @@
 //   render <出力フォルダー> sheet   表情 12 種（普段の姿とフード姿）と、向き・口・まばたき・電池・暗くなるエモートの見本
 //   render <出力フォルダー> morph   表情から表情への移り変わり（全部の組み合わせ）と、まばたき・口・暗くなるエモートに飛びがないかの検査
 //   render <出力フォルダー> hands   手のしぐさ 9 種と、構え（FISTS）からの突きの 4 こま
+//   render <出力フォルダー> partial face3d_changed_rows の行だけ描き直した絵が、毎回全部描いた絵と同じかの検査
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -203,6 +205,39 @@ static void hands(const char *dir, FaceInput base) {
     run("punch_4_back", in, 2.2f * 2 + 1.95f);
 }
 
+// 実機の mu のように、変わった行だけを偶数の行から 8 行ずつ描き直して液晶の代わりに重ね、毎回全部描いた絵と比べる。
+// 10 fps で、しぐさ・表情・向き・暗くなるエモート・フードを順に変える
+static int partial(FaceInput base) {
+    static uint16_t panel[kFaceW * kFaceH];
+    face3d_init();
+    long rows = 0, frames = 0, bad = 0, bare_rows = 0, bare = 0;   // bare: 手を出していないこま
+    for (int f = 0; f < 900; f++) {
+        FaceInput in = base;
+        in.gesture = (FaceGesture)(f / 60 % GESTURES);
+        in.emotion = (FaceEmotion)(f / 45 % FACE_EMOTIONS);
+        in.yaw = 0.4f * sinf(f * 0.05f), in.pitch = 0.15f * sinf(f * 0.031f), in.roll = 0.1f * sinf(f * 0.023f);
+        in.mouth = f % 7 < 3 ? 0.6f : 0, in.blink = f % 40 == 0 ? 1 : 0;
+        in.shadow = f >= 600 && f < 660 ? (f - 600) / 60.0f : 0, in.hood = f >= 700 && f < 800;
+        face3d_update(in, 0.1f);
+        int y0, y1;
+        face3d_changed_rows(&y0, &y1);
+        paint();
+        y0 -= y0 % 2;
+        for (int y = y0; y < y1; y += 8) {   // ESP-Mosaico の mu の帯
+            const int n = y1 - y < 8 ? y1 - y : 8;
+            face3d_band(y, n, panel + y * kFaceW);
+        }
+        rows += y1 - y0, frames++;
+        if (in.gesture == GESTURE_NONE) bare_rows += y1 - y0, bare++;
+        int diff = 0;
+        for (int i = 0; i < kFaceW * kFaceH; i++) diff += panel[i] != s_frame[i];
+        if (diff && bad++ < 5) printf("こま %d: 違う画素 %d（描き直した行 %d〜%d）\n", f, diff, y0, y1);
+    }
+    printf("partial: %ld こま、描き直した行は平均 %.0f / %d（%.0f%%。手なしの %ld こまでは %.0f%%）、違ったこま %ld\n", frames,
+           (double)rows / frames, kFaceH, 100.0 * rows / frames / kFaceH, bare, 100.0 * bare_rows / bare / kFaceH, bad);
+    return bad ? 1 : 0;
+}
+
 int main(int argc, char **argv) {
     if (argc < 3) return 2;
     FaceInput base = {};
@@ -210,6 +245,7 @@ int main(int argc, char **argv) {
     int result = 0;
     if (!strcmp(argv[2], "morph")) result = morph(base);
     else if (!strcmp(argv[2], "hands")) hands(argv[1], base);
+    else if (!strcmp(argv[2], "partial")) result = partial(base);
     else sheet(argv[1], base);
     printf("最大: 頂点 %d 三角形 %d\n", s_max_verts, s_max_tris);
     return result;
