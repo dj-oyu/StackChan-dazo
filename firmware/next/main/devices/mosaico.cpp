@@ -17,6 +17,7 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
+#include "freertos/task.h"
 #include "mu.h"
 #include "riscv/rvruntime-frames.h"
 
@@ -67,6 +68,7 @@ static void lcd_init() {
     mu_config_t mc = {};   // 0 は mu の既定（スタック 8 KB）
     mc.panel = panel, mc.panel_kind = MU_PANEL_GRAM, mc.io = bsp_display_get_panel_io(), mc.width = kW, mc.height = kH;
     mc.strip_rows = kBandRows, mc.align = 2, mc.swap_bytes = true, mc.dcs = MU_DCS_QSPI;   // CO5300: 上位バイトが先、範囲の端は偶数の画素、帯は 1 つの書き込みで続けて送る
+    mc.task_stack = 5 * 1024;   // 既定は 8 KB。使うのは 1.6 KB（2026-12-11、stacks）。内蔵 RAM は Wi-Fi の DMA と TLS に回す
     mc.task_core = 0, mc.task_prio = 1;        // コア 1 は文字起こし・マイク（7〜8）。描くのは今までどおり主のタスクと同じコア
     ESP_ERROR_CHECK(mu_init(&mc));
 }
@@ -142,7 +144,19 @@ void devices_play(int rate, const int16_t *pcm, size_t n) {
             m += 2;
             phase += step;
         }
-        if (m) esp_codec_dev_write(s_spk, buf, m * sizeof *buf);
+        if (!m) continue;
+        // 鳴らしている途中で、前に書き終えてから 25 ms より空くと、I2S の DMA（48 kHz で 30 ms）が空になり、
+        // 前の塊をくり返して鳴らす（ジーッという音）。何回あったかを数え、0.3 秒より空いたら（文の切れ目）まとめて出す
+        static int64_t last_end;
+        static int gaps, gap_max;
+        int64_t now = esp_timer_get_time();
+        int gap = (int)((now - last_end) / 1000);
+        if (last_end && gap > 300) {
+            if (gaps) ESP_LOGW(TAG, "スピーカー: 書くのが間に合わなかった %d 回（いちばん長い空き %d ms）", gaps, gap_max);
+            gaps = gap_max = 0;
+        } else if (last_end && gap > 25) gaps++, gap_max = gap > gap_max ? gap : gap_max;
+        esp_codec_dev_write(s_spk, buf, m * sizeof *buf);
+        last_end = esp_timer_get_time();
     }
 }
 
@@ -176,23 +190,9 @@ static float s_fir[kTaps], s_hist[2 * kTaps];   // 係数と、入れた音の�
 static int s_hpos;
 static int16_t s_raw[2 * kDecim * 320];   // 左右・48 kHz。stt.cpp が一度に読むのは 320 サンプル（20 ms）
 
-bool devices_mic(bool on) {
-    if (on && s_fir[kTaps / 2] == 0) {   // 窓つき sinc（ハミング）。遮断 7 kHz
-        float sum = 0;
-        for (int i = 0; i < kTaps; i++) {
-            float t = i - (kTaps - 1) / 2.0f, x = 2 * 7000.0f / kOutRate;
-            s_fir[i] = (t == 0 ? x : sinf((float)M_PI * x * t) / ((float)M_PI * t)) * (0.54f - 0.46f * cosf(2 * (float)M_PI * i / (kTaps - 1)));
-            sum += s_fir[i];
-        }
-        for (float &c : s_fir) c /= sum;
-    }
-    if (on) memset(s_hist, 0, sizeof s_hist), s_hpos = 0;
-    return !on || s_mic;
-}
-
-int devices_mic_read(int16_t *pcm, int n) {
-    if (!s_mic) return vTaskDelay(pdMS_TO_TICKS(20)), 0;
-    if (n > 320) n = 320;
+// 48 kHz の左右を 20 ms 読み、16 kHz・モノラルにして pcm に書く（読むタスクだけが呼ぶ）
+static int mic_read_raw(int16_t *pcm) {
+    constexpr int n = 320;
     if (esp_codec_dev_read(s_mic, s_raw, n * kDecim * 2 * sizeof *s_raw) != ESP_CODEC_DEV_OK) return 0;
     int64_t el = 0, er = 0;
     for (int i = 0; i < n * kDecim; i++) el += s_raw[2 * i] * s_raw[2 * i], er += s_raw[2 * i + 1] * s_raw[2 * i + 1];
@@ -206,6 +206,65 @@ int devices_mic_read(int16_t *pcm, int n) {
         for (int j = 0; j < kTaps; j++) y += s_fir[j] * s_hist[s_hpos + j];
         pcm[i] = (int16_t)(y > 32767 ? 32767 : y < -32768 ? -32768 : y);
     }
+    return n;
+}
+
+// 聞いている間は、読むだけのタスクが I2S から休まず読んでリング（PSRAM、4 秒）にためる。
+// I2S の DMA は 6 × 240 フレーム（48 kHz で 30 ms）しかなく、文字起こしのループが推論や Opus で 30 ms より長く止まると、
+// その間の音が捨てられて、言葉の頭や途中が欠けていた（2026-12-11。lag 224〜692 ms）
+static constexpr uint32_t kRing = 4 * 16000;
+static int16_t *s_ring;
+static volatile uint32_t s_head, s_tail;   // 書いた / 読んだサンプルの数（折り返さない通し番号）
+static volatile bool s_listen;
+static TaskHandle_t s_reader;
+static uint32_t s_dropped;   // リングがあふれて捨てたサンプル（1 回聞くあいだ）
+
+static void mic_reader(void *) {
+    static int16_t pcm[320];
+    for (;;) {
+        if (!s_listen) { ulTaskNotifyTake(pdTRUE, portMAX_DELAY); continue; }
+        int n = mic_read_raw(pcm);
+        for (int i = 0; i < n; i++) s_ring[(s_head + i) % kRing] = pcm[i];
+        s_head += n;
+    }
+}
+
+bool devices_mic(bool on) {
+    if (on && s_fir[kTaps / 2] == 0) {   // 窓つき sinc（ハミング）。遮断 7 kHz
+        float sum = 0;
+        for (int i = 0; i < kTaps; i++) {
+            float t = i - (kTaps - 1) / 2.0f, x = 2 * 7000.0f / kOutRate;
+            s_fir[i] = (t == 0 ? x : sinf((float)M_PI * x * t) / ((float)M_PI * t)) * (0.54f - 0.46f * cosf(2 * (float)M_PI * i / (kTaps - 1)));
+            sum += s_fir[i];
+        }
+        for (float &c : s_fir) c /= sum;
+    }
+    if (!s_mic) return !on;
+    if (!on) {
+        if (s_listen) ESP_LOGI(TAG, "マイク: リングがあふれて捨てた %u サンプル", (unsigned)s_dropped);
+        s_listen = false;
+        return true;
+    }
+    if (!s_ring) s_ring = (int16_t *)heap_caps_malloc(kRing * sizeof *s_ring, MALLOC_CAP_SPIRAM);
+    if (!s_reader && s_ring)   // I2S を読む間は寝ているので、文字起こし（優先度 8）より上・ネットワーク（18〜23）より下の 10 にして、同じコア 1 で動かす
+        xTaskCreatePinnedToCoreWithCaps(mic_reader, "mic", 4096, nullptr, 10, &s_reader, 1, MALLOC_CAP_SPIRAM);
+    if (!s_reader) return false;
+    memset(s_hist, 0, sizeof s_hist), s_hpos = 0;
+    s_tail = s_head, s_dropped = 0;
+    s_listen = true;
+    xTaskNotifyGive(s_reader);
+    return true;
+}
+
+int devices_mic_read(int16_t *pcm, int n) {
+    if (!s_mic || !s_listen) return vTaskDelay(pdMS_TO_TICKS(20)), 0;
+    if (n > 320) n = 320;
+    while (s_listen && s_head - s_tail < (uint32_t)n) vTaskDelay(pdMS_TO_TICKS(5));
+    uint32_t have = s_head - s_tail;
+    if (have > kRing - 320) s_dropped += have - (kRing - 320), s_tail = s_head - (kRing - 320);   // 追いつけなかった古い分は捨てる
+    if (have < (uint32_t)n) return 0;
+    for (int i = 0; i < n; i++) pcm[i] = s_ring[(s_tail + i) % kRing];
+    s_tail += n;
     return n;
 }
 bool devices_marquee_on() { return false; }
