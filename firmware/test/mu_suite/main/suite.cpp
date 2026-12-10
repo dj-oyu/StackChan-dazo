@@ -15,9 +15,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "mu.h"
-extern "C" {
-#include "mu_debug.h"   // C の見出しだが extern "C" がない
-}
+#include "mu_debug.h"
 
 #if CONFIG_IDF_TARGET_ESP32S31
 static constexpr int W = 480, H = 480, kStrip = 8, kAlign = 2, kPx = 30;   // ESP-Mosaico（CO5300。帯は 8 行まで）

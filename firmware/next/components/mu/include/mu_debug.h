@@ -4,7 +4,14 @@
 
 #include "mu.h"
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 extern bool g_mu_pie;  // use the PIE SIMD unit for wide fills and masks (default true)
+// How SPI / QSPI panels get each pixel high byte first: 0 plain C, 1 the CPU's
+// fastest way (vector unit, rev8; the default). Change it any time.
+extern int g_mu_swap;
 
 // Fetches a test text's glyphs through the cache three times and prints the
 // times ("OK fontbench ...").
@@ -41,3 +48,7 @@ typedef struct {
 void mu_wm_stats(mu_wm_stats_t *st, bool reset);
 // LCD underruns seen; when the first came (ms since boot, frames shown before it).
 void mu_disp_lcd_stats(uint32_t *underruns, uint32_t *first_ms, uint32_t *first_frame);
+
+#ifdef __cplusplus
+}
+#endif

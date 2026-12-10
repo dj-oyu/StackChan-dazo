@@ -278,35 +278,42 @@ static void gram_wait(int k)
 void lvp_swap(uint32_t *p, const uint32_t *mask, int n);
 #endif
 
+int g_mu_swap = 1;
+
 // High byte first for the panel. A full 480x480 screen took 2.5 ms here (a
-// tenth of a face frame) before the vector and Zbb versions.
+// tenth of a face frame) before the vector and Zbb versions; on the boards the
+// frame time was the same either way (2026-12-10), and so with the PPA.
 static MU_HOT __attribute__((noinline)) void swap_bytes(uint16_t *p, int n)
 {
     uint32_t *q = (uint32_t *)p;  // the strips are 64-byte aligned
     int i = 0;
+#define SWAP2C(x) (((x) & 0x00FF00FFu) << 8 | ((x) >> 8 & 0x00FF00FFu))
+    if (g_mu_swap) {
 #if SOC_CPU_HAS_PIE || CONFIG_IDF_TARGET_ESP32S3
-    static const uint32_t mask = 0x00FF00FFu;
+        static const uint32_t mask = 0x00FF00FFu;
 #if SOC_CPU_HAS_PIE
-    if (g_mu_pie && n >= 8)
+        if (g_mu_pie && n >= 8)
 #else
-    if (n >= 8)
+        if (n >= 8)
 #endif
-    {
-        lvp_swap(q, &mask, n / 8);
-        i = n / 8 * 4;
-    }
+        {
+            lvp_swap(q, &mask, n / 8);
+            i = n / 8 * 4;
+        }
 #endif
 #ifdef __riscv_zbb
 #define SWAP2(x) (__builtin_bswap32(x) >> 16 | __builtin_bswap32(x) << 16)  // rev8 + rori
 #else
-#define SWAP2(x) (((x) & 0x00FF00FFu) << 8 | ((x) >> 8 & 0x00FF00FFu))
+#define SWAP2(x) SWAP2C(x)
 #endif
-    for (; i + 4 <= n / 2; i += 4) {  // four loads first: none waits on the one before
-        uint32_t a = q[i], b = q[i + 1], c = q[i + 2], d = q[i + 3];
-        q[i] = SWAP2(a), q[i + 1] = SWAP2(b), q[i + 2] = SWAP2(c), q[i + 3] = SWAP2(d);
-    }
-    for (; i < n / 2; i++) q[i] = SWAP2(q[i]);
+        for (; i + 4 <= n / 2; i += 4) {  // four loads first: none waits on the one before
+            uint32_t a = q[i], b = q[i + 1], c = q[i + 2], d = q[i + 3];
+            q[i] = SWAP2(a), q[i + 1] = SWAP2(b), q[i + 2] = SWAP2(c), q[i + 3] = SWAP2(d);
+        }
 #undef SWAP2
+    }
+    for (; i < n / 2; i++) q[i] = SWAP2C(q[i]);
+#undef SWAP2C
     if (n & 1) p[n - 1] = __builtin_bswap16(p[n - 1]);
 }
 

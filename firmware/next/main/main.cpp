@@ -22,7 +22,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "mode.h"
-#include "mu.h"
+#include "mu_debug.h"   // mu.h と g_mu_swap
 #include "robot/robot.h"
 #include "sc_console.h"
 #include "sdkconfig.h"
@@ -324,6 +324,7 @@ static void console_line(char *line) {
     if (mosaico_usb_command(line)) return;
     if (strncmp(line, "stt ", 4) == 0) return voice_stt_test(line + 4);
 #endif
+    if (strncmp(line, "muswap", 6) == 0) { if (line[6]) g_mu_swap = atoi(line + 7); printf("{\"muswap\":%d}\n", g_mu_swap); return; }   // 液晶へ送る前のバイトの入れ替え（mu_debug.h）
     if (strcmp(line, "reboot") == 0) esp_restart();   // provision.ps1 が設定を書いたあと（esptool の reset では、ESP-Mosaico はダウンロードモードに入ったまま）
 #if defined(__XTENSA__)   // PIE は ESP32-S3 だけ（ESP-Mosaico の ESP32-S31 は RISC-V）
     if (strcmp(line, "jscan") == 0) { jscan_probe_start(); return; }   // PIE の分類を試す（docs/jscan-spec.md の 8 章）
