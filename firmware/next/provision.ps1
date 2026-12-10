@@ -17,6 +17,24 @@ function Read-Plain([string]$prompt, [switch]$Secret) {
     }
 }
 
+# Space のページの URL（https://huggingface.co/spaces/<ユーザー名>/<Space名>）か「<ユーザー名>/<Space名>」を、
+# Space が直接答える URL（https://<ユーザー名>-<Space名>.hf.space/stt）にする。非公開の Space は「Embed this Space」が出ず、
+# この URL を画面で見られないので。名前は小文字にし、_ と . は - にする（Hugging Face の決まり）。
+# すでに .hf.space の URL なら、/stt が無ければ足す。どれでもなければそのまま
+function ConvertTo-SpaceUrl([string]$v) {
+    $v = $v.Trim()
+    if (-not $v) { return $v }
+    if ($v -match '^(?:https?://)?(?:www\.)?huggingface\.co/spaces/([^/?#\s]+)/([^/?#\s]+)' -or $v -match '^([A-Za-z0-9][\w.-]*)/([A-Za-z0-9][\w.-]*)$') {
+        $sub = ("$($Matches[1])-$($Matches[2])").ToLower() -replace '[_.]', '-'
+        return "https://$sub.hf.space/stt"
+    }
+    if ($v -match '^https://[^/]+\.hf\.space(/.*)?$') {
+        $path = $Matches[1]
+        if (-not $path -or $path -eq '/') { return ($v.TrimEnd('/') + '/stt') }
+    }
+    return $v
+}
+
 $items = [ordered]@{}
 $items["wifi_ssid"] = Read-Plain "Wi-Fi の名前（SSID）"
 $items["wifi_pass"] = Read-Plain "Wi-Fi のパスワード" -Secret
@@ -26,7 +44,7 @@ $items["llm_key"] = Read-Plain "Claude の API キー" -Secret
 $items["ts_key"] = Read-Plain "Tailscale の auth key" -Secret
 $items["oai_key"] = Read-Plain "OpenAI の API キー（Realtime の声の会話）" -Secret
 $items["stt_key"] = Read-Plain "Hugging Face のトークン（クラウドの文字起こし。その Space を読むだけのもの）" -Secret
-$items["stt_url"] = Read-Plain "クラウドの文字起こしの送り先（Space の POST /stt の URL）" -Secret
+$items["stt_url"] = ConvertTo-SpaceUrl (Read-Plain "クラウドの文字起こしの Space（ページの URL か「ユーザー名/Space名」）" -Secret)
 
 $lines = @()
 foreach ($k in $items.Keys) { if ($items[$k]) { $lines += "cfg $k $($items[$k])" } }
