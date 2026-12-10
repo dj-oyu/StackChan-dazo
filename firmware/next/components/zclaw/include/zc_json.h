@@ -34,6 +34,10 @@ typedef struct {   // chat_init が全部を埋める
     size_t text_cap;
     bool refused;         // 安全上の理由で断られた
     char container[64];   // 途中で止まった（RPaused）ターンの、サーバー側のコンテナの番号。続きを頼むときに返す
+    // zclaw の agent.c が使うとき（段 3）だけ入れる。道具の表（名前・説明・スキーマの JSON）を 0 から順に返し、なくなったら false。
+    // 入れると、頭には表の道具を書き、呼び出しは数だけ数えて（上限なし）、名前と引数は chat_call で返事の本文から引く
+    bool (*tool_at)(int i, const char **name, const char **description, const char **schema);
+    js_val content;       // 最後に会話へ足した返事の content。返事の本文の中を指す（次の返事を受けるまで読める）
 } Chat;
 
 // 置き場（buf, cap）と、返事の文の置き場（text, text_cap）は呼ぶ側が持つ。
@@ -48,6 +52,10 @@ const char *chat_request(Chat *c);
 sc_llm_kind_t chat_accept(Chat *c, int status, const char *body, size_t len);
 // i 番目のツールの結果を足す（0 から順に、全部呼ぶ）
 void chat_result(Chat *c, int i, sc_tool_outcome_t outcome, const char *text);
+// tool_at を入れたとき: i 番目のツールの呼び出しの名前（JSON の文字列）と引数（JSON のオブジェクト）。なければ false
+bool chat_call(const Chat *c, int i, js_val *name, js_val *input);
+// 最後の返事のうち、考えている間に見せるもの: 地の文（search は false）と、Web の道具が調べる言葉や URL（true）。順に fn に渡す
+void chat_notes(const Chat *c, void (*fn)(void *ctx, bool search, js_val text), void *ctx);
 // 今のターンを丸ごと消す
 void chat_rollback(Chat *c);
 // max バイトまでで、字の途中にならない長さ

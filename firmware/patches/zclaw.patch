@@ -1,5 +1,691 @@
+diff --git a/main/agent.c b/main/agent.c
+index 8489777..720f7b7 100644
+--- a/main/agent.c
++++ b/main/agent.c
+@@ -1,18 +1,18 @@
+ #include "agent.h"
+ #include "agent_commands.h"
+-#include "agent_prompt.h"
+ #include "config.h"
+ #include "local_admin.h"
+ #include "llm.h"
+ #include "tools.h"
+ #include "user_tools.h"
+-#include "json_util.h"
++#include "zc_agent.h"   // StackChan: events, tool gate, cancel, history (next/components/zclaw)
+ #include "messages.h"
+ #include "ratelimit.h"
+ #include "memory.h"
+ #include "nvs_keys.h"
+ #include "telegram.h"
+ #include "cJSON.h"
++#include "esp_attr.h"
+ #include "esp_timer.h"
+ #include "esp_log.h"
+ #include "freertos/FreeRTOS.h"
+@@ -25,29 +25,32 @@
+ 
+ static const char *TAG = "agent";
+ 
++// StackChan: core 1 and below speech, like the Telegram tasks (AGENT_TASK_PRIORITY is 4)
++#if CONFIG_FREERTOS_UNICORE
++#define AGENT_TASK_CORE 0
++#else
++#define AGENT_TASK_CORE 1
++#endif
++
+ // Queues
+ static QueueHandle_t s_input_queue;
+-static QueueHandle_t s_channel_output_queue;
+-static QueueHandle_t s_telegram_output_queue;
+ static int64_t s_last_start_response_us = 0;
+ static int64_t s_last_non_command_response_us = 0;
+-static char s_last_non_command_text[CHANNEL_RX_BUF_SIZE] = {0};
++static EXT_RAM_BSS_ATTR char s_last_non_command_text[CHANNEL_RX_BUF_SIZE];
+ static bool s_messages_paused = false;
+-static char s_system_prompt_buf[2048];
+-
+-static agent_persona_t s_persona = AGENT_PERSONA_NEUTRAL;
+-
+-#ifdef TEST_BUILD
+-static char s_test_persona_value[16] = {0};
+-#endif
+ 
+-// Conversation history (rolling message buffer)
+-static conversation_msg_t s_history[MAX_HISTORY_TURNS * 2];
+-static int s_history_len = 0;
++// StackChan: the history (one per conversation), the reply buffer and the system prompt
++// live in zc_json / zc_agent (PSRAM, allocated once at start). There are no output queues:
++// replies and progress leave as events, and the arbiter picks where they go.
++static TaskHandle_t s_task;
++static volatile uint32_t s_cancel_turn;   // turn the arbiter asked to stop (agent_cancel)
++static uint32_t s_turn;                   // turn being processed
++static message_source_t s_source;
++static Chat *s_chat;                      // conversation of this turn: device or Telegram
++static zc_event_t s_end;                  // the ZC_TURN_END sent when this message is done
+ 
+ // Buffers (static to avoid stack overflow)
+-static char s_response_buf[LLM_RESPONSE_BUF_SIZE];
+-static char s_tool_result_buf[TOOL_RESULT_BUF_SIZE];
++static EXT_RAM_BSS_ATTR char s_tool_result_buf[TOOL_RESULT_BUF_SIZE];
+ 
+ typedef struct {
+     int64_t started_us;
+@@ -94,128 +97,65 @@ static void metrics_log_request(const request_metrics_t *metrics, const char *ou
+              metrics->tool_calls);
+ }
+ 
+-static void history_rollback_to(int marker, const char *reason)
++// StackChan: hand one event to the arbiter. Only the answer to ZC_TOOL is used.
++static zc_verdict_t emit(zc_event_t e)
+ {
+-    if (marker < 0 || marker > s_history_len || marker == s_history_len) {
+-        return;
+-    }
+-
+-    ESP_LOGW(TAG, "Rolling back conversation history (%d -> %d): %s",
+-             s_history_len, marker, reason ? reason : "unknown");
+-    memset(&s_history[marker], 0, (s_history_len - marker) * sizeof(conversation_msg_t));
+-    s_history_len = marker;
++    e.turn = s_turn;
++    e.source = (zc_source_t)s_source;
++    return zc_agent.hooks.on_event ? zc_agent.hooks.on_event(&e, zc_agent.hooks.ctx) : ZC_ALLOW;
+ }
+ 
+-// Add a message to history
+-static void history_add(const char *role, const char *content,
+-                        bool is_tool_use, bool is_tool_result,
+-                        const char *tool_id, const char *tool_name)
++static bool cancelled(void)
+ {
+-    // Drop one oldest message when full.
+-    // Tool interactions can span more than 2 messages, so pair-based trimming is unsafe.
+-    if (s_history_len >= MAX_HISTORY_TURNS * 2) {
+-        memmove(&s_history[0], &s_history[1], (MAX_HISTORY_TURNS * 2 - 1) * sizeof(conversation_msg_t));
+-        s_history_len -= 1;
+-    }
+-
+-    conversation_msg_t *msg = &s_history[s_history_len++];
+-    strncpy(msg->role, role, sizeof(msg->role) - 1);
+-    msg->role[sizeof(msg->role) - 1] = '\0';
+-    strncpy(msg->content, content, sizeof(msg->content) - 1);
+-    msg->content[sizeof(msg->content) - 1] = '\0';
+-    msg->is_tool_use = is_tool_use;
+-    msg->is_tool_result = is_tool_result;
+-
+-    if (tool_id) {
+-        strncpy(msg->tool_id, tool_id, sizeof(msg->tool_id) - 1);
+-        msg->tool_id[sizeof(msg->tool_id) - 1] = '\0';
+-    } else {
+-        msg->tool_id[0] = '\0';
+-    }
+-
+-    if (tool_name) {
+-        strncpy(msg->tool_name, tool_name, sizeof(msg->tool_name) - 1);
+-        msg->tool_name[sizeof(msg->tool_name) - 1] = '\0';
+-    } else {
+-        msg->tool_name[0] = '\0';
+-    }
++    return s_cancel_turn == s_turn;
+ }
+ 
+-static void queue_channel_response(const char *text)
++// StackChan: a message that ends without a reply still ends its turn; TURN_END says why.
++static void end_without_reply(const char *reason)
+ {
+-    if (!s_channel_output_queue) {
+-        return;
+-    }
+-
+-    channel_output_msg_t msg;
+-    strncpy(msg.text, text, CHANNEL_TX_BUF_SIZE - 1);
+-    msg.text[CHANNEL_TX_BUF_SIZE - 1] = '\0';
+-
+-    if (xQueueSend(s_channel_output_queue, &msg, pdMS_TO_TICKS(1000)) != pdTRUE) {
+-        ESP_LOGE(TAG, "Failed to send response to channel queue");
+-    }
++    s_end.ok = false;
++    s_end.reason = reason;
+ }
+ 
+-static void queue_telegram_response(const char *text, int64_t chat_id)
++static void note(void *ctx, bool search, js_val text)
+ {
+-    if (!s_telegram_output_queue) {
+-        return;
+-    }
+-
+-    telegram_msg_t msg;
+-    strncpy(msg.text, text, TELEGRAM_MAX_MSG_LEN - 1);
+-    msg.text[TELEGRAM_MAX_MSG_LEN - 1] = '\0';
+-    msg.chat_id = chat_id;
+-
+-    if (xQueueSend(s_telegram_output_queue, &msg, pdMS_TO_TICKS(1000)) != pdTRUE) {
+-        ESP_LOGE(TAG, "Failed to send response to Telegram queue");
+-    }
++    (void)ctx;
++    emit((zc_event_t){.kind = search ? ZC_SEARCHING : ZC_THINKING, .text = text});
+ }
+ 
+-static void send_response(const char *text, int64_t chat_id)
++// StackChan: sort one reply (zc_json adds a usable one to the history as it is).
++static sc_llm_kind_t accept_reply(esp_err_t err)
+ {
+-    queue_channel_response(text);
+-    queue_telegram_response(text, chat_id);
+-}
++    int status = llm_last_status();
+ 
+-#ifndef TEST_BUILD
+-static bool persona_store_get(char *value, size_t max_len)
+-{
+-    return memory_get(NVS_KEY_PERSONA, value, max_len);
+-}
+-#else
+-static bool persona_store_get(char *value, size_t max_len)
+-{
+-    if (!value || max_len == 0 || s_test_persona_value[0] == '\0') {
+-        return false;
++    s_end.status = status;
++    if (err == ESP_ERR_INVALID_STATE) {
++        return SC_R_ERR_FATAL;   // no API key: sending again cannot help
++    }
++    if (err == ESP_ERR_NO_MEM && status == 200) {
++        return SC_R_ERR_PARSE;   // the reply did not fit the buffer
+     }
+-    strncpy(value, s_test_persona_value, max_len - 1);
+-    value[max_len - 1] = '\0';
+-    return true;
++    return chat_accept(s_chat, status, zc_agent.reply, status < 0 ? 0 : strlen(zc_agent.reply));
+ }
+-#endif
+ 
+-static void load_persona_from_store(void)
++static const char *failure_reason(sc_llm_kind_t kind, esp_err_t err)
+ {
+-    char stored[32] = {0};
+-    agent_persona_t parsed = AGENT_PERSONA_NEUTRAL;
+-
+-    s_persona = AGENT_PERSONA_NEUTRAL;
+-    if (!persona_store_get(stored, sizeof(stored))) {
+-        return;
++    if (err == ESP_ERR_INVALID_STATE) {
++        return "no_key";
+     }
+-
+-    for (size_t i = 0; stored[i] != '\0'; i++) {
+-        stored[i] = (char)tolower((unsigned char)stored[i]);
+-    }
+-
+-    if (!agent_parse_persona_name(stored, &parsed)) {
+-        ESP_LOGW(TAG, "Ignoring invalid stored persona '%s'", stored);
+-        return;
++    switch (kind) {
++        case SC_R_ERR_RETRYABLE: return "unreachable";
++        case SC_R_TRUNCATED:     return "truncated";
++        case SC_R_ERR_PARSE:     return "bad_response";
++        default:                 return s_chat->refused ? "refused" : "rejected";
+     }
++}
+ 
+-    s_persona = parsed;
+-    ESP_LOGI(TAG, "Loaded persona: %s", agent_persona_name(s_persona));
++// StackChan: every reply is an event (text is NUL-terminated plain text here).
++static void send_response(const char *text, int64_t chat_id)
++{
++    (void)chat_id;
++    emit((zc_event_t){.kind = ZC_REPLY, .text = {text, (uint32_t)strlen(text)}});
+ }
+ 
+ static void handle_diag_command(const char *user_message, int64_t chat_id, request_metrics_t *metrics)
+@@ -353,7 +293,6 @@ static void handle_start_command(int64_t chat_id)
+         "- remember that GPIO 4 controls the arcade machine\n"
+         "- create a tool called arcade_on that turns GPIO 4 on\n"
+         "- turn the arcade on in 10 minutes\n"
+-        "- switch to witty persona\n"
+         "\n"
+         "Chat commands:\n"
+         "- /help (show this message)\n"
+@@ -377,14 +316,11 @@ static void handle_settings_command(int64_t chat_id)
+     snprintf(settings_text, sizeof(settings_text),
+              "zclaw settings:\n"
+              "- Message intake: %s\n"
+-             "- Persona: %s\n"
+              "- Chat commands: /start, /help, /settings, /stop, /resume\n"
+              "- USB local admin: /gpio, /diag, /reboot, /wifi, /bootcount, /factory-reset\n"
+              "- /gpio supports reads and writes (e.g. /gpio 9 low)\n"
+-             "- Persona changes: ask in normal chat (handled via tool calls)\n"
+              "- Device settings are global (e.g., timezone <name>)",
+-             s_messages_paused ? "paused" : "active",
+-             agent_persona_name(s_persona));
++             s_messages_paused ? "paused" : "active");
+     send_response(settings_text, chat_id);
+ }
+ 
+@@ -400,10 +336,8 @@ static int64_t response_chat_id_for_source(message_source_t source, int64_t chat
+ static void process_message(const char *user_message, message_source_t source, int64_t reply_chat_id)
+ {
+     ESP_LOGI(TAG, "Processing: %s", user_message);
+-    int history_turn_start = s_history_len;
+     bool is_non_command_message = !agent_is_slash_command(user_message);
+     bool is_cron_trigger = agent_is_cron_trigger_message(user_message);
+-    bool telegram_polling_paused = false;
+     request_metrics_t metrics = {
+         .started_us = esp_timer_get_time(),
+         .llm_us_total = 0,
+@@ -438,6 +372,7 @@ static void process_message(const char *user_message, message_source_t source, i
+ 
+     if (s_messages_paused) {
+         ESP_LOGD(TAG, "Paused mode: ignoring message");
++        end_without_reply("paused");
+         metrics_log_request(&metrics, "paused_drop");
+         return;
+     }
+@@ -465,6 +400,7 @@ static void process_message(const char *user_message, message_source_t source, i
+         if (s_last_start_response_us > 0 && since_last_start_ms < START_COMMAND_COOLDOWN_MS) {
+             ESP_LOGW(TAG, "Suppressing repeated /start (%" PRIu32 "ms since last response)",
+                      since_last_start_ms);
++            end_without_reply("duplicate");
+             metrics_log_request(&metrics, "start_suppressed");
+             return;
+         }
+@@ -489,46 +425,39 @@ static void process_message(const char *user_message, message_source_t source, i
+             since_last_ms < MESSAGE_REPLAY_COOLDOWN_MS) {
+             ESP_LOGW(TAG, "Suppressing repeated message replay (%" PRIu32 "ms since last response)",
+                      since_last_ms);
++            end_without_reply("duplicate");
+             metrics_log_request(&metrics, "replay_suppressed");
+             return;
+         }
+     }
+ 
+-    // Get tools
+-    int tool_count;
+-    const tool_def_t *tools = tools_get_all(&tool_count);
+-
+     telegram_pause_polling();
+-    telegram_polling_paused = true;
+ 
+-    // Add user message to history
+-    history_add("user", user_message, false, false, NULL, NULL);
++    // StackChan: the history is the request (zc_json). The user message goes to the
++    // conversation picked by the source; a failed or cancelled turn is taken out whole.
++    emit((zc_event_t){.kind = ZC_TURN_START});
++    chat_begin(s_chat, user_message, false);
+ 
+     int rounds = 0;
+     bool done = false;
++    const char *failed = NULL;   // StackChan: why the turn got no reply (single exit below)
+ 
+-    while (!done && rounds < MAX_TOOL_ROUNDS) {
++    while (!done && !failed && rounds < MAX_TOOL_ROUNDS) {
+         rounds++;
+         metrics.rounds = rounds;
+ 
+-        // Build request JSON (user message already in history)
+-        char *request = json_build_request(
+-            agent_build_system_prompt(s_persona, s_system_prompt_buf, sizeof(s_system_prompt_buf)),
+-            s_history,
+-            s_history_len,
+-            NULL,  // User message already in history
+-            tools,
+-            tool_count
+-        );
++        if (cancelled()) {
++            failed = "cancelled";
++            break;
++        }
++
++        // StackChan: sent straight from the history buffer (no malloc per request)
++        const char *request = chat_request(s_chat);
+ 
+         if (!request) {
+             ESP_LOGE(TAG, "Failed to build request JSON");
+-            history_rollback_to(history_turn_start, "request build failed");
+-            send_response("Error: Failed to build request", reply_chat_id);
+-            telegram_resume_polling();
+-            telegram_polling_paused = false;
+-            metrics_log_request(&metrics, "request_build_error");
+-            return;
++            failed = "too_long";
++            break;
+         }
+ 
+         ESP_LOGI(TAG, "Request: %d bytes", (int)strlen(request));
+@@ -536,17 +465,13 @@ static void process_message(const char *user_message, message_source_t source, i
+         // Check rate limit before making request
+         char rate_reason[128];
+         if (!ratelimit_check(rate_reason, sizeof(rate_reason))) {
+-            free(request);
+-            history_rollback_to(history_turn_start, "rate limited");
+-            send_response(rate_reason, reply_chat_id);
+-            telegram_resume_polling();
+-            telegram_polling_paused = false;
+-            metrics_log_request(&metrics, "rate_limited");
+-            return;
++            failed = "rate_limited";
++            break;
+         }
+ 
+         // Send to LLM with retry
+         esp_err_t err = ESP_FAIL;
++        sc_llm_kind_t kind = SC_R_ERR_RETRYABLE;
+         int retry_delay_ms = LLM_RETRY_BASE_MS;
+         int64_t retry_window_started_us = esp_timer_get_time();
+ 
+@@ -560,10 +485,14 @@ static void process_message(const char *user_message, message_source_t source, i
+             }
+ 
+             int64_t llm_started_us = esp_timer_get_time();
+-            err = llm_request(request, s_response_buf, sizeof(s_response_buf));
++            err = llm_request(request, zc_agent.reply, zc_agent.reply_cap);
+             metrics.llm_us_total += elapsed_us_since(llm_started_us);
+             metrics.llm_calls++;
+-            if (err == ESP_OK) {
++            if (cancelled()) {
++                break;
++            }
++            kind = accept_reply(err);
++            if (kind != SC_R_ERR_RETRYABLE) {
+                 break;
+             }
+ 
+@@ -595,7 +524,11 @@ static void process_message(const char *user_message, message_source_t source, i
+             ESP_LOGW(TAG,
+                      "LLM request failed (attempt %d/%d), retrying in %dms (budget %" PRIu32 "/%dms)",
+                      retry + 1, LLM_MAX_RETRIES, delay_ms, retry_elapsed_ms, LLM_RETRY_BUDGET_MS);
+-            vTaskDelay(pdMS_TO_TICKS(delay_ms));
++            emit((zc_event_t){.kind = ZC_WAITING, .seconds = (delay_ms + 999) / 1000});
++            ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(delay_ms));   // StackChan: agent_cancel ends the wait
++            if (cancelled()) {
++                break;
++            }
+ 
+             // Exponential backoff
+             retry_delay_ms *= 2;
+@@ -604,52 +537,45 @@ static void process_message(const char *user_message, message_source_t source, i
+             }
+         }
+ 
+-        free(request);
++        // Record successful request for rate limiting
++        if (err == ESP_OK) {
++            ratelimit_record_request();
++        }
+ 
+-        if (err != ESP_OK) {
+-            ESP_LOGE(TAG, "LLM request failed after %d retries", LLM_MAX_RETRIES);
+-            history_rollback_to(history_turn_start, "llm request failed");
+-            send_response("Error: Failed to contact LLM API after retries", reply_chat_id);
+-            telegram_resume_polling();
+-            telegram_polling_paused = false;
+-            metrics_log_request(&metrics, "llm_error");
+-            return;
++        if (cancelled()) {
++            failed = "cancelled";
++        } else if (kind != SC_R_TEXT && kind != SC_R_TOOLS && kind != SC_R_PAUSED) {
++            ESP_LOGE(TAG, "LLM request failed (%d)", (int)kind);
++            failed = failure_reason(kind, err);
++        }
++        if (failed) {
++            break;
+         }
+ 
+-        // Record successful request for rate limiting
+-        ratelimit_record_request();
+-
+-        // Parse response
+-        char text_out[MAX_MESSAGE_LEN] = {0};
+-        char tool_name[32] = {0};
+-        char tool_id[64] = {0};
+-        cJSON *tool_input = NULL;
+-
+-        if (!json_parse_response(s_response_buf, text_out, sizeof(text_out),
+-                                  tool_name, sizeof(tool_name),
+-                                  tool_id, sizeof(tool_id),
+-                                  &tool_input)) {
+-            ESP_LOGE(TAG, "Failed to parse response");
+-            history_rollback_to(history_turn_start, "llm response parse failed");
+-            send_response("Error: Failed to parse LLM response", reply_chat_id);
+-            json_free_parsed_response();
+-            telegram_resume_polling();
+-            telegram_polling_paused = false;
+-            metrics_log_request(&metrics, "parse_error");
+-            return;
++        if (kind == SC_R_TEXT) {
++            // Text response - we're done
++            send_response(s_chat->text, reply_chat_id);
++            done = true;
++            continue;
+         }
+ 
+-        // Check if it's a tool use
+-        if (tool_name[0] != '\0' && tool_input) {
+-            ESP_LOGI(TAG, "Tool call: %s (round %d)", tool_name, rounds);
++        // StackChan: shown while thinking: text written before the tools, and web queries
++        chat_notes(s_chat, note, NULL);
+ 
+-            // Store the tool_input as JSON string for history
+-            char *input_str = cJSON_PrintUnformatted(tool_input);
++        // StackChan: every tool_use of the reply runs, in order. SC_R_PAUSED (a server-side
++        // tool is still running) has none: the loop asks again.
++        for (int i = 0; kind == SC_R_TOOLS && i < s_chat->calls; i++) {
++            char tool_name[32] = {0};
++            js_val name, input;
++            bool tool_ok = false;
+ 
+-            // Add tool_use to history
+-            history_add("assistant", input_str ? input_str : "{}",
+-                        true, false, tool_id, tool_name);
+-            free(input_str);
++            chat_call(s_chat, i, &name, &input);
++            js_str(name, tool_name, sizeof(tool_name));
++            if (cancelled()) {
++                failed = "cancelled";
++                break;
++            }
++            ESP_LOGI(TAG, "Tool call: %s (round %d)", tool_name, rounds);
+ 
+             // Check if it's a user-defined tool
+             const user_tool_t *user_tool = user_tools_find(tool_name);
+@@ -659,59 +585,48 @@ static void process_message(const char *user_message, message_source_t source, i
+                 snprintf(s_tool_result_buf, sizeof(s_tool_result_buf),
+                          "Execute this action now: %s", user_tool->action);
+                 ESP_LOGI(TAG, "User tool '%s' action: %s", tool_name, user_tool->action);
++                tool_ok = true;
+             } else if (is_cron_trigger && strcmp(tool_name, "cron_set") == 0) {
+                 snprintf(s_tool_result_buf, sizeof(s_tool_result_buf),
+                          "Error: cron_set is not allowed during scheduled task execution. "
+                          "Execute the scheduled action now instead of creating a new schedule.");
+                 ESP_LOGW(TAG, "Blocked cron_set during cron-triggered turn");
++            } else if (emit((zc_event_t){.kind = ZC_TOOL, .text = name, .args = input}) == ZC_BUSY) {
++                // StackChan: the gate. Every built-in tool asks the arbiter before it runs.
++                snprintf(s_tool_result_buf, sizeof(s_tool_result_buf), "今は動けない。");
++                ESP_LOGW(TAG, "Tool %s refused by the gate", tool_name);
+             } else {
+-                // Built-in tool: execute directly
++                // Built-in tool: execute directly. StackChan: the input is read in place
++                // from the reply (fake cJSON on its arena: no malloc, no copy).
++                cJSON *tool_input = cJSON_ParseWithLength(input.p, input.n);
+                 int64_t tool_started_us = esp_timer_get_time();
+-                bool tool_ok = tools_execute(tool_name, tool_input,
+-                                             s_tool_result_buf, sizeof(s_tool_result_buf));
++                snprintf(s_tool_result_buf, sizeof(s_tool_result_buf), "Error: invalid tool input");
++                tool_ok = tool_input && tools_execute(tool_name, tool_input,
++                                                      s_tool_result_buf, sizeof(s_tool_result_buf));
++                cJSON_Delete(tool_input);
+                 metrics.tool_us_total += elapsed_us_since(tool_started_us);
+ 
+-                // Keep runtime persona state aligned when persona tools run via LLM.
+-                if (tool_ok && strcmp(tool_name, "set_persona") == 0) {
+-                    cJSON *persona_json = cJSON_GetObjectItem(tool_input, "persona");
+-                    agent_persona_t parsed_persona = AGENT_PERSONA_NEUTRAL;
+-                    if (persona_json && cJSON_IsString(persona_json) &&
+-                        agent_parse_persona_name(persona_json->valuestring, &parsed_persona)) {
+-                        s_persona = parsed_persona;
+-                    }
+-                } else if (tool_ok && strcmp(tool_name, "reset_persona") == 0) {
+-                    s_persona = AGENT_PERSONA_NEUTRAL;
+-                }
+-
+                 ESP_LOGI(TAG, "Tool result: %s", s_tool_result_buf);
+             }
+ 
+             // Add tool_result to history
+-            history_add("user", s_tool_result_buf, false, true, tool_id, NULL);
+-
+-            json_free_parsed_response();
+-            // Continue loop to let Claude see the result
+-        } else {
+-            // Text response - we're done
+-            if (text_out[0] != '\0') {
+-                history_add("assistant", text_out, false, false, NULL, NULL);
+-                send_response(text_out, reply_chat_id);
+-            } else {
+-                history_add("assistant", "(No response from Claude)", false, false, NULL, NULL);
+-                send_response("(No response from Claude)", reply_chat_id);
+-            }
+-            json_free_parsed_response();
+-            done = true;
++            chat_result(s_chat, i, tool_ok ? SC_TOK : SC_TDENIED, s_tool_result_buf);
+         }
+     }
+ 
+-    if (!done) {
++    telegram_resume_polling();
++
++    if (!done && !failed) {
+         ESP_LOGW(TAG, "Max tool rounds reached");
+-        history_add("assistant", "(Reached max tool iterations)", false, false, NULL, NULL);
+-        send_response("(Reached max tool iterations)", reply_chat_id);
+-        telegram_resume_polling();
+-        telegram_polling_paused = false;
+-        metrics_log_request(&metrics, "max_rounds");
++        failed = "max_rounds";
++    }
++
++    if (failed) {
++        // StackChan: the single exit for every failure and for cancel. The whole turn leaves
++        // the history, and TURN_END carries the reason (the arbiter words the notice).
++        chat_rollback(s_chat);
++        end_without_reply(failed);
++        metrics_log_request(&metrics, failed);
+         return;
+     }
+ 
+@@ -721,49 +636,9 @@ static void process_message(const char *user_message, message_source_t source, i
+         s_last_non_command_response_us = esp_timer_get_time();
+     }
+ 
+-    if (telegram_polling_paused) {
+-        telegram_resume_polling();
+-    }
+-
+     metrics_log_request(&metrics, "success");
+ }
+ 
+-#ifdef TEST_BUILD
+-void agent_test_reset(void)
+-{
+-    memset(s_history, 0, sizeof(s_history));
+-    s_history_len = 0;
+-    memset(s_response_buf, 0, sizeof(s_response_buf));
+-    memset(s_tool_result_buf, 0, sizeof(s_tool_result_buf));
+-    s_channel_output_queue = NULL;
+-    s_telegram_output_queue = NULL;
+-    s_last_start_response_us = 0;
+-    s_last_non_command_response_us = 0;
+-    memset(s_last_non_command_text, 0, sizeof(s_last_non_command_text));
+-    s_messages_paused = false;
+-    memset(s_test_persona_value, 0, sizeof(s_test_persona_value));
+-    local_admin_test_reset();
+-    load_persona_from_store();
+-}
+-
+-void agent_test_set_queues(QueueHandle_t channel_output_queue,
+-                           QueueHandle_t telegram_output_queue)
+-{
+-    s_channel_output_queue = channel_output_queue;
+-    s_telegram_output_queue = telegram_output_queue;
+-}
+-
+-void agent_test_process_message(const char *user_message)
+-{
+-    process_message(user_message, MSG_SOURCE_CHANNEL, 0);
+-}
+-
+-void agent_test_process_message_for_chat(const char *user_message, int64_t reply_chat_id)
+-{
+-    process_message(user_message, MSG_SOURCE_TELEGRAM, reply_chat_id);
+-}
+-#endif
+-
+ // Agent task
+ static void agent_task(void *arg)
+ {
+@@ -774,7 +649,19 @@ static void agent_task(void *arg)
+ 
+     while (1) {
+         if (xQueueReceive(s_input_queue, &msg, portMAX_DELAY) == pdTRUE) {
+-            process_message(msg.text, msg.source, response_chat_id_for_source(msg.source, msg.chat_id));
++            // StackChan: two conversations (Telegram, and the device: voice, keyboard, cron).
++            // Every message taken ends with exactly one TURN_END, also when dropped or cancelled.
++            s_turn = msg.turn;
++            s_source = msg.source;
++            s_chat = zc_agent.chat[msg.source == MSG_SOURCE_TELEGRAM];
++            s_end = (zc_event_t){.kind = ZC_TURN_END, .ok = true};
++            ulTaskNotifyTake(pdTRUE, 0);   // a cancel of an earlier turn may have left one
++            if (cancelled()) {
++                end_without_reply("cancelled");
++            } else {
++                process_message(msg.text, msg.source, response_chat_id_for_source(msg.source, msg.chat_id));
++            }
++            emit(s_end);
+         }
+     }
+ }
+@@ -783,18 +670,19 @@ esp_err_t agent_start(QueueHandle_t input_queue,
+                       QueueHandle_t channel_output_queue,
+                       QueueHandle_t telegram_output_queue)
+ {
+-    if (!input_queue || !channel_output_queue) {
++    // StackChan: the output queues are not used (replies are events)
++    (void)channel_output_queue;
++    (void)telegram_output_queue;
++    if (!input_queue) {
+         ESP_LOGE(TAG, "Invalid queues for agent startup");
+         return ESP_ERR_INVALID_ARG;
+     }
+ 
+     s_input_queue = input_queue;
+-    s_channel_output_queue = channel_output_queue;
+-    s_telegram_output_queue = telegram_output_queue;
+-    load_persona_from_store();
+ 
+-    if (xTaskCreate(agent_task, "agent", AGENT_TASK_STACK_SIZE, NULL,
+-                    AGENT_TASK_PRIORITY, NULL) != pdPASS) {
++    // StackChan: the stack stays in internal RAM (this task writes NVS)
++    if (xTaskCreatePinnedToCore(agent_task, "agent", AGENT_TASK_STACK_SIZE, NULL,
++                                AGENT_TASK_PRIORITY, &s_task, AGENT_TASK_CORE) != pdPASS) {
+         ESP_LOGE(TAG, "Failed to create agent task");
+         return ESP_ERR_NO_MEM;
+     }
+@@ -802,3 +690,13 @@ esp_err_t agent_start(QueueHandle_t input_queue,
+     ESP_LOGI(TAG, "Agent started");
+     return ESP_OK;
+ }
++
++// StackChan: stop a turn (zclaw_cancel). Seen at the head of each round, after llm_request,
++// in the retry wait and before each tool. A request already sent is not interrupted.
++void agent_cancel(uint32_t turn)
++{
++    s_cancel_turn = turn;
++    if (s_task) {
++        xTaskNotifyGive(s_task);
++    }
++}
 diff --git a/main/config.h b/main/config.h
-index 17eddb5..1d70475 100644
+index 17eddb5..d253927 100644
 --- a/main/config.h
 +++ b/main/config.h
 @@ -6,7 +6,7 @@
@@ -10,6 +696,15 @@ index 17eddb5..1d70475 100644
 +#define CHANNEL_RX_BUF_SIZE     1536    // Input line buffer
  #define CHANNEL_TX_BUF_SIZE     1024    // Output response buffer for serial/web relay
  #define TOOL_RESULT_BUF_SIZE    512     // Tool execution result
+ 
+@@ -28,7 +28,7 @@
+ #define CHANNEL_TASK_STACK_SIZE 4096
+ #define CRON_TASK_STACK_SIZE    4096
+ #define BOOT_OK_TASK_STACK_SIZE 4096
+-#define AGENT_TASK_PRIORITY     5
++#define AGENT_TASK_PRIORITY     4       // StackChan: below speech (5), like the Telegram tasks
+ #define CHANNEL_TASK_PRIORITY   5
+ #define CRON_TASK_PRIORITY      4
  
 @@ -55,7 +55,7 @@ typedef enum {
  // Loopback default is mainly a placeholder for provisioning/runtime override.
@@ -192,6 +887,27 @@ index d69c2ab..4a8cb8b 100644
  // Check if we're in stub mode (QEMU testing)
  bool llm_is_stub_mode(void);
  
+diff --git a/main/messages.h b/main/messages.h
+index 7710def..e25ed3a 100644
+--- a/main/messages.h
++++ b/main/messages.h
+@@ -8,6 +8,8 @@ typedef enum {
+     MSG_SOURCE_CHANNEL = 0,
+     MSG_SOURCE_TELEGRAM = 1,
+     MSG_SOURCE_CRON = 2,
++    MSG_SOURCE_VOICE = 3,     // StackChan: spoken to the device
++    MSG_SOURCE_KEYBOARD = 4,  // StackChan: typed on the device
+ } message_source_t;
+ 
+ // Shared queue payload for local channel and inbound agent messages.
+@@ -15,6 +17,7 @@ typedef struct {
+     char text[CHANNEL_RX_BUF_SIZE];
+     message_source_t source;
+     int64_t chat_id;
++    uint32_t turn;  // StackChan: number given by zclaw_submit; events carry it back
+ } channel_msg_t;
+ 
+ // Shared queue payload for outbound local channel responses.
 diff --git a/main/telegram.c b/main/telegram.c
 index 38e7d46..0750e58 100644
 --- a/main/telegram.c

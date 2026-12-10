@@ -2,7 +2,7 @@
 
 作成: 2026-12-10 / 対象: `firmware/next/`（CoreS3 と ESP-Mosaico）/ ブランチ: `feat/zclaw-next`
 
-> これは設計の文書。8 章の段 1・2 は済んだ（2026-12-11。実際と違った所は、その場所に「段 2:」と書いた）。行番号は、今の `next/zclaw/main`（`repos.json` の e3ad271 に `patches/zclaw.patch` を当てたもの）と、今の `next/main`・`spec` のもの。
+> これは設計の文書。8 章の段 1・2・3 は済んだ（2026-12-11。実際と違った所は、その場所に「段 2:」「段 3:」と書いた）。行番号は、今の `next/zclaw/main`（`repos.json` の e3ad271 に `patches/zclaw.patch` を当てたもの）と、今の `next/main`・`spec` のもの。ただし `agent.c` の行番号だけは、段 3 のパッチを当てる前（上流のまま）のもの。
 > 「見積もり」と書いた数は、測っていない。
 
 **なぜ変えるか。** 今は zclaw の通信だけを使い（`next/components/zclaw/CMakeLists.txt:1-3`）、ループは仕様（`stackchan.qnt` の `Phase`・`fLlm`・`fRunTool`）と `sc_core` と `brain/` に書き直している。
@@ -37,6 +37,7 @@ void     zclaw_cancel(uint32_t turn);                             // 2.4
 
 - Telegram と定期実行は、渡すキューを引数で受ける（`telegram_start`・`cron.c:571`）。包みが「手前のキュー」を渡し、調停役が、始めてよいときだけ zclaw の入力キューへ移す。パッチは要らない。
 - これで「喋っている間はターンを始めない」（今の `canAgentStart`、`stackchan.qnt:695`）を、定期実行にも守らせられる。今の受信キュー（`MAX_INBOX` 4）は、調停役の状態として残る。
+- 段 3: `messages.h` は component の外に見せていないので、`zclaw.h` には同じ値の `zc_source_t`（`ZC_FROM_VOICE` など）を置き、`zclaw_submit` はそれを受ける。ターンの番号は `channel_msg_t` に足した `turn` で運ぶ（`messages.h` のパッチは 3 行）。`zclaw_start` が始めるのはエージェントだけ。Telegram は今の `zclaw_listen` のまま（ネットにつながってから）、定期実行は段 6。`zclaw_submit` は待たない。入力キュー（8 通）がいっぱいなら 0 を返す。
 
 ### 2.2 出来事（zclaw → 調停役）
 
@@ -68,6 +69,8 @@ typedef struct { zc_verdict_t (*on_event)(const zc_event_t *e, void *ctx); void 
 - 文の範囲が手に入る所: 第 1 段階は、1 回ごとに返事の置き場（`agent.c:563` の `llm_request` が埋めたもの）の中。`text` に `js_val` で渡す。第 2 段階は、ストリーミングで届くひとかたまりごと。背景の点の流れ（3.4）も、同じ出来事の同じ範囲から作る。
 - 呼ばれるのはエージェントのタスク。包みは中身を写して主のタスクへ渡す。`ZC_TOOL` だけは、主のタスクの答えを待つ（待つ上限を過ぎたら BUSY）。
 - `send_response` は今、シリアルと Telegram の両方へ必ず送る（`agent.c:175-179`）。声の返事まで Telegram に出てしまうので、`ZC_REPLY` に置き換え、宛先は調停役が決める。
+- 段 3（実際の形は `zclaw.h`）: `source` は `zc_source_t`。`text` は、REPLY だけがエスケープを直した文で、THINKING・SEARCHING・TOOL は返事の本文の中の JSON の文字列（`js_str` で読む）。`status`（最後の HTTP の番号）を足した。失敗のときは文を REPLY で出さず、TURN_END の `reason` だけを出す（cancelled・paused・duplicate・rate_limited・no_key・unreachable・truncated・bad_response・refused・rejected・too_long・max_rounds）。受け取った 1 通ごとに TURN_END が必ず 1 回出る。コマンド（`/stop` など）は TURN_START なしで REPLY と TURN_END、捨てたものは TURN_END だけ。THINKING・SEARCHING は、道具を呼ぶ返事と途中で止まった返事（`pause_turn`）のときだけ出す。
+- 段 3 でまだしていないこと: 包みは出来事を写さない。`on_event` は、エージェントのタスクからそのまま呼ばれる。主のタスクへ渡すことと、`ZC_TOOL` の答えを待つ上限は、段 5 でつなぐときに作る。
 
 ### 2.3 ツール（ロボットの動き）と門
 
@@ -82,6 +85,7 @@ TOOL_ENTRY("robot_outfit", "…", OUTFIT_SCHEMA,   zc_robot_outfit)
 - 門は `agent.c:668` の 1 か所に置く。ロボットのツールだけでなく、全部のツールが通る。記憶や定期実行のツールも、調停役が表示のために知る。
 - 今の `precheck`（`stackchan.qnt:227`）のうち、動きの検査（Settings・文字入力中・見張り）が門の中身になる。定期実行のターンで `cron_set` を断る決まりは zclaw が持っている（`agent.c:662-666`）。仕様からは消す。
 - zclaw は 1 回の返事でツールを 1 つしか読まない（`json_util.c:227-254`。後の `tool_use` が前を上書きする）。今の `zc_json.c`（元の `chat.cpp`）は複数を受ける（`read_calls`）。Web のツールと一緒だと並列を禁止できない（`zc_json.c` の `tool_choice` のコメント）。`agent.c:643-693` を「全部を順に」に直す。
+- 段 3: 1 回の返事の呼び出しの数に上限はない（表に写さず、返事の本文から順に引く。`zc_json.c` の `chat_call`）。門を通るのは、実際に動かす道具だけ。ユーザーの道具（文を返すだけ）と、定期実行のターンで断る `cron_set` は、動かさないので門に聞かない。門が断った結果は「今は動けない。」で、`is_error` を付ける。
 
 ### 2.4 取り消し
 
@@ -89,6 +93,7 @@ TOOL_ENTRY("robot_outfit", "…", OUTFIT_SCHEMA,   zc_robot_outfit)
 
 - パッチ: 取り消しの印（ターンの番号）を置く。見る所は、ループの頭（510 行）、`llm_request` から戻った直後、`vTaskDelay` の代わりの「通知つきの待ち」、ツールの前。
 - 取り消したら、履歴をターンの前まで戻し（今ある `history_rollback_to`、`agent.c:97`）、`TURN_END(ok=false, "cancelled")` を出す。通信の途中では止められない（第 1 段階）。調停役は、取り消したターンの出来事を、その場で全部捨てる。見た目はすぐ止まる。通信を途中で切るのは、ストリーミング（第 2 段階）で入れる。
+- 段 3: 覚える番号は、最後に言われた 1 つだけ。まだキューにあるターンを取り消すと、始めずに `TURN_END(cancelled)` だけを出す。返事（REPLY）を出したあとの取り消しは効かない（そのターンは `ok` で終わり、履歴に残る）。
 
 ### 2.5 会話は 2 つ（決定: Telegram と本体で分ける）
 
@@ -204,6 +209,7 @@ TOOL_ENTRY("robot_outfit", "…", OUTFIT_SCHEMA,   zc_robot_outfit)
 - `json_util.h` の口（`json_build_request`・`json_parse_response`）は残さない。履歴の持ち方が違うからである。zclaw は 1 件 1,024 バイトの文字列 24 件（`json_util.h:11-18`、`config.h:16-17`）で、毎回作り直す。`chat.cpp` は 1 つの置き場に、返ってきた content を文字のまま足す（`chat.h` の頭のコメント、jscan-spec 10.1）。Web の結果と thinking を送り返すには、後のやり方が要る。
 - `chat.cpp`・`chat.h` を、ESP-IDF に依存しないまま `next/components/zclaw/zc_json.c` に移す。zclaw の `json_util.c` はビルドに入れない（今 `http_gate.c` を `zclaw.c` で、`memory.c` を `zc_tools.c` で置き換えているのと同じやり方）。`agent.c` の履歴の関数は中身を差し替える。`history_add("user")` → `chat_begin`、ツールの結果 → `chat_result`、巻き戻し → `chat_rollback`。返事を足すのは `chat_accept` が済ませる。
 - 移るもの: 頭（model・`max_tokens` 8192・effort・fallbacks・system・tools・Web の 2 つ、`chat.cpp` の `write_head`）、`pause_turn` と container、断られたとき、`max_tokens` で切れたとき。頭は会話を忘れるときだけ書き直す。`cache_control` は今は付けていない。ツールの定義は、zclaw の表（名前・説明・スキーマの文字列）から `jw_raw` で書く。
+- 段 3: `Chat` に `tool_at`（道具の表を引く関数）を入れたときだけ、表の道具を頭に書く。入れなければ今のまま（`robot_motion`・`robot_outfit` を自分で書く。今の brain が使う）。brain が `agent.c` に替わったら（段 5）、今のままの側を消す。ツールの引数は写さない。返事の置き場の中の範囲を、にせの cJSON（`cJSON_ParseWithLength`）で読む。`zc_tools.c` の表には記憶と定期実行の道具がもう入っているので、段 5 で `zclaw_start` を呼ぶと Claude に見える（表から外すか、段 6 を一緒にする）。
 
 ## 5. zclaw の機能 — 入れるもの・切るもの
 
@@ -228,6 +234,7 @@ zclaw の Kconfig に、機能ごとのスイッチはない（`Kconfig.projbuil
 - 上流のファイルを、同じヘッダーの口を持つ自前のファイルで置き換える（今の `zclaw.c` と `tg_json.c` と同じ）。`json_util.c` → `zc_json.c`、`tools.c` → 自前の表、`cJSON.h` → にせもの。
 - ファイルの中に手を入れるのは `agent.c` だけ（出来事・門・取り消し・発信元ごとの履歴・出力の宛先・1 回の返事の複数のツール）。ほかは今のパッチ（`llm.c`・`telegram.c`・`config.h`）と、`cron.c` の 1〜3 行。この口は StackChan に限らない形なので、上流（tnm/zclaw）に出すこともできる（受け入れられるかは分からない）。
 - パッチの大きさ（見積もり）: 今の 646 行に、`agent.c` の分が約 350〜450 行、Telegram の置き場の分が少し。合わせて約 1,000〜1,150 行。
+- 段 3 の実際: 668 → 1,384 行（`agent.c` の分は 706 行。足した行 178、消した行 280）。見積もりより多いのは、消した行（履歴の関数・出力のキュー・人格・失敗のたびの後始末・`TEST_BUILD` の口）もパッチの行になるから。手を入れた上流のファイルは、`agent.c` のほかに `messages.h`（発信元 2 つと `turn`。3 行）と `config.h`（エージェントの優先度。1 行）。`agent.h` は変えていない（`agent_start` の出力のキューの引数は使わない）。`agent.c` の `TEST_BUILD` の口は消した。PC のテスト（`test/host/agent_test.c`）は、実機と同じソースを `TEST_BUILD` なしでビルドする。
 
 ### 5.1 上限と切り方（決定: 決まった大きさで、古いものから消す）
 
@@ -251,6 +258,7 @@ zclaw は PSRAM のない小さなボードが相手（README: 全部で 888 KiB
 | 履歴 | 24 件 × 約 1,138 B ≒ 27 KB、内蔵（`agent.c:45`。大きさは構造体から手で計算） | PSRAM に 256 KB の置き場を 2 つ（2.5。今は 1 つ、`brain.cpp:17`。16 バイト揃え）。送る JSON も、毎回の `malloc`（`agent.c:515`）をやめ、この置き場をそのまま送る |
 | 返事（生の JSON） | 16,384 B、内蔵（`agent.c:49`） | PSRAM に 128 KB（`brain.cpp:16`。Web の結果のため。377b86c） |
 | 返事の文、ツールの結果 | 1,024 B のスタック（`agent.c:623`。日本語で約 340 字）、512 B の内蔵（`agent.c:50`） | PSRAM に 16 KB（`brain.cpp:17`）、512 B のまま PSRAM へ |
+| 段 3: 置き方 | — | 履歴 2 つ・返事・返事の文・キューに入れる 1 通は、静的な変数ではなく、`zclaw_start` が PSRAM のヒープから 1 回だけ取る（呼ぶまで RAM を使わない）。`agent.c` の静的な置き場は、ツールの結果 512 B と「直前の文」1,536 B（`EXT_RAM_BSS_ATTR` で PSRAM） |
 | 入力キュー | 8 × 1,552 B ≒ 12 KB（`config.h:38`） | PSRAM（`xQueueCreateWithCaps`。今も `zclaw.c:96`） |
 | 出力キュー（シリアル 8 × 1,024 B、Telegram 4 × 4,104 B） | 内蔵 | なくす（`ZC_REPLY` に置き換え） |
 | 定期実行の表と発火待ち | 16 件ずつ。合わせて約 8 KB（見積もり）、内蔵（`cron.c:25,35`） | `EXT_RAM_BSS_ATTR` で PSRAM（段 2: まだ上流のまま。`s_entries` 4,416 B + `s_pending_fires` 4,112 B が内蔵の .bss。呼び始める段でパッチにする） |
@@ -272,7 +280,7 @@ zclaw は PSRAM のない小さなボードが相手（README: 全部で 888 KiB
 | `brain/brain.cpp` | 294 | 通信のタスク、`await_llm`・`run_tool`・送り直しの時間。ほぼ全部 | 調停役と zclaw をつなぐ（出来事を受ける・入力を渡す・失敗の文）。約 180 | 約 180 |
 | `brain/chat.cpp`・`chat.h` | 258 + 49 | ここからは消える | — | 0（`components/zclaw/zc_json.c` へ。約 280） |
 | `components/zclaw` | 209 | `zclaw_ask`・`zclaw_receive` | 始める・渡す・取り消す・出来事・ロボットのツール。約 +200、`zc_json` 約 +280 | 約 690。ほかに、にせの cJSON 約 250 と自前の表 約 80（`budget.json` の上限 210 を上げる）。段 2 の実際: にせもの 281、表 95（設定と記憶の読み書きを含む） |
-| `patches/zclaw.patch` | 646 | — | `agent.c` の口、`cron.c` の 1〜3 行、Telegram の置き場。約 +350〜500 | 約 1,000〜1,150 |
+| `patches/zclaw.patch` | 646 | — | `agent.c` の口、`cron.c` の 1〜3 行、Telegram の置き場。約 +350〜500 | 約 1,000〜1,150。段 3 の実際: 1,384（5 章） |
 | Lua | — | — | Lua 5.4 の本体は外の部品（数えない）。つなぎ（口・囲い・保存）約 +300 | 約 300 |
 | `spec/stackchan_test.qnt` | 947 | ループのシナリオ（`toolSuccessPathTest`・`retry*`・`maxRoundsTest`・`pausedTest`・`historyForgetsTest` など 12 本ほど）。約 −110 | 調停役のシナリオ（3.3 の不変条件・時間切れ・誤りのそれぞれに 1 本以上）。約 +260 | 約 1,100 |
 | `test/host` | `chat_test.cpp` 270 | — | `chat_test.cpp` は相手を `zc_json` に替えて残す。新しく、にせの cJSON を本物と比べるテスト、出来事の順番（`agent.c` の `TEST_BUILD` の口、`agent.h:14-21`）・ツールの関数・標本。約 +250 | 約 520 |
@@ -304,8 +312,9 @@ zclaw は PSRAM のない小さなボードが相手（README: 全部で 888 KiB
 3. **取り消しは、通信の途中では効かない**（最大 120 秒）。その間、次の頼みは待つ。調停役が見た目を先に片づけるので、止まったようには見えるが、次の返事は遅れる。門でも主のタスクを待つ。 主のタスクが顔を描いている間（1 枚 約 42 ms、`robot.cpp:81` のコメント）は答えが遅れる。待つ上限と、過ぎたときは BUSY、を仕様に書く。
 4. **定期実行と時計。** `cron_init` の SNTP と、仕様の `ntpSync`（まだ本体につないでいない）の、どちらが時計を持つかを決めていない。
 5. **上流の文字の検査は、`char` に符号があると日本語を断る**（`tools_common.c:23-28` の `c < 0x20`）。実機（xtensa・riscv）は符号がないので通る。PC のテストは `-funsigned-char` でビルドする（段 2 で見つけた）。
-6. **切り替えは 1 回**（段 4・5）。仕様と C を同時に替えるので、戻すときも一緒に戻す。zclaw の PC のテスト（`next/zclaw/test/host`）が jscan 化のあとも使えるかは、まだ見ていない。
+6. **切り替えは 1 回**（段 4・5）。仕様と C を同時に替えるので、戻すときも一緒に戻す。zclaw の PC のテスト（`next/zclaw/test/host`）が jscan 化のあとも使えるかは、まだ見ていない。段 3: 上流の `test_agent.c` は使えなくなった（`agent.c` の `TEST_BUILD` の口を消した）。代わりは `test/host/agent_test.c`。
 7. **つぶやきは、考えている間に合成を動かす。** 今の決まり（考えている間は音の部品を止める）を変える。TLS の計算と重なったときの顔の止まり（5a26cac で直した所）を、実機で測り直す。
 8. **Lua は、Claude が書いたコードを本体で動かす。** 囲い・命令の数・確保の上限・門の 4 つがそろうまで、表に入れない。
+9. **段 3 で残したこと。** 鍵に使えない文字が入っているときの検査（今は `zclaw_ask` の中）は、`agent.c` の道にはない（鍵がないときは `no_key` で終わる）。20 秒以内の同じ文を捨てる決まりは、会話 2 つで共通（声と Telegram で同じ文が続くと、後のものを捨てる）。`/stop`・`/resume` は、今は仕様（`SC_MSG_STOP`）が持つが、`agent.c` も持っている（段 4 でどちらかにする）。`/help` と `/settings` の答えは上流の英語のまま。
 
 決まったこと（2026-12-10）: 履歴は 2 つ（2.5）。Quint は境目の操作・時間切れ・誤り（3.3）。人格は入れない。記憶と履歴は上限つき（5.1）。ユーザーのツールは入れ、中身は Lua（5.2）。つぶやきを出す（3.5）。分家にしない（5 章）。cJSON はにせもので、確保を繰り返さない（4 章）。まだ決めていないこと: 記憶の上限の数（16 件・4 KB は案）。つぶやきの間隔と音量（実機で測ってから）。

@@ -94,6 +94,14 @@ tflags="-O1 -g -Wall -Wextra -Werror -funsigned-char -fsanitize=undefined -fno-s
  zig cc -std=c11 $tflags "$here/tools_test.c" "$out"/zt_*.o -o "$out/tools_test.exe" && "$out/tools_test.exe") >"$log/tools.txt" 2>&1 &
 pids+=("$!:tools")
 
+# zclaw のエージェント（patches/zclaw.patch で直した agent.c と、包み zclaw.c）。Claude の返事は agent_test.c の台本。
+# 出来事の順番、1 回の返事の複数の道具と門、取り消しと履歴の巻き戻し、黙って捨てる道の TURN_END、2 つの会話
+aflags="$tflags -I$zc/include -I$core/include"
+(for c in "$jscan/jscan.c" "$jscan/jscan_cls.c" "$zt"/main/{agent,agent_commands}.c "$zc"/{zclaw,zc_json,zc_cjson}.c; do
+   zig cc -std=gnu11 $aflags -c "$c" -o "$out/za_$(basename "$c").o" || exit 1; done &&
+ zig cc -std=gnu11 $aflags "$here/agent_test.c" "$out"/za_*.o -o "$out/agent_test.exe" && "$out/agent_test.exe" | grep -v '^\[[IWE]\]') >"$log/agent.txt" 2>&1 &
+pids+=("$!:agent")
+
 # microlink（Tailscale）の JSON（ml_json）。今の microlink の cJSON の読み方を答え合わせの相手にする（docs/jscan-spec.md 10.9）
 mj="$next/components/ml_json"
 (zig cc -O1 -I"$cjson" -c "$cjson/cJSON.c" -o "$out/m_cjson.o" &&
