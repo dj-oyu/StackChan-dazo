@@ -25,6 +25,8 @@ $items["tg_chat"] = Read-Plain "Telegram の chat ID"
 $items["llm_key"] = Read-Plain "Claude の API キー" -Secret
 $items["ts_key"] = Read-Plain "Tailscale の auth key" -Secret
 $items["oai_key"] = Read-Plain "OpenAI の API キー（Realtime の声の会話）" -Secret
+$items["stt_key"] = Read-Plain "Hugging Face のトークン（クラウドの文字起こし。その Space を読むだけのもの）" -Secret
+$items["stt_url"] = Read-Plain "クラウドの文字起こしの送り先（Space の POST /stt の URL）" -Secret
 
 $lines = @()
 foreach ($k in $items.Keys) { if ($items[$k]) { $lines += "cfg $k $($items[$k])" } }

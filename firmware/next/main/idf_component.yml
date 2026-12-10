@@ -50,6 +50,11 @@ dependencies:
     path: ../esp-mosaico-bsp/components/esp-mosaico-bsp
     rules:
       - if: "target == esp32s31"
+  # 文字起こしの音を Opus にしてクラウドに送る（voice/stt.cpp）。2.7.0 は lib/esp32s31 を持っている
+  espressif/esp_audio_codec:
+    version: "2.7.0"
+    rules:
+      - if: "target == esp32s31"
   espressif/esp_lcd_touch:   # BSP の display.h が使うのに、BSP が出していない
     version: "^1.1"
     rules:

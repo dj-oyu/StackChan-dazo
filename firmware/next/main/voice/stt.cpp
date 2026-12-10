@@ -16,6 +16,10 @@
 #include "freertos/task.h"
 #include "voice/listen.h"
 #include "voice/voice.h"
+#if CONFIG_SC_BOARD_MOSAICO
+#include "esp_opus_enc.h"
+#include "voice/cloud_stt.h"
+#endif
 
 using namespace listen;
 
@@ -38,6 +42,78 @@ static TaskHandle_t s_task;
 static const int16_t *s_src;   // 試しの音（voice_stt_test の pcm）。あればマイクの代わりに読む
 static bool s_test;            // 試し（voice_stt_test）。段と結果を「stt: 」の行で出す
 static int s_src_n;
+#if CONFIG_SC_BOARD_MOSAICO   // クラウドの文字起こし（voice/cloud_stt.cpp）に送るため、聞いた音をためる（PSRAM、10 秒）
+static constexpr int kRecMax = kMaxFrames * kHop + kRead, kPreFrames = 30, kPostFrames = 30;   // 声の前後に 0.3 秒ずつ付けて送る
+static int16_t *s_rec;
+static int s_rec_n;
+EXT_RAM_BSS_ATTR static char s_kana[512];   // 本体（Ralomi）のかな。クラウドの結果と並べてログに出す
+// 送る形式（コンソールの sttfmt で変える）。Opus なら聞きながら 20 ms ずつ符号にしてためる（ESP の送信は毎秒 15〜33 KB しか出ず、
+// 無圧縮の 110〜150 KB に 4〜7 秒かかった。2026-12-11）。フレーム k は録った音の [k*320, (k+1)*320) サンプル
+static constexpr int kOpusFrame = 320, kOpusMax = kRecMax / kOpusFrame + 1, kOpusPool = 64 * 1024;
+static int s_opus_kbps = 16, s_opus_cplx = 5;   // 0 kbps なら無圧縮
+static void *s_opus;                 // 聞いている間だけ開く
+static uint8_t *s_opus_pool, *s_body;   // パケットを続けて置く所 / 送る中身（長さ＋パケット）。PSRAM
+static uint32_t *s_opus_off;         // フレーム k のパケットは s_opus_pool[off[k], off[k+1])
+static int s_opus_n, s_opus_have, s_opus_out_max;
+static int16_t s_opus_in[kOpusFrame];
+static int64_t s_opus_us;
+
+void cloud_stt_format(int kbps, int complexity) {
+    s_opus_kbps = kbps < 0 ? 0 : kbps > 64 ? 64 : kbps;
+    s_opus_cplx = complexity < 0 ? 0 : complexity > 10 ? 10 : complexity;
+}
+
+static void opus_begin() {
+    s_opus_n = s_opus_have = 0, s_opus_us = 0;
+    if (!s_opus_kbps || !s_opus_pool) return;
+    esp_opus_enc_config_t cfg = ESP_OPUS_ENC_CONFIG_DEFAULT();
+    cfg.sample_rate = kRate, cfg.channel = ESP_AUDIO_MONO, cfg.bitrate = s_opus_kbps * 1000;
+    cfg.frame_duration = ESP_OPUS_ENC_FRAME_DURATION_20_MS, cfg.application_mode = ESP_OPUS_ENC_APPLICATION_VOIP;
+    cfg.complexity = s_opus_cplx, cfg.enable_vbr = true;
+    int in = 0;
+    if (esp_opus_enc_open(&cfg, sizeof cfg, &s_opus) != ESP_AUDIO_ERR_OK || !s_opus ||
+        esp_opus_enc_get_frame_size(s_opus, &in, &s_opus_out_max) != ESP_AUDIO_ERR_OK || in != kOpusFrame * 2) {
+        ESP_LOGE(TAG, "Opus を開けない（in %d）。無圧縮で送る", in);
+        if (s_opus) esp_opus_enc_close(s_opus), s_opus = nullptr;
+    }
+    s_opus_off[0] = 0;
+}
+
+// 聞いた音を足し、320 サンプルそろうたびに 1 フレーム符号にする
+static void opus_push(const int16_t *pcm, int n) {
+    while (s_opus && n > 0) {
+        int k = kOpusFrame - s_opus_have < n ? kOpusFrame - s_opus_have : n;
+        memcpy(s_opus_in + s_opus_have, pcm, k * sizeof *pcm);
+        s_opus_have += k, pcm += k, n -= k;
+        if (s_opus_have < kOpusFrame) return;
+        s_opus_have = 0;
+        uint32_t at = s_opus_off[s_opus_n];
+        if (s_opus_n + 1 >= kOpusMax || at + s_opus_out_max > (uint32_t)kOpusPool) return;   // 10 秒を超えた分は送らない
+        esp_audio_enc_in_frame_t fi = {};
+        fi.buffer = (uint8_t *)s_opus_in, fi.len = kOpusFrame * 2;
+        esp_audio_enc_out_frame_t fo = {};
+        fo.buffer = s_opus_pool + at, fo.len = (uint32_t)s_opus_out_max;
+        int64_t t0 = esp_timer_get_time();
+        bool ok = esp_opus_enc_process(s_opus, &fi, &fo) == ESP_AUDIO_ERR_OK;
+        s_opus_us += esp_timer_get_time() - t0;
+        s_opus_off[s_opus_n + 1] = at + (ok ? fo.encoded_bytes : 0);
+        s_opus_n++;
+    }
+}
+
+// サンプル [from, to) にかかるフレームを、長さ（uint16 LE）＋パケットで s_body に並べる。並べたバイト数を返す（空のパケットは飛ばす）
+static int opus_body(int from, int to) {
+    int k0 = from / kOpusFrame, k1 = (to + kOpusFrame - 1) / kOpusFrame, o = 0;
+    for (int k = k0; k < k1 && k < s_opus_n; k++) {
+        uint32_t len = s_opus_off[k + 1] - s_opus_off[k];
+        if (!len) continue;
+        s_body[o] = (uint8_t)len, s_body[o + 1] = (uint8_t)(len >> 8);
+        memcpy(s_body + o + 2, s_opus_pool + s_opus_off[k], len);
+        o += 2 + (int)len;
+    }
+    return o;
+}
+#endif
 
 // 試しの音から kRead サンプルを読む。読み終わったら無音を返し、話し終わりを決めさせる
 static int src_read(int16_t *pcm) {
@@ -90,12 +166,21 @@ static void listen_once() {
     beam_reset(s_beam);
     s_run_us = 0;
     int have = 0, frames = 0;
+    [[maybe_unused]] int onset = -1;   // 話し始めたフレーム（クラウドに送る範囲）
+#if CONFIG_SC_BOARD_MOSAICO
+    s_rec_n = 0;
+    opus_begin();
+#endif
     int64_t start = esp_timer_get_time();
     Ep r = EP_MORE;
     float out[4 * kMel], db[4];   // 20 ms の音から出るのは 2 フレームまで
     while (s_on && r == EP_MORE) {
         int n = s_src ? src_read(s_pcm) : devices_mic_read(s_pcm, kRead);
         int got = mel_push(s_mel, s_pcm, n, out, db, 4);
+#if CONFIG_SC_BOARD_MOSAICO
+        if (s_rec && s_rec_n + n <= kRecMax) memcpy(s_rec + s_rec_n, s_pcm, n * sizeof *s_pcm), s_rec_n += n;
+        opus_push(s_pcm, n);
+#endif
         for (int f = 0; f < got && r == EP_MORE; f++) {
             memcpy(s_feat + have * kMel, out + f * kMel, sizeof(float) * kMel);
             frames++;
@@ -103,11 +188,19 @@ static void listen_once() {
             r = ep_step(ep, db[f]);
             s_stage = !ep.spoke ? 0 : r == EP_END || ep.quiet >= kEndFrames * 3 / 4 ? 2 : 1;   // 黙り始めたら、文字にしていると見せる
             if (ep.spoke && !spoke && s_test) printf("stt: voice started\n"), fflush(stdout);
+            if (ep.spoke && !spoke) onset = frames - kOnsetFrames;
+#if CONFIG_SC_BOARD_MOSAICO
+            if (ep.spoke && !spoke) cloud_stt_warm();   // 話している間に Space につないでおく（TLS の握手 1〜2 秒を隠す）
+#endif
             if (ep.spoke && !spoke) ESP_LOGI(TAG, "話し始めた: %d フレーム目（%.0f dBFS、周り %.0f dBFS）", frames, db[f], ep.floor);
             if (++have == s_chunk) feed(have, ep_offset(ep)), have = 0;
         }
     }
     int64_t end = esp_timer_get_time();
+#if CONFIG_SC_BOARD_MOSAICO
+    const bool opus = s_opus != nullptr;   // 符号にしたパケットは s_opus_pool に残る
+    if (s_opus) esp_opus_enc_close(s_opus), s_opus = nullptr;
+#endif
     int lag = (int)((end - start) / 1000) - frames * 10;   // 話し終わりを決めたフレームが録れてから、何 ms 遅れて読んだか
     if (r == EP_END && have > 0) feed(have, ep_offset(ep));
     beam_text(s_beam, s_text, sizeof s_text);
@@ -119,7 +212,34 @@ static void listen_once() {
     ESP_LOGI(TAG, "%s: %d フレーム、推論 %d ms（RTF %.2f）、lag %d ms、tail %d ms、音量 %+.0f dB、%u バイト", r == EP_END ? "話し終わった" : "何も言わなかった",
              frames, (int)(s_run_us / 1000), s_run_us / (frames * 10000.0), lag, tail, ep_offset(ep) * 10 / logf(10.0f), (unsigned)strlen(s_text));
     ESP_LOGI(TAG, "かな: %s", s_text);
-    if (s_test) printf("stt: %s | %d frames, infer %d ms, gain %+.0f dB\n", s_text, frames, (int)(s_run_us / 1000), ep_offset(ep) * 10 / logf(10.0f)), fflush(stdout);
+    const float gain_db = ep_offset(ep) * 10 / logf(10.0f);
+#if CONFIG_SC_BOARD_MOSAICO
+    // 話し終わったら、声の 0.3 秒前から最後の声の 0.3 秒あとまでをクラウドに送る。届けばその読み（漢字かな交じり）を使う
+    const bool cloud = r == EP_END && onset >= 0 && cloud_stt_ready();
+    if (cloud) {
+        int from = (onset - kPreFrames) * kHop, to = (frames - ep.quiet + kPostFrames) * kHop;
+        from = from < 0 ? 0 : from, to = to > s_rec_n ? s_rec_n : to;
+        snprintf(s_kana, sizeof s_kana, "%s", s_text);
+        CloudSttStats st;
+        int bytes = opus ? opus_body(from, to) : (to - from) * (int)sizeof *s_rec;
+        const void *body = opus ? (const void *)s_body : (const void *)(s_rec + from);
+        bool ok = to > from && bytes > 0 &&
+                  cloud_stt(body, bytes, opus ? "application/x-opus-frames" : "application/octet-stream", gain_db, s_text, sizeof s_text, &st);
+        if (!ok) snprintf(s_text, sizeof s_text, "%s", s_kana);   // 届かなければ本体のかなのまま
+        char fmt[48];
+        if (opus) snprintf(fmt, sizeof fmt, "opus %d kbps c%d, enc %d ms", s_opus_kbps, s_opus_cplx, (int)(s_opus_us / 1000));
+        else snprintf(fmt, sizeof fmt, "pcm");
+        ESP_LOGI(TAG, "クラウド%s: %s（%s、%.2f 秒 %d バイト、接続 %d ms（%s）、送信 %d ms、Space %d ms、全部 %d ms、HTTP %d）", ok ? "" : "に届かない", ok ? s_text : "-", fmt,
+                 (to - from) / (float)kRate, st.bytes, st.connect_ms, st.retried ? "つなぎ直した" : st.reused ? "前の接続" : "新しく", st.upload_ms, st.server_ms, st.total_ms, st.status);
+        if (s_test)
+            printf("stt: %s | kana %s | cloud %s (%s): %.2f s %d B, connect %d ms (%s), upload %d ms, server %d ms, total %d ms, gain %+.0f dB\n", s_text, s_kana,
+                   ok ? "ok" : "failed", fmt, (to - from) / (float)kRate, st.bytes, st.connect_ms,
+                   st.retried ? "reconnected" : st.reused ? "reused" : "new", st.upload_ms, st.server_ms, st.total_ms, gain_db),
+                fflush(stdout);
+    }
+    if (!cloud)
+#endif
+    if (s_test) printf("stt: %s | %d frames, infer %d ms, gain %+.0f dB\n", s_text, frames, (int)(s_run_us / 1000), gain_db), fflush(stdout);
     s_result = r == EP_END && s_text[0] ? 1 : 0;
 }
 
@@ -166,6 +286,13 @@ void voice_listen_init() {
         s_state[s_states++] = {t, next, (uint8_t *)heap_caps_malloc(t->get_bytes(), MALLOC_CAP_SPIRAM)};
     }
     s_chunk = s_in->shape[1];
+#if CONFIG_SC_BOARD_MOSAICO
+    s_rec = (int16_t *)heap_caps_malloc(kRecMax * sizeof *s_rec, MALLOC_CAP_SPIRAM);
+    s_opus_pool = (uint8_t *)heap_caps_malloc(kOpusPool, MALLOC_CAP_SPIRAM);
+    s_body = (uint8_t *)heap_caps_malloc(kOpusPool + 2 * kOpusMax, MALLOC_CAP_SPIRAM);
+    s_opus_off = (uint32_t *)heap_caps_malloc((kOpusMax + 1) * sizeof *s_opus_off, MALLOC_CAP_SPIRAM);
+    if (!s_opus_pool || !s_body || !s_opus_off) free(s_opus_pool), s_opus_pool = nullptr;   // Opus なしで（無圧縮で送る）
+#endif
     s_feat = (float *)heap_caps_malloc(sizeof(float) * kMel * s_chunk, MALLOC_CAP_SPIRAM);
     ESP_LOGI(TAG, "モデルを開いた（%d ms）: %d フレームずつ、状態 %d 個、読み %d 個", (int)((esp_timer_get_time() - t0) / 1000), s_chunk, s_states,
              s_out->shape.back());
@@ -175,7 +302,8 @@ void voice_listen_init() {
 #else
     constexpr UBaseType_t kPrio = 5;
 #endif
-    xTaskCreatePinnedToCoreWithCaps(task, "stt", 24576, nullptr, kPrio, &s_task, 1, MALLOC_CAP_SPIRAM);
+    // Opus の符号化（complexity 5）で 24 KB のうち 23.5 KB まで使った（空き 728 B、2026-12-11）。スタックは PSRAM なので広げる
+    xTaskCreatePinnedToCoreWithCaps(task, "stt", 40960, nullptr, kPrio, &s_task, 1, MALLOC_CAP_SPIRAM);
 }
 
 void voice_stt(bool on) {
@@ -204,7 +332,8 @@ static void test_once(const int16_t *pcm, int n) {
     voice_stt(true);
     if (!pcm) printf("stt: listening\n"), fflush(stdout);
     while (s_busy) vTaskDelay(pdMS_TO_TICKS(20));
-    s_src = nullptr, s_test = false, s_result = -1;
+    s_on = false;   // 聞き終わった印を戻す（残すと、会話の voice_stt(true) が「もう聞いている」と思って何もしない）
+    s_src = nullptr, s_test = false, s_result = -1, s_stage = 0;
 }
 
 void voice_stt_test(const char *arg) {

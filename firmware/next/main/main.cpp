@@ -14,6 +14,7 @@
 #include "devices/devices.h"
 #include "esp_attr.h"
 #include "esp_heap_caps.h"
+#include "esp_memory_utils.h"
 #include "esp_log.h"
 #include "esp_system.h"
 #include "esp_timer.h"
@@ -27,6 +28,9 @@
 #include "sc_console.h"
 #include "sdkconfig.h"
 #include "voice/voice.h"
+#if CONFIG_SC_BOARD_MOSAICO
+#include "voice/cloud_stt.h"
+#endif
 #if CONFIG_SC_BOARD_QEMU
 #include "driver/uart.h"
 #include "driver/uart_vfs.h"
@@ -330,6 +334,36 @@ static void console_line(char *line) {
     if (mosaico_usb_command(line)) return;
     if (strncmp(line, "stt ", 4) == 0) return voice_stt_test(line + 4);
 #endif
+#if CONFIG_SC_BOARD_MOSAICO
+    if (strncmp(line, "sttfmt", 6) == 0) {   // クラウドに送る音の形式: sttfmt pcm / sttfmt opus <kbps> <complexity>（次に聞くときから）
+        int kbps = 0, cplx = 5;
+        if (sscanf(line, "sttfmt opus %d %d", &kbps, &cplx) < 1) kbps = 0;
+        cloud_stt_format(kbps, cplx);
+        printf("{\"sttfmt\":\"%s\",\"kbps\":%d,\"complexity\":%d}\n", kbps ? "opus" : "pcm", kbps, cplx);
+        fflush(stdout);
+        return;
+    }
+#endif
+    if (strcmp(line, "stacks") == 0) {   // 内蔵 RAM の空きと、名前の分かるタスクのスタックの最小の空き（スタックを縮める前に測る）
+        static const char *const names[] = {"main", "mu", "brain", "stt", "tts", "speaker", "ml_wg_mgr", "ml_derp_tx", "ml_coord", "ml_net_io", "tg_send",
+                                            "wifi", "tiT", "sys_evt", "esp_timer", "Tmr Svc", "ipc0", "ipc1", "IDLE0", "IDLE1", "TinyUSB", "tusb_task",
+                                            "zclaw", "agent", "cron", "httpd", "tg_photo", "usb"};
+        printf("{\"stacks\":{\"internal\":%u,\"largest\":%u,\"min\":%u,\"dma\":%u,\"dma_largest\":%u,\"tasks\":[", (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+               (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
+               (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA));
+        bool first = true;
+        for (const char *n : names) {
+            TaskHandle_t t = xTaskGetHandle(n);
+            if (!t) continue;
+            StackType_t *base = xTaskGetStackStart(t);
+            printf("%s{\"name\":\"%s\",\"free_min\":%u,\"where\":\"%s\"}", first ? "" : ",", n, (unsigned)uxTaskGetStackHighWaterMark(t),
+                   esp_ptr_internal(base) ? "internal" : "psram");
+            first = false;
+        }
+        printf("]}}\n");
+        fflush(stdout);
+        return;
+    }
     if (strncmp(line, "muprio ", 7) == 0) { vTaskPrioritySet(xTaskGetHandle("mu"), atoi(line + 7)); printf("{\"muprio\":%d}\n", (int)uxTaskPriorityGet(xTaskGetHandle("mu"))); return; }   // 描く優先度を試す
     if (strncmp(line, "muswap", 6) == 0) { if (line[6]) g_mu_swap = atoi(line + 7); printf("{\"muswap\":%d}\n", g_mu_swap); return; }   // 液晶へ送る前のバイトの入れ替え（mu_debug.h）
     if (strcmp(line, "reboot") == 0) esp_restart();   // provision.ps1 が設定を書いたあと（esptool の reset では、ESP-Mosaico はダウンロードモードに入ったまま）
