@@ -148,12 +148,114 @@ static const char *const kVocab[kTokens] = {
 
 const char *ctc_token(int id) { return id >= 0 && id < kTokens ? kVocab[id] : ""; }
 
-void ctc_push(char *out, size_t cap, int *prev, int id) {
-    if (id != *prev && id > 1 && id < kTokens) {
-        size_t n = strlen(out), k = strlen(kVocab[id]);
-        if (n + k < cap) memcpy(out + n, kVocab[id], k + 1);
+static float lse(float a, float b) {   // log(e^a + e^b)。-INFINITY も受ける
+    float m = fmaxf(a, b);
+    return m == -INFINITY ? m : m + log1pf(expf(fminf(a, b) - m));
+}
+
+void beam_reset(Beam &b) {
+    b.n = 1;
+    b.hyp[0] = {};
+    b.hyp[0].word = kHotWords, b.hyp[0].pnb = -INFINITY;
+}
+
+bool beam_hotword(Beam &b, const char *kana) {
+    if (b.hots == kHotWords) return false;
+    uint8_t *w = b.hot[b.hots], n = 0;
+    while (*kana) {   // 長いほうの字（「ちゃ」など）から合わせる
+        int best = 0;
+        size_t len = 0;
+        for (int i = 2; i < kTokens; i++) {
+            size_t k = strlen(kVocab[i]);
+            if (k > len && strncmp(kana, kVocab[i], k) == 0) best = i, len = k;
+        }
+        if (!best || n == kHotLen) return false;
+        w[n++] = (uint8_t)best, kana += len;
     }
-    *prev = id;
+    b.hot_len[b.hots++] = n;
+    return n > 0;
+}
+
+// 字 c を足したときのホットワードの得点。外れたら途中の得点は捨て、c から始まる語があれば合わせ直す
+static void hot_advance(const Beam &b, Hyp &h, int c) {
+    if (h.word < kHotWords && b.hot[h.word][h.pos] == c) {
+        h.part += kHotBonus;
+        if (++h.pos == b.hot_len[h.word]) h.done += h.part, h.part = 0, h.word = kHotWords;
+        return;
+    }
+    h.word = kHotWords, h.part = 0;
+    for (int w = 0; w < b.hots; w++)
+        if (b.hot[w][0] == c) {
+            h.part = kHotBonus, h.word = (uint8_t)w, h.pos = 1;
+            if (b.hot_len[w] == 1) h.done += h.part, h.part = 0, h.word = kHotWords;
+            return;
+        }
+}
+
+static void beam_add(Beam &b, int &n, const Hyp &from, int c, float pb, float pnb) {
+    int len = from.len + (c >= 0);
+    if (len > kBeamLen) return;
+    for (int i = 0; i < n; i++) {   // 同じ読みになる道はまとめる
+        Hyp &e = b.next[i];
+        if (e.len == len && (c < 0 ? memcmp(e.tok, from.tok, len) == 0
+                                   : e.tok[len - 1] == c && memcmp(e.tok, from.tok, len - 1) == 0)) {
+            e.pb = lse(e.pb, pb), e.pnb = lse(e.pnb, pnb);
+            return;
+        }
+    }
+    Hyp &e = b.next[n++];
+    e = from;
+    e.pb = pb, e.pnb = pnb;
+    if (c >= 0) e.tok[e.len++] = (uint8_t)c, hot_advance(b, e, c);
+}
+
+void beam_step(Beam &b, const float *logit) {
+    float m = logit[0], sum = 0, lp[kTokens];
+    for (int i = 1; i < kTokens; i++) m = fmaxf(m, logit[i]);
+    for (int i = 0; i < kTokens; i++) sum += expf(logit[i] - m);
+    for (int i = 0; i < kTokens; i++) lp[i] = logit[i] - m - logf(sum);
+    int top[kBeamTop], k = 0;   // 確率の高い kBeamTop 個だけ見る（空白も入る）
+    for (int i = 0; i < kTokens; i++) {
+        if (k == kBeamTop && lp[i] <= lp[top[k - 1]]) continue;
+        int j = k < kBeamTop ? k++ : k - 1;
+        for (; j > 0 && lp[top[j - 1]] < lp[i]; j--) top[j] = top[j - 1];
+        top[j] = i;
+    }
+    int n = 0;
+    for (int h = 0; h < b.n; h++) {
+        const Hyp &p = b.hyp[h];
+        float all = lse(p.pb, p.pnb);
+        int last = p.len ? p.tok[p.len - 1] : -1;
+        for (int t = 0; t < k; t++) {
+            int c = top[t];
+            if (c == 0) beam_add(b, n, p, -1, all + lp[c], -INFINITY);
+            else if (c == last) beam_add(b, n, p, -1, -INFINITY, p.pnb + lp[c]), beam_add(b, n, p, c, -INFINITY, p.pb + lp[c]);
+            else if (c > 1) beam_add(b, n, p, c, -INFINITY, all + lp[c]);
+        }
+    }
+    auto score = [](const Hyp &h) { return lse(h.pb, h.pnb) + h.done + h.part; };
+    b.n = 0;
+    for (int i = 0; i < n; i++) {   // よいほうから kBeam 個
+        float s = score(b.next[i]);
+        if (b.n == kBeam && s <= score(b.hyp[kBeam - 1])) continue;
+        int j = b.n < kBeam ? b.n++ : kBeam - 1;
+        for (; j > 0 && score(b.hyp[j - 1]) < s; j--) b.hyp[j] = b.hyp[j - 1];
+        b.hyp[j] = b.next[i];
+    }
+}
+
+void beam_text(const Beam &b, char *out, size_t cap) {
+    int best = 0;   // 合わせている途中のホットワードは数えない
+    for (int i = 1; i < b.n; i++)
+        if (lse(b.hyp[i].pb, b.hyp[i].pnb) + b.hyp[i].done > lse(b.hyp[best].pb, b.hyp[best].pnb) + b.hyp[best].done) best = i;
+    size_t n = 0;
+    out[0] = '\0';
+    for (int i = 0; b.n && i < b.hyp[best].len; i++) {
+        const char *s = kVocab[b.hyp[best].tok[i]];
+        size_t k = strlen(s);
+        if (n + k >= cap) break;
+        memcpy(out + n, s, k + 1), n += k;
+    }
 }
 
 }  // namespace listen

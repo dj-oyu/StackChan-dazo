@@ -45,10 +45,29 @@ constexpr float kTargetDb = -19, kQuietDb = -40, kMaxBoostDb = 35;
 constexpr int kLevelPercent = 5;
 float ep_offset(const Endpoint &e);
 
-// CTC の読み出し（貪欲法。0 は空白、1 は不明）。同じ番号が続けば 1 字、空白で区切る。
-// prev は前のステップの番号（最初は -1）。out に字を足し、足せなければ（cap を超える）足さない
+// CTC の読み出し（0 は空白、1 は不明。同じ番号が続けば 1 字、空白で区切る）。ビーム探索で、ホットワード（名前など）の読みには
+// 1 字ごとに kHotBonus を足して選びやすくする。最後まで合わなければ足した分は戻す。PC（FP32）で、実機の録音と TTS に部屋の
+// 雑音を混ぜた音では、貪欲法で「すたっくちゃん」が 17 回中 0 回だったのが 16 回になり、似た音の 30 文では一度も出ず、
+// かなの誤りは 32% から 22% に減った（足す値 2.5 から、似た語を寄せ始めた）
 constexpr int kTokens = 157;
+constexpr int kBeam = 8, kBeamTop = 8, kBeamLen = 160, kHotWords = 4, kHotLen = 16;
+constexpr float kHotBonus = 2.0f;
 const char *ctc_token(int id);
-void ctc_push(char *out, size_t cap, int *prev, int id);
+struct Hyp {
+    uint8_t tok[kBeamLen];
+    uint8_t len, word, pos;   // 合わせているホットワード（kHotWords なら無し）と、合った字の数
+    float pb, pnb;            // 空白で終わる・字で終わる道の対数確率
+    float done, part;         // 合い終わったホットワードの得点、合わせている途中の得点
+};
+struct Beam {
+    Hyp hyp[kBeam], next[kBeam * (kBeamTop + 1)];
+    int n;
+    uint8_t hot[kHotWords][kHotLen], hot_len[kHotWords];
+    int hots;
+};
+void beam_reset(Beam &b);                       // 聞き始めに。ホットワードは残す
+bool beam_hotword(Beam &b, const char *kana);   // ホットワードを足す（読みの字に分けられないか、入らなければ false）
+void beam_step(Beam &b, const float *logit);    // 1 ステップ（kTokens 個の logit）を読む
+void beam_text(const Beam &b, char *out, size_t cap);   // いちばんよい読み。入らない字は足さない
 
 }  // namespace listen

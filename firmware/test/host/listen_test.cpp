@@ -1,4 +1,4 @@
-// 文字起こしの前後の処理（next/main/voice/listen.cpp）のテスト: log-Mel、話し終わりの検出、CTC の読み出し。
+// 文字起こしの前後の処理（next/main/voice/listen.cpp）のテスト: log-Mel、話し終わりの検出、CTC の読み出し（ビーム探索）。
 // 読み上げの字幕（next/main/voice/caption.h）: 原文の文の切り方と、聞こえている位置から出す文を選ぶところ
 #include <math.h>
 #include <stdio.h>
@@ -186,16 +186,45 @@ static void test_ctc() {
     CHECK(strcmp(ctc_token(75), "きゃ") == 0);
     CHECK(strcmp(ctc_token(kTokens - 1), "ゔゅ") == 0);
     CHECK(strcmp(ctc_token(0), "") == 0 && strcmp(ctc_token(1), "") == 0 && strcmp(ctc_token(kTokens), "") == 0);
-    char out[64] = "";
-    int prev = -1;
-    for (int id : {0, 7, 7, 0, 7, 1, 3, 3}) ctc_push(out, sizeof out, &prev, id);   // か か（空白で区切る）不明 い
-    CHECK(strcmp(out, "かかい") == 0);
-    ctc_push(out, sizeof out, &prev, 3);   // 前のチャンクの続き: 同じ番号は足さない
-    CHECK(strcmp(out, "かかい") == 0);
-    char small[7] = "";   // 「あ」は 3 バイト。2 字までしか入らない
-    prev = -1;
-    for (int id : {2, 0, 2, 0, 2}) ctc_push(small, sizeof small, &prev, id);
-    CHECK(strcmp(small, "ああ") == 0);
+}
+
+// 1 ステップの logit: 番号 id に確率 p を置き、残りは空白に寄せる
+static std::vector<float> step(std::initializer_list<std::pair<int, float>> probs) {
+    std::vector<float> lg(kTokens, -30.0f);
+    float rest = 1;
+    for (auto [id, p] : probs) lg[id] = logf(p), rest -= p;
+    lg[0] = logf(rest > 1e-6f ? rest : 1e-6f);
+    return lg;
+}
+
+static std::string decode(Beam &b, const std::vector<std::vector<float>> &steps, size_t cap = 64) {
+    char out[64];
+    beam_reset(b);
+    for (auto &s : steps) beam_step(b, s.data());
+    beam_text(b, out, cap);
+    return out;
+}
+
+static Beam s_beam;   // 大きい（数十 KB）ので static
+
+static void test_beam() {
+    Beam &b = s_beam;
+    auto id = [](const char *kana) { int i = 2; while (i < kTokens && strcmp(ctc_token(i), kana) != 0) i++; return i; };
+    const int ka = id("か"), i = id("い"), su = id("す"), tsu = id("つ"), ta = id("た"), small_tsu = id("っ"), ku = id("く");
+    // はっきりした音は貪欲法と同じ: か か（空白で区切る）不明 い
+    CHECK(decode(b, {step({{ka, 0.9f}}), step({{ka, 0.9f}}), step({}), step({{ka, 0.9f}}), step({{1, 0.9f}}), step({{i, 0.9f}}), step({{i, 0.9f}})}) == "かかい");
+    CHECK(decode(b, {step({}), step({})}) == "");
+    // 「す」と「つ」が近いとき、ホットワードがなければ確率の高い「つ」、あれば「すたっく」
+    std::vector<std::vector<float>> close = {step({{tsu, 0.6f}, {su, 0.3f}}), step({}), step({{ta, 0.9f}}), step({{small_tsu, 0.9f}}), step({{ku, 0.9f}})};
+    CHECK(decode(b, close) == "つたっく");
+    CHECK(beam_hotword(b, "すたっく"));
+    CHECK(decode(b, close) == "すたっく");
+    // 途中で外れれば得をしない（「すた」のあとが「っく」でない）
+    CHECK(decode(b, {step({{tsu, 0.6f}, {su, 0.3f}}), step({}), step({{ta, 0.9f}}), step({{i, 0.9f}})}) == "つたい");
+    CHECK(decode(b, close, 7) == "すた");   // 入らない字は足さない（1 字 3 バイト）
+    // 読みの字に分けられないもの、長すぎるものは足さない
+    CHECK(!beam_hotword(b, "abc"));
+    CHECK(!beam_hotword(b, "あいうえおかきくけこさしすせそたち"));
 }
 
 // 字幕は原文の文ごと。読み上げも、原文を文で切ってから前処理する
@@ -241,6 +270,7 @@ int main() {
     test_endpoint();
     test_level();
     test_ctc();
+    test_beam();
     printf(s_failed ? "listen_test: %d 件失敗\n" : "listen_test: ok\n", s_failed);
     return s_failed ? 1 : 0;
 }

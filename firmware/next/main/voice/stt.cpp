@@ -29,7 +29,7 @@ static float *s_feat;           // 1 回分の log-Mel（PSRAM）
 EXT_RAM_BSS_ATTR static Mel s_mel;
 EXT_RAM_BSS_ATTR static int16_t s_pcm[kRead];
 EXT_RAM_BSS_ATTR static char s_text[512];
-static int s_prev;
+EXT_RAM_BSS_ATTR static Beam s_beam;   // CTC の読み出し（ビーム探索、voice/listen.h）
 static int64_t s_run_us;
 static volatile bool s_on, s_busy;
 static volatile int s_result = -1;   // 1: 聞き取った、0: 何も聞き取れなかった、-1: まだ
@@ -65,13 +65,12 @@ static void feed(int frames, float gain) {
     int64_t t0 = esp_timer_get_time();
     s_model->run();
     s_run_us += esp_timer_get_time() - t0;
-    const int vocab = s_out->shape.back();
     const int16_t *y = s_out->get_element_ptr<int16_t>();
+    const float scale = ldexpf(1.0f, s_out->get_exponent());
+    float logit[kTokens];
     for (int t = 0; t < frames / kSubsampling; t++) {
-        const int16_t *row = y + t * vocab;
-        int best = 0;
-        for (int k = 1; k < vocab; k++) best = row[k] > row[best] ? k : best;
-        ctc_push(s_text, sizeof s_text, &s_prev, best);
+        for (int k = 0; k < kTokens; k++) logit[k] = y[t * kTokens + k] * scale;
+        beam_step(s_beam, logit);
     }
     for (int i = 0; i < s_states; i++) memcpy(s_state[i].saved, s_state[i].out->get_element_ptr(), s_state[i].in->get_bytes());
 }
@@ -88,7 +87,8 @@ static void listen_once() {
     Endpoint ep;
     ep_reset(ep);
     for (int i = 0; i < s_states; i++) memset(s_state[i].saved, 0, s_state[i].in->get_bytes());
-    s_text[0] = '\0', s_prev = -1, s_run_us = 0;
+    beam_reset(s_beam);
+    s_run_us = 0;
     int have = 0, frames = 0;
     int64_t start = esp_timer_get_time();
     Ep r = EP_MORE;
@@ -110,6 +110,7 @@ static void listen_once() {
     int64_t end = esp_timer_get_time();
     int lag = (int)((end - start) / 1000) - frames * 10;   // 話し終わりを決めたフレームが録れてから、何 ms 遅れて読んだか
     if (r == EP_END && have > 0) feed(have, ep_offset(ep));
+    beam_text(s_beam, s_text, sizeof s_text);
     int tail = (int)((esp_timer_get_time() - end) / 1000);
     mem("聞いている間");
     if (!s_src && !devices_mic(false)) ESP_LOGE(TAG, "マイクの DMA が作業領域に返っていない");
@@ -133,6 +134,7 @@ static void task(void *) {
 // 区画の mmap はキャッシュを止めるので、スタックが内蔵にある起動のタスクで開く。モデルの中の小さな確保も PSRAM に置く
 void voice_listen_init() {
     mel_init();
+    beam_hotword(s_beam, "すたっくちゃん");   // 自分の名前（貪欲法では「つたくちゃ」などになった）
     int64_t t0 = esp_timer_get_time();
     heap_caps_malloc_extmem_enable(0);
 #if CONFIG_SC_BOARD_MOSAICO   // ESP-Mosaico は flash を mmap で読むと極端に遅い（voice/tts.cpp と同じ）。PSRAM（32 MB）に写して読む
@@ -152,7 +154,8 @@ void voice_listen_init() {
     auto &out = s_model->get_outputs();
     s_in = in.count("log_mel_features") ? in.at("log_mel_features") : nullptr;
     s_out = out.count("logits") ? out.at("logits") : nullptr;
-    if (!s_in || !s_out || s_in->get_dtype() != dl::DATA_TYPE_INT16 || s_out->get_dtype() != dl::DATA_TYPE_INT16) {
+    if (!s_in || !s_out || s_in->get_dtype() != dl::DATA_TYPE_INT16 || s_out->get_dtype() != dl::DATA_TYPE_INT16 ||
+        s_out->shape.back() != kTokens) {
         ESP_LOGE(TAG, "モデルの入出力が想定と違う（区画 stt に ralomi_w16a16_stream100 を書く）");
         return;
     }
