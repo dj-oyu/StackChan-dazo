@@ -48,7 +48,7 @@ struct FaceInput {
 void face3d_init();
 // 1 フレーム分の頂点を計算し、見える三角形の一覧を作る。dt は前のフレームからの秒数
 void face3d_update(const FaceInput &in, float dt);
-// 上から y0 行目からの rows 行（kFaceBandRows まで）を RGB565 で描く。1 行は kFaceW 画素。色はこの CPU の並び（液晶へ送るときに mu が入れ替える）
+// 上から y0 行目からの rows 行（kFaceBandRows まで）を RGB565 で描く。1 行は kFaceW 画素、px は 4 バイト境界。色はこの CPU の並び（液晶へ送るときに mu が入れ替える）
 void face3d_band(int y0, int rows, uint16_t *px);
 
 // 前の face3d_update から絵が変わりうる行 [*y0, *y1)。ほかの行は前のフレームと同じ（*y0 == *y1 なら変わらない）

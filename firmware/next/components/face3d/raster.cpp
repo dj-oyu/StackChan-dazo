@@ -2,6 +2,7 @@
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
+#include <algorithm>
 #include <type_traits>
 
 static constexpr int kMaxVerts = 2500, kMaxTris = 2700;   // 両手の分（約 650 頂点、見える三角形 約 650）を足した
@@ -21,6 +22,10 @@ static Tri *s_t;
 static Rows *s_rows;                           // 帯ごとに全部調べるので、三角形と分けて詰める。三角形の領域の後ろに置く
 static const TexPos **s_tex;   // 頂点ごとの絵の位置（kMaxVerts 個。フードの頂点は手のあとに来ることがあるので、全部の頂点の分を持つ）
 static int s_nv, s_nt, s_nb;
+// 続けて入れた三角形は場所も近いので、16 個ずつの組がかかる行を持ち、帯にかからない組は 1 回比べるだけで飛ばす（三角形の番号の順は変えない）
+static constexpr int kGroup = 16;
+static_assert(kFaceW % 4 == 0, "背景は 1 行を 4 画素ずつ書く");
+static Rows s_group[(kMaxTris + kGroup - 1) / kGroup];   // 三角形が 1 つもない組は top > bottom
 static bool s_full, s_body;
 // 描いた三角形がかかる行の範囲（このフレームと前のフレーム。top > bottom なら空）と、次は画面全体を描き直す印
 static int s_top = kFaceH, s_bottom = -1, s_prev_top = kFaceH, s_prev_bottom = -1;
@@ -31,7 +36,8 @@ static float s_r[9], s_scale, s_y;
 static Vec s_light, s_half;                    // 頭の座標系での光と、反射を見る向き
 
 // ---------- 色 ----------
-static uint16_t s_ramp[RAMPS][256], s_cloth[9][32], s_face[32][32], s_body_color[256], s_flat[MATS], s_bg[256];
+static constexpr int kPad = 8;   // 表の両端に足す、端と同じ色の数。塗るときに端で切りそろえなくてよい（はみ出しは -5〜258 まで）
+static uint16_t s_ramp[RAMPS][kPad + 256 + kPad], s_cloth[9][kPad + 32 + kPad], s_face[32][1 + 32 + 1], s_body_color[256], s_flat[MATS], s_bg[256];
 static uint8_t s_dim[2][256];                  // 今の暗さでの値（0〜255 を引く）: [0] 暗くなる色、[1] 光って残る色
 
 static inline int clampi(int v, int hi) { return v < 0 ? 0 : v > hi ? hi : v; }
@@ -63,10 +69,10 @@ static void ramp(uint16_t *out, const Ramp &p) {
 // 光を当てた球の絵から、画面から見た法線の向きで色を引く。頭と電池に使う。光は画面に固定なので、明るい元の絵は 1 回だけ作る
 static constexpr int kCapSize = 32, kCaps = 4;
 static constexpr uint8_t kCapMat[kCaps] = {SKIN, IVORY, BRONZE, STEEL};
-typedef uint16_t CapRow[kCapSize];
+static constexpr int kCapStride = 64;          // 今の暗さの絵の 1 行。上下左右に 1 画素ずつ端の色を足す（塗るときの番号は -1〜32 になる）
 typedef Rgb CapRgb[kCapSize][kCapSize];
 static CapRgb *s_cap_rgb;                      // 明るい元の絵
-static CapRow *s_cap[RAMPS];                   // 今の暗さの絵 [法線の y][法線の x]。球の絵を使わない素材は nullptr
+static uint16_t *s_cap[RAMPS];                 // 今の暗さの絵の [0][0]。[法線の y * kCapStride + 法線の x]。球の絵を使わない素材は nullptr
 
 static void cap_make(CapRgb &out, int mat) {
     const float n = 1 / sqrtf(0.45f * 0.45f + 0.72f * 0.72f + 0.62f * 0.62f), lx = -0.45f * n, ly = -0.72f * n, lz = 0.62f * n;   // raster_begin と同じ光
@@ -114,22 +120,29 @@ void raster_shadow(float shadow) {
     const float k[2] = {powf(1 - shadow, 2 / 2.4f), powf(1 - 0.25f * shadow, 1 / 2.4f)};
     for (int glow = 0; glow < 2; glow++)
         for (int i = 0; i < 256; i++) s_dim[glow][i] = (uint8_t)clamp(i * k[glow] - 14.025f * (1 - k[glow]) + 0.5f, 0, 255);
-    for (int i = 0; i < RAMPS; i++) ramp(s_ramp[i], kRamps[i]);
+    for (int i = 0; i < RAMPS; i++) ramp(s_ramp[i] + kPad, kRamps[i]);
     for (int i = 0; i < 256; i++) {            // 暗くなるほど、瞳の下側が光る
         const Rgb c = ramp_at(kRamps[EYE], i);
         const float g = smooth((i - 60) / 170.0f) * (1 - k[0]);
-        s_ramp[EYE][i] = rgb(screen(s_dim[0][c.r], (int)(40 * g)), screen(s_dim[0][c.g], (int)(225 * g)), screen(s_dim[0][c.b], (int)(255 * g)));
+        s_ramp[EYE][kPad + i] = rgb(screen(s_dim[0][c.r], (int)(40 * g)), screen(s_dim[0][c.g], (int)(225 * g)), screen(s_dim[0][c.b], (int)(255 * g)));
     }
+    for (uint16_t *t : s_ramp) std::fill(t, t + kPad, t[kPad]), std::fill(t + kPad + 256, t + 2 * kPad + 256, t[kPad + 255]);
     for (int m = 0; m < kCaps; m++)
-        for (int j = 0; j < kCapSize; j++)
-            for (int i = 0; i < kCapSize; i++) {
-                const Rgb c = s_cap_rgb[m][j][i];
-                s_cap[kCapMat[m]][j][i] = dim(c.r, c.g, c.b, 0);
+        for (int j = -1; j <= kCapSize; j++)
+            for (int i = -1; i <= kCapSize; i++) {
+                const Rgb c = s_cap_rgb[m][clampi(j, kCapSize - 1)][clampi(i, kCapSize - 1)];
+                s_cap[kCapMat[m]][j * kCapStride + i] = dim(c.r, c.g, c.b, 0);
             }
     for (int c = 0; c < 9; c++)
-        for (int i = 0; i < 32; i++) s_cloth[c][i] = dim(kCloth[c][i][0], kCloth[c][i][1], kCloth[c][i][2], c >= 1 && c <= 7);
+        for (int i = -kPad; i < 32 + kPad; i++) {   // 両端に端の色を足す（明るさの番号は -7〜37 になる）
+            const uint8_t *k = kCloth[c][clampi(i, 31)];
+            s_cloth[c][kPad + i] = dim(k[0], k[1], k[2], c >= 1 && c <= 7);
+        }
     for (int y = 0; y < 32; y++)
-        for (int i = 0; i < 32; i++) s_face[y][i] = dim(kHoodFace[y][i][0], kHoodFace[y][i][1], kHoodFace[y][i][2], 0);
+        for (int i = -1; i <= 32; i++) {            // 両端に端の色を足す（明るさの番号は -1〜32 になる）
+            const uint8_t *k = kHoodFace[y][clampi(i, 31)];
+            s_face[y][1 + i] = dim(k[0], k[1], k[2], 0);
+        }
     for (int i = 0; i < kBodyColorCount; i++) {
         const uint8_t *c = kBodyColors[i];
         s_body_color[i + 1] = dim(c[0], c[1], c[2], c[3]);
@@ -142,12 +155,12 @@ void raster_init() {
     if (!s_v) {
         s_v = (Vert *)malloc(kMaxVerts * sizeof(Vert));
         s_t = (Tri *)malloc(kMaxTris * (sizeof(Tri) + sizeof(Rows)));
-        s_cap_rgb = (CapRgb *)malloc(kCaps * (sizeof(CapRgb) + kCapSize * sizeof(CapRow)));   // 元の絵の後ろに、今の暗さの絵を続けて置く
+        s_cap_rgb = (CapRgb *)malloc(kCaps * (sizeof(CapRgb) + (kCapSize + 2) * kCapStride * 2));   // 元の絵の後ろに、今の暗さの絵を続けて置く
         s_tex = (const TexPos **)malloc(kMaxVerts * sizeof *s_tex);
         if (!s_v || !s_t || !s_cap_rgb || !s_tex) abort();
         s_rows = (Rows *)(s_t + kMaxTris);
         for (int m = 0; m < kCaps; m++) {
-            s_cap[kCapMat[m]] = (CapRow *)(s_cap_rgb + kCaps) + m * kCapSize;
+            s_cap[kCapMat[m]] = (uint16_t *)(s_cap_rgb + kCaps) + (m * (kCapSize + 2) + 1) * kCapStride + 1;
             cap_make(s_cap_rgb[m], kCapMat[m]);
         }
     }
@@ -174,6 +187,7 @@ void raster_begin(const float rot[9], float scale, float y, bool body) {
     s_light = to_head(-0.45f, -0.72f, 0.62f);
     s_half = to_head(-0.45f * n, -0.72f * n, 0.62f * n + 1);
     s_nv = s_nt = s_nb = 0;
+    for (Rows &g : s_group) g = {(Row)~0u, 0};
     s_full = false;
 }
 
@@ -223,6 +237,9 @@ void raster_tri(int a, int b, int c, int mat, bool both) {
     const int kind = mat < RAMPS ? (s_cap[mat] ? K_CAP : K_SOLID) : mat == HOOD_FACE ? K_FACE : mat < kBlend ? K_CLOTH : mat == B_GLOW ? K_GLOW : K_BLEND;
     s_t[i] = {(uint16_t)a, (uint16_t)b, (uint16_t)c, (uint16_t)(kind << 8 | mat)};
     s_rows[i] = {(Row)top, (Row)bottom};
+    Rows &g = s_group[i / kGroup];
+    if (top < g.top) g.top = (Row)top;
+    if (bottom > g.bottom) g.bottom = (Row)bottom;
 }
 
 // 明るさ: 回り込む光 + 下からの照り返し + 広めのハイライト + 輪郭の光
@@ -288,7 +305,19 @@ void raster_tris(const Part &part, int base) {
 
 // ---------- 塗り ----------
 // 4×4 のベイヤー配列。RGB565 の色の段差を目立たなくする
-static const uint8_t kBayer[4][4] = {{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};
+static constexpr uint8_t kBayer[4][4] = {{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};
+// 網目の 1 行を 4 bit ずつ 2 回くり返して 32 bit に詰めたもの（half は値を半分にしたもの）。塗るときは、x 列目の値が
+// bit p から入るように回しておき、1 画素ごとに rot4 で 4 bit 回す。表を引かず、& 1 つで取り出せる
+static constexpr uint32_t bay_pack(int y, bool half) {
+    uint32_t w = 0;
+    for (int i = 0; i < 8; i++) w |= (uint32_t)(kBayer[y][i & 3] >> half) << 4 * i;
+    return w;
+}
+static constexpr uint32_t kBayPack[2][4] = {{bay_pack(0, 0), bay_pack(1, 0), bay_pack(2, 0), bay_pack(3, 0)},
+                                            {bay_pack(0, 1), bay_pack(1, 1), bay_pack(2, 1), bay_pack(3, 1)}};
+static inline uint32_t rotr(uint32_t w, int n) { return n ? w >> n | w << (32 - n) : w; }
+static inline uint32_t rot4(uint32_t w) { return w >> 4 | w << 28; }
+static inline uint32_t bay_word(int y, int x, int p, bool half = false) { return rotr(kBayPack[half][y & 3], (4 * (x & 3) - p) & 31); }
 
 static inline uint16_t blend(uint32_t d, uint32_t s, uint32_t a) {   // a は 0〜32
     d = (d | d << 16) & 0x07E0F81F, s = (s | s << 16) & 0x07E0F81F, d = (d + (((s - d) * a) >> 5)) & 0x07E0F81F;
@@ -334,8 +363,8 @@ template <int K> [[gnu::noinline]] static void fill(const Tri &t, Rows rows, int
     // 辺の x（1/32 画素の 2^14 倍。切り上げの分を先に足しておく）。行の中心は 32 * y + 16。長い辺（a→c）と、b で折れる短い辺を、左と右に分けて持つ
     const int sl = cx * 16384 / cy, sab = by > 0 ? bx * 16384 / by : 0, sbc = c.y > b.y ? (c.x - b.x) * 16384 / (c.y - b.y) : 0, yb = (b.y + 15) >> 5;   // yb は、b から下の最初の行
     const uint32_t up = (16 << 14) - 1, ebc = b.x * 16384 + (uint32_t)(yb * 32 + 16 - b.y) * sbc + up;
-    [[maybe_unused]] const uint16_t *const table = s_ramp[K == K_SOLID ? mat : 0], flat = s_flat[mat];
-    [[maybe_unused]] const CapRow *const ball = s_cap[K == K_CAP ? mat : 0];
+    [[maybe_unused]] const uint16_t *const table = s_ramp[K == K_SOLID ? mat : 0] + kPad, flat = s_flat[mat];
+    [[maybe_unused]] const uint16_t *const ball = s_cap[K == K_CAP ? mat : 0];
     [[maybe_unused]] const uint8_t *const tex = mat == SHELL ? kTexShell : kTexRim;
     [[maybe_unused]] const int last_row = (mat == SHELL ? kShellH : kRimH) - 1;
     uint32_t el = a.x * 16384 + (uint32_t)(top * 32 + 16 - a.y) * sl + up, dl = sl * 32u, w2;
@@ -349,44 +378,46 @@ template <int K> [[gnu::noinline]] static void fill(const Tri &t, Rows rows, int
         int32_t z = at[0] + xl * (uint32_t)dz, u = at[1] + xl * (uint32_t)du;
         [[maybe_unused]] int32_t s = at[2] + xl * (uint32_t)ds, v = at[3] + xl * (uint32_t)dv;
         for (int k = 0; k < values; k++) at[k] += down[k];
-        const uint8_t *bay = kBayer[y & 3];
+        // 網目。値は K_CAP は bit 12 から、K_GLOW は bit 15 から、K_SOLID と K_CLOTH は半分の値を bit 0 から、K_FACE は bit 0 から
+        uint32_t bw = bay_word(y, xl, K == K_CAP ? 12 : K == K_GLOW ? 15 : 0, K == K_SOLID || K == K_CLOTH);
         if constexpr (K == K_SOLID) {
-            for (int x = xl; x < xr; x++, z += dz, u += du) {
-                int16_t zz = (int16_t)(z >> 9);   // 1/32 画素
+            for (int x = xl; x < xr; x++, z += dz, u += du, bw = rot4(bw)) {
+                const int zz = z >> 9;   // 1/32 画素。頂点の z は 16 bit で、手が一番近くても 2 万ほどなので、16 bit に直さなくてよい
                 if (zz < zp[x]) continue;
                 zp[x] = zz;
-                row[x] = table[clampi((u >> 16) + (bay[x & 3] >> 1) - 4, 255)];
+                row[x] = table[(u >> 16) + (int)(bw & 15) - 4];
             }
         } else if constexpr (K == K_CAP) {
-            for (int x = xl; x < xr; x++, z += dz, u += du, s += ds) {
-                int16_t zz = (int16_t)(z >> 9);
+            for (int x = xl; x < xr; x++, z += dz, u += du, s += ds, bw = rot4(bw)) {
+                const int zz = z >> 9;
                 if (zz < zp[x]) continue;
                 zp[x] = zz;
-                int d = bay[x & 3] << 12;      // 球の絵の画素の境目を、網目でぼかす
-                row[x] = ball[clampi((s + 0xF000 - d) >> 16, kCapSize - 1)][clampi((u + d) >> 16, kCapSize - 1)];
+                const int d = bw & 0xF000;   // 球の絵の画素の境目を、網目でぼかす
+                row[x] = ball[((s + 0xF000 - d) >> 16) * kCapStride + ((u + d) >> 16)];
             }
         } else if constexpr (K == K_GLOW) {    // 広い光は、濃さの段が見えないように網目でぼかす
-            for (int x = xl; x < xr; x++, z += dz, u += du)
-                if ((int16_t)(z >> 9) >= zp[x]) row[x] = blend(row[x], flat, clampi((u + (bay[x & 3] << 15)) >> 19, 32));
+            for (int x = xl; x < xr; x++, z += dz, u += du, bw = rot4(bw))
+                if ((z >> 9) >= zp[x]) row[x] = blend(row[x], flat, clampi((u + (int)(bw & 0x78000)) >> 19, 32));
         } else if constexpr (K == K_BLEND) {   // 縁のぼかしとほお。z は比べるだけで書かない
             for (int x = xl; x < xr; x++, z += dz, u += du)
-                if ((int16_t)(z >> 9) >= zp[x]) row[x] = blend(row[x], flat, clampi(u >> 19, 32));
+                if ((z >> 9) >= zp[x]) row[x] = blend(row[x], flat, clampi(u >> 19, 32));
         } else if constexpr (K == K_FACE) {
-            for (int x = xl; x < xr; x++, z += dz, u += du, s += ds) {
-                int16_t zz = (int16_t)(z >> 9);
+            for (int x = xl; x < xr; x++, z += dz, u += du, s += ds, bw = rot4(bw)) {
+                const int zz = z >> 9;
                 if (zz < zp[x]) continue;
                 zp[x] = zz;
-                int d = bay[x & 3];            // 高さの段の境目も、網目でぼかす
-                row[x] = s_face[clampi((s + (d << 12)) >> 16, 31)][clampi((u >> 16) + (d >> 1) - 4, 255) >> 3];
+                const int d = bw & 15;         // 高さの段の境目も、網目でぼかす
+                // 高さの段は、頂点の値（p_head_hood の s が 131〜1917）から 2〜30 に収まる
+                row[x] = s_face[(s + (d << 12)) >> 16][1 + (((u >> 16) + (d >> 1) - 4) >> 3)];
             }
         } else {
-            for (int x = xl; x < xr; x++, z += dz, u += du, s += ds, v += dv) {
-                int16_t zz = (int16_t)(z >> 9);
+            for (int x = xl; x < xr; x++, z += dz, u += du, s += ds, v += dv, bw = rot4(bw)) {
+                const int zz = z >> 9;
                 if (zz < zp[x]) continue;
                 zp[x] = zz;
                 int texel = tex[clampi(v >> 16, last_row) * kTexW + clampi(s >> 16, kTexW - 1)];
-                int light = (u >> 16) + (bay[x & 3] >> 1) - 4 + ((texel & 15) - 8) * 6;   // 6 は export_face.py の DELTA
-                row[x] = s_cloth[texel >> 4][clampi(light, 255) >> 3];
+                int light = (u >> 16) + (int)(bw & 15) - 4 + ((texel & 15) - 8) * 6;   // 6 は export_face.py の DELTA
+                row[x] = s_cloth[texel >> 4][kPad + (light >> 3)];
             }
         }
     }
@@ -397,19 +428,28 @@ void face3d_band(int y0, int rows, uint16_t *px) {
     const int y1 = y0 + rows;
     for (int y = y0; y < y1; y++) {
         uint16_t *row = px + (y - y0) * kFaceW;
-        for (int x = 0; x < 4; x++) row[x] = s_bg[clampi(y * 240 / kFaceH + (kBayer[y & 3][x] >> 1), 255)];   // 240 行ぶんのグラデーションを画面の高さに伸ばす
-        for (int n = 4; n < kFaceW; n *= 2)   // 4 画素の繰り返しなので、あとは写すだけ
-            memcpy(row + n, row, (n * 2 < kFaceW ? n : kFaceW - n) * 2);
+        uint16_t c[4];   // 240 行ぶんのグラデーションを画面の高さに伸ばす。4 画素の繰り返しなので、2 画素ずつ 32 bit で書く
+        for (int x = 0; x < 4; x++) c[x] = s_bg[clampi(y * 240 / kFaceH + (kBayer[y & 3][x] >> 1), 255)];
+        typedef uint32_t __attribute__((may_alias)) Pair;
+        Pair *const out = (Pair *)row, w0 = c[0] | (uint32_t)c[1] << 16, w1 = c[2] | (uint32_t)c[3] << 16;
+        for (int x = 0; x < kFaceW / 2; x += 2) out[x] = w0, out[x + 1] = w1;
         if (!s_body || y < kBodyTop || y >= kBodyTop + kBodyRows) continue;
         const Span span = kBodySpans[y - kBodyTop];   // 頭はいつも肩と胸より手前
         const uint8_t *src = kBodyPixels + span.at;
         for (int x = 0; x < span.n; x++) row[span.x + x] = s_body_color[src[x]];
     }
     memset(s_z, 0x80, rows * kFaceW * sizeof s_z[0]);   // 一番奥（-32640）
-    for (int i = 0; i < s_nt; i++)
-        if (s_rows[i].bottom >= y0 && s_rows[i].top < y1) kFill[s_t[i].mat >> 8](s_t[i], s_rows[i], y0, y1, px);
-    for (int i = kMaxTris - 1; i >= kMaxTris - s_nb; i--)
-        if (s_rows[i].bottom >= y0 && s_rows[i].top < y1) kFill[s_t[i].mat >> 8](s_t[i], s_rows[i], y0, y1, px);
+    const Rows *const rw = s_rows;   // 塗る関数を呼んでも変わらないので、手元に置いて読み直さない
+    const Tri *const tr = s_t;
+    auto hit = [&](const Rows &r) { return r.bottom >= y0 && r.top < y1; };
+    for (int g = 0, n = s_nt; g * kGroup < n; g++)
+        if (hit(s_group[g]))
+            for (int i = g * kGroup, e = std::min(n, i + kGroup); i < e; i++)
+                if (hit(rw[i])) kFill[tr[i].mat >> 8](tr[i], rw[i], y0, y1, px);
+    for (int g = (kMaxTris - 1) / kGroup, end = kMaxTris - s_nb; (g + 1) * kGroup > end; g--)   // 半透明は後ろから入れてある
+        if (hit(s_group[g]))
+            for (int i = std::min(kMaxTris, g * kGroup + kGroup) - 1, e = std::max(end, g * kGroup); i >= e; i--)
+                if (hit(rw[i])) kFill[tr[i].mat >> 8](tr[i], rw[i], y0, y1, px);
 }
 
 void face3d_changed_rows(int *y0, int *y1) {

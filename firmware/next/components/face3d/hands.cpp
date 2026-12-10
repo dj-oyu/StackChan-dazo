@@ -210,14 +210,20 @@ void draw_hand(const HandPose &h, int side, float head_yaw, float head_pitch, fl
     }
 
     // 手首の輪（金）。手の骨（動かない）に乗る。輪をまわる向き φ、管をまわる向き θ: (θ, φ) の順の三角形が外向き
+    // 輪の角度の cos と sin は毎回同じなので初めの 1 回だけ求める（ESP32-S31 では π/4 を超える角の sinf が double の計算になり遅い）
+    static float cs[kCuffSegs + kCuffSides][2];
+    for (int k = cs[0][0] ? kCuffSegs + kCuffSides : 0; k < kCuffSegs + kCuffSides; k++) {
+        const float a = k < kCuffSegs ? 2 * kPi * k / kCuffSegs : 2 * kPi * (k - kCuffSegs) / kCuffSides;
+        cs[k][0] = cosf(a), cs[k][1] = sinf(a);
+    }
     int ring[kCuffSegs][kCuffSides];
     const Vec c = vec3(kCuffCentre);
     for (int i = 0; i < kCuffSegs; i++) {
-        const float ph = 2 * kPi * i / kCuffSegs, cp = cosf(ph), sp = sinf(ph);
+        const float cp = cs[i][0], sp = cs[i][1];
         const Vec d = unit({cp * kCuffRadius[1], 0, sp * kCuffRadius[0]});   // だ円の外向き
         const Vec mid = {c.x + cp * kCuffRadius[0], c.y, c.z + sp * kCuffRadius[1]};
         for (int j = 0; j < kCuffSides; j++) {
-            const float th = 2 * kPi * j / kCuffSides, ca = cosf(th), sa = sinf(th);
+            const float ca = cs[kCuffSegs + j][0], sa = cs[kCuffSegs + j][1];
             const Vec n = {d.x * ca, sa, d.z * ca};
             const Vec p = {mid.x + n.x * kCuffTube, mid.y + n.y * kCuffTube, mid.z + n.z * kCuffTube};
             const Vec q = twist(p), m = twist(n);

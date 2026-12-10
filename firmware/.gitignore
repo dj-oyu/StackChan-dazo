@@ -109,3 +109,6 @@ test/mu_suite/build_*/
 test/mu_suite/managed_components/
 test/mu_suite/dependencies.lock
 test/mu_suite/results/
+test/clock/build_*/
+test/clock/build_*.log
+test/clock/results/
