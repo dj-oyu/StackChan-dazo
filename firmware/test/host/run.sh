@@ -44,8 +44,10 @@ jscan="$next/components/jscan"
 [ -f "$cjson/cJSON.c" ] || { echo "cJSON がない。先に python fetch_repos.py test/cjson で取ってくる"; exit 1; }
 (zig cc -O1 -I"$cjson" -c "$cjson/cJSON.c" -o "$out/cjson.o" &&
  for c in jscan jscan_cls; do zig cc -std=c11 -O1 -I"$jscan/include" -c "$jscan/$c.c" -o "$out/c_$c.o" || exit 1; done &&
- zig c++ -std=c++17 -O1 -g -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-trap=undefined -I"$next/main/brain" -I"$core/include" -I"$cjson" -I"$jscan/include" \
-   "$next/main/brain/chat.cpp" "$here/chat_test.cpp" "$out/cjson.o" "$out/c_jscan.o" "$out/c_jscan_cls.o" -o "$out/chat_test.exe" && "$out/chat_test.exe") >"$log/chat.txt" 2>&1 &
+ zig cc -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-trap=undefined -I"$core/include" -I"$jscan/include" -I"$next/components/zclaw/include" \
+   -c "$next/components/zclaw/zc_json.c" -o "$out/zc_json.o" &&
+ zig c++ -std=c++17 -O1 -g -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-trap=undefined -I"$next/components/zclaw/include" -I"$core/include" -I"$cjson" -I"$jscan/include" \
+   "$here/chat_test.cpp" "$out/zc_json.o" "$out/cjson.o" "$out/c_jscan.o" "$out/c_jscan_cls.o" -o "$out/chat_test.exe" && "$out/chat_test.exe") >"$log/chat.txt" 2>&1 &
 pids+=("$!:chat")
 
 # JSON の読み書き（jscan）。素直な構文解析と cJSON を答え合わせの相手にする（docs/jscan-spec.md の 8 章）

@@ -1,5 +1,5 @@
-// Claude との会話（next/main/brain/chat.cpp）のテスト。通信はせず、送る JSON と、返ってきた JSON の扱いを確かめる
-#include "chat.h"
+// Claude との会話（next/components/zclaw/zc_json.c）のテスト。通信はせず、送る JSON と、返ってきた JSON の扱いを確かめる
+#include "zc_json.h"
 #include <stdio.h>
 #include <string.h>
 #include <string>
@@ -15,11 +15,11 @@ static const char *motion_name(int i) {
 // 会話の置き場と、返事の置き場。どちらも 16 バイトに揃える（jscan の 4.7）
 alignas(16) static char s_buf[256 * 1024], s_body[64 * 1024], s_text[4096];
 static void init(Chat &c, size_t cap = sizeof s_buf, size_t text_cap = sizeof s_text) {
-    chat_init(c, motion_name, "test-model", s_buf, cap, s_text, text_cap);
+    chat_init(&c, motion_name, "test-model", s_buf, cap, s_text, text_cap);
 }
 // 送るもの。毎回 cJSON で読めることも確かめる（足りなければ空）
 static std::string request(Chat &c) {
-    const char *s = chat_request(c);
+    const char *s = chat_request(&c);
     if (!s) return "";
     cJSON *j = cJSON_Parse(s);
     CHECK(j != nullptr);
@@ -31,7 +31,7 @@ static sc_llm_kind_t accept(Chat &c, int status, const char *body) {
     size_t n = strlen(body);
     memset(s_body, '"', sizeof s_body);
     memcpy(s_body, body, n);
-    return chat_accept(c, status, s_body, n);
+    return chat_accept(&c, status, s_body, n);
 }
 static bool has(const std::string &s, const char *part) { return s.find(part) != std::string::npos; }
 static int count(const std::string &s, const char *part) {
@@ -57,7 +57,7 @@ int main() {
     {
         Chat c;
         init(c);
-        chat_begin(c, "首を振って \"ね\"", true);
+        chat_begin(&c, "首を振って \"ね\"", true);
         std::string r = request(c);
         cJSON *j = cJSON_Parse(r.c_str());
         CHECK(j && strcmp(cJSON_GetObjectItem(j, "model")->valuestring, "test-model") == 0);
@@ -74,7 +74,7 @@ int main() {
         std::string prefix = r.substr(0, r.rfind(']'));
         CHECK(accept(c, 200, TOOL) == SC_R_TOOLS);
         CHECK(c.calls == 1 && c.call[0].tool == CHAT_MOTION && c.call[0].value == 1);
-        chat_result(c, 0, SC_TOK, "動いた");
+        chat_result(&c, 0, SC_TOK, "動いた");
         r = request(c);
         CHECK(r.compare(0, prefix.size(), prefix) == 0);
         // 文字のまま写すので、ブロックの間の改行も残る（JSON としては同じ）
@@ -85,14 +85,14 @@ int main() {
 
         // 次のターンは前の続き。失敗したターンは丸ごと消え、前の会話はそのまま残る
         std::string before = request(c);
-        chat_begin(c, "もう一度", false);
+        chat_begin(&c, "もう一度", false);
         CHECK(accept(c, 200, TOOL) == SC_R_TOOLS);
-        chat_result(c, 0, SC_TBUSY, "今はできない");
+        chat_result(&c, 0, SC_TBUSY, "今はできない");
         CHECK(has(request(c), "\"content\":\"今はできない\",\"is_error\":true"));
-        chat_rollback(c);
+        chat_rollback(&c);
         CHECK(request(c) == before);
         // 忘れるときは、途中を残さず全部忘れる
-        chat_begin(c, "はじめまして", true);
+        chat_begin(&c, "はじめまして", true);
         r = request(c);
         CHECK(!has(r, "首を振って") && !has(r, "thinking") && count(r, "\"role\"") == 1);
     }
@@ -100,13 +100,13 @@ int main() {
     {
         Chat c;
         init(c);
-        chat_begin(c, "x", true);
+        chat_begin(&c, "x", true);
         CHECK(accept(c, 200, R"({"stop_reason":"tool_use","content":[
             {"type":"tool_use","id":"a","name":"robot_motion","input":{"motion":"nod"}},
             {"type":"tool_use","id":"b","name":"robot_motion","input":{"motion":"shake"}}]})") == SC_R_TOOLS);
         CHECK(c.calls == 2);
-        chat_result(c, 0, SC_TOK, "1");
-        chat_result(c, 1, SC_TOK, "2");
+        chat_result(&c, 0, SC_TOK, "1");
+        chat_result(&c, 1, SC_TOK, "2");
         std::string r = request(c);
         CHECK(count(r, "\"role\":\"user\"") == 2 && has(r, "\"tool_use_id\":\"a\"") && has(r, "\"tool_use_id\":\"b\""));
         std::string before = request(c);
@@ -120,32 +120,32 @@ int main() {
     {
         Chat c;
         init(c);
-        chat_begin(c, "x", true);
+        chat_begin(&c, "x", true);
         CHECK(accept(c, 200, tool("self_destruct", "{}").c_str()) == SC_R_TOOLS && c.call[0].tool == CHAT_UNKNOWN);
         const char *BAD[] = {"{}", R"({"motion":"backflip"})", R"({"motion":3})", "[]"};
         for (const char *in : BAD) {
-            chat_begin(c, "x", true);
+            chat_begin(&c, "x", true);
             CHECK(accept(c, 200, tool("robot_motion", in).c_str()) == SC_R_TOOLS && c.call[0].tool == CHAT_MOTION && c.call[0].value < 0);
         }
         // 着替え。番号は仕様の Outfit の順。動きの名前や、ほかの引数では着替えない
-        chat_begin(c, "x", true);
+        chat_begin(&c, "x", true);
         CHECK(accept(c, 200, tool("robot_outfit", R"({"outfit":"hacker"})").c_str()) == SC_R_TOOLS);
         CHECK(c.call[0].tool == CHAT_OUTFIT && c.call[0].value == SC_HACKER);
-        chat_begin(c, "x", true);
+        chat_begin(&c, "x", true);
         CHECK(accept(c, 200, tool("robot_outfit", R"({"outfit":"normal"})").c_str()) == SC_R_TOOLS && c.call[0].value == SC_BARE);
         for (const char *in : {"{}", R"({"outfit":"nod"})", R"({"motion":"hacker"})", R"({"outfit":1})"}) {
-            chat_begin(c, "x", true);
+            chat_begin(&c, "x", true);
             CHECK(accept(c, 200, tool("robot_outfit", in).c_str()) == SC_R_TOOLS && c.call[0].tool == CHAT_OUTFIT && c.call[0].value < 0);
         }
         // 返事は読み上げるので、喋るツールは渡さない
-        chat_begin(c, "x", true);
+        chat_begin(&c, "x", true);
         CHECK(!has(request(c), "robot_speak") && has(request(c), "読み上げ"));
     }
     // stop_reason を見てから中身を使う。断り・打ち切り・空・壊れた JSON では、ツールを動かさず、会話にも残さない
     {
         Chat c;
         init(c);
-        chat_begin(c, "x", true);
+        chat_begin(&c, "x", true);
         std::string before = request(c);
         CHECK(accept(c, 200, R"({"stop_reason":"refusal","content":[]})") == SC_R_ERR_FATAL && c.refused);
         std::string cut = TOOL;
@@ -163,7 +163,7 @@ int main() {
     {
         Chat c;
         init(c);
-        chat_begin(c, "今日のニュースは https://example.com/a", true);
+        chat_begin(&c, "今日のニュースは https://example.com/a", true);
         std::string r = request(c);
         CHECK(has(r, R"({"type":"web_search_20260318","name":"web_search","max_uses":3,"response_inclusion":"excluded"})"));
         CHECK(has(r, R"({"type":"web_fetch_20260318","name":"web_fetch","max_uses":2,"max_content_tokens":16000,"response_inclusion":"excluded"})"));
@@ -191,7 +191,7 @@ int main() {
         // コンテナの番号は、止まったターンの間だけ使う
         CHECK(accept(c, 200, R"({"container":{"id":"cont_2"},"stop_reason":"pause_turn","content":[{"type":"text","text":"a"}]})") == SC_R_PAUSED);
         CHECK(has(request(c), "\"container\":\"cont_2\""));
-        chat_begin(c, "次", false);
+        chat_begin(&c, "次", false);
         CHECK(!has(request(c), "\"container\""));
         CHECK(accept(c, 200, R"({"container":{"id":"cont_3"},"stop_reason":"end_turn","content":[{"type":"text","text":"a"}]})") == SC_R_TEXT);
         CHECK(!has(request(c), "\"container\""));
@@ -200,34 +200,34 @@ int main() {
     {
         Chat c;
         init(c);
-        chat_begin(c, "x", true);
+        chat_begin(&c, "x", true);
         size_t head = request(c).size();
         Chat d;
         init(d, (head + 400 + 15) & ~(size_t)15);
-        chat_begin(d, "x", true);
+        chat_begin(&d, "x", true);
         std::string small = R"({"stop_reason":"end_turn","content":[{"type":"text","text":"small"}]})";
         std::string big = R"({"stop_reason":"end_turn","content":[{"type":"text","text":")" + std::string(150, 'z') + R"("}]})";
         CHECK(accept(d, 200, small.c_str()) == SC_R_TEXT);
-        chat_begin(d, "2", false);
+        chat_begin(&d, "2", false);
         CHECK(has(request(d), "small"));
         CHECK(accept(d, 200, big.c_str()) == SC_R_TEXT);
-        chat_begin(d, "3", false);
+        chat_begin(&d, "3", false);
         CHECK(!has(request(d), "small") && !has(request(d), "zzz") && count(request(d), "\"role\"") == 1);
     }
     // 置き場が足りないとき: 送るものは作らず（nullptr）、ターンを消せば前の会話に戻る。足せない返事は受け取らない
     {
         Chat c;
         init(c);
-        chat_begin(c, "x", true);
+        chat_begin(&c, "x", true);
         size_t base = request(c).size();
         Chat d;
         init(d, (base + 64 + 15) & ~(size_t)15);
-        chat_begin(d, "x", true);
+        chat_begin(&d, "x", true);
         std::string before = request(d);
         CHECK(!before.empty());
-        chat_begin(d, std::string(200, 'y').c_str(), false);
-        CHECK(chat_request(d) == nullptr);
-        chat_rollback(d);
+        chat_begin(&d, std::string(200, 'y').c_str(), false);
+        CHECK(chat_request(&d) == nullptr);
+        chat_rollback(&d);
         CHECK(request(d) == before);
         std::string big = R"({"stop_reason":"end_turn","content":[{"type":"text","text":")" + std::string(100, 'z') + R"("}]})";
         CHECK(accept(d, 200, big.c_str()) == SC_R_ERR_PARSE);
@@ -237,15 +237,15 @@ int main() {
     {
         Chat c;
         init(c, sizeof s_buf, 8);
-        chat_begin(c, "x", true);
+        chat_begin(&c, "x", true);
         CHECK(accept(c, 200, TEXT) == SC_R_TEXT && strcmp(c.text, "こん") == 0);
         CHECK(has(request(c), R"({"type":"text","text":"こん"},{"type":"text","text":"にちは"})"));
         init(c);
-        chat_begin(c, "x", true);
+        chat_begin(&c, "x", true);
         CHECK(accept(c, 200, R"({"stop_reason":"end_turn","content":[{"type":"text","text":"a\"b\nあ"}]})") == SC_R_TEXT);
         CHECK(strcmp(c.text, "a\"b\nあ") == 0 && has(request(c), R"("text":"a\"b\nあ")"));
         // キーの順番が違っても、空白があっても読む。stop_reason は content の後ろにあってもよい
-        chat_begin(c, "x", true);
+        chat_begin(&c, "x", true);
         CHECK(accept(c, 200, "{ \"content\" : [ {\"text\":\"b\", \"type\":\"text\"} ] , \"stop_reason\":\"end_turn\" }") == SC_R_TEXT);
         CHECK(strcmp(c.text, "b") == 0);
     }
@@ -253,7 +253,7 @@ int main() {
     {
         Chat c;
         init(c);
-        chat_begin(c, "x", true);
+        chat_begin(&c, "x", true);
         for (int s : {-1, 408, 429, 500, 503, 529}) CHECK(accept(c, s, "") == SC_R_ERR_RETRYABLE);
         for (int s : {400, 401, 402, 403, 404, 413}) CHECK(accept(c, s, "") == SC_R_ERR_FATAL);
         CHECK(accept(c, 429, R"({"error":{"details":{"error_code":"enforced_spend_limit_reached"}}})") == SC_R_ERR_FATAL);
