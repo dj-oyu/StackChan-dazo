@@ -3,7 +3,8 @@
 #include "robot/robot.h"
 #include "voice/voice.h"
 
-static sc_world_t s_w;
+#include "esp_attr.h"
+EXT_RAM_BSS_ATTR static sc_world_t s_w;   // 内蔵 RAM はマイクと通信に回す
 static sc_res_t s_on;  // 今つけている資源（起動したときは全部切れている）
 static int s_owner[SC_CH_COUNT] = {SC_NO_OWNER, SC_NO_OWNER};
 static_assert(ROBOT_HEAD == (int)SC_CH_HEAD && ROBOT_FACE == (int)SC_CH_FACE, "RobotPart は Channel と同じ並び");

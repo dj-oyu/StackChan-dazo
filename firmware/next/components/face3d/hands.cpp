@@ -5,6 +5,11 @@
 #include "hands.h"
 #include "hand_model.h"
 #include <math.h>
+#ifdef ESP_PLATFORM
+#include "esp_attr.h"
+#else
+#define EXT_RAM_BSS_ATTR   // PC のテスト
+#endif
 
 namespace {
 
@@ -177,7 +182,7 @@ void draw_hand(const HandPose &h, int side, float head_yaw, float head_pitch, fl
     }
 
     // 点: 親指の付け根のふくらみを足してから、骨に乗せて動かす
-    static Vec pos[kVerts], nrm[kVerts];
+    EXT_RAM_BSS_ATTR static Vec pos[kVerts], nrm[kVerts];   // 内蔵 RAM はマイクと通信に回す
     for (int v = 0; v < kVerts; v++) {
         const int b = kVertBone[v];
         const Vec p = {kRest[v][0] + kSwell[v][0] * swell, kRest[v][1] + kSwell[v][1] * swell, kRest[v][2] + kSwell[v][2] * swell};
@@ -193,7 +198,7 @@ void draw_hand(const HandPose &h, int side, float head_yaw, float head_pitch, fl
         for (int i = 0; i < n; i++) nrm[ix[i]] = add(nrm[ix[i]], fn);
     }
     // 画面へ（左の手は x を返して鏡に。面の向きも逆になるので、三角形の順を逆に）
-    static int id[kVerts];
+    EXT_RAM_BSS_ATTR static int id[kVerts];
     for (int v = 0; v < kVerts; v++) {
         const Vec q = twist(pos[v]), m = twist(unit(nrm[v]));
         const Vec p = mul(hand, {q.x * mx, q.y, q.z});

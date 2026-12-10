@@ -1,4 +1,5 @@
 // ログ画面。上の段にボタン、下に折り返した行を 7 つ。いちばん新しい行が、いちばん下
+#include "esp_attr.h"
 #include "apps/log.h"
 #include "apps/touch.h"
 #include "apps/ui.h"
@@ -6,7 +7,7 @@
 static constexpr int kRows = 7, kPad = 6, kTextW = kScreenW - 2 * kPad, kRowsTop = kScreenH - kRows * kLineH;
 static constexpr int kWraps = 24;   // 1 行（kLogLine バイト）を折り返した数より多い
 
-static char s_text[kRows + 1][kLogLine];   // 見えている行の写し（描いている途中で消えないように）
+EXT_RAM_BSS_ATTR static char s_text[kRows + 1][kLogLine];   // 見えている行の写し（描いている途中で消えないように）
 static struct { const char *from, *to; char level; } s_row[kRows];
 static const sc_world_t *s_w;
 static uint32_t s_end;   // 見ている範囲の終わり。さかのぼっている間は動かさないので、新しい行が来てもずれない

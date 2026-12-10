@@ -8,6 +8,11 @@
 #include "rain.h"
 #include "jsample.h"
 #include <string.h>
+#ifdef ESP_PLATFORM
+#include "esp_attr.h"
+#else
+#define EXT_RAM_BSS_ATTR   // PC のテスト
+#endif
 
 static constexpr int kRainSteps = 12;          // 1 秒に動かす回数
 static constexpr int kFadeSteps = 10;          // 出る・消えるまでの回数（約 0.8 秒）
@@ -139,14 +144,15 @@ enum { B_WORD, B_SNAKE, B_CAMEL, B_STR, B_DOT, B_EQ, B_ARGS, B_CURSOR };   // �
 struct Span { int16_t x0; uint8_t w, info, form, seed; };   // 今のマスの行の、板の塊: 左端、幅、明るさと役、形、欠けの種
 struct Chunk { int8_t top; uint8_t n, first, typed, open, idle, frac, speed, c0, id, added, big, w, most; uint8_t line[kLines][kRuns + 1]; };   // line[][0] は並びの数
 bool g_rain_on;
-static Col s_col[kRainCols], s_front[kFront];
-static Chunk s_chunk[kChunks];
-static uint16_t s_ring[kRainCols][kRing], s_fring[kFront][kRingF], s_queue[kQueue], s_source[kSource];
+// 内蔵 RAM はマイクと通信に回す（PSRAM でも描く時間は変わらない）
+EXT_RAM_BSS_ATTR static Col s_col[kRainCols], s_front[kFront];
+EXT_RAM_BSS_ATTR static Chunk s_chunk[kChunks];
+EXT_RAM_BSS_ATTR static uint16_t s_ring[kRainCols][kRing], s_fring[kFront][kRingF], s_queue[kQueue], s_source[kSource];
 static uint32_t s_shape[kRainCols], s_fshape[kFront];   // 今のマスの行の、列ごとの字の形と
 static uint8_t s_info[kRainCols], s_finfo[kFront];      // 明るさ（下の 3 ビット）と役
 static uint8_t s_seen[kRainCols], s_seen_n, s_fn;       // 見えるマスの列の番号（手前は s_fx の場所に s_fn 個）
 static int16_t s_fx[kFront], s_focc[kChunks][2];        // 手前の字の左端と、手前の板の [左, 右)
-static Span s_span[2][kChunks * (kRuns + 1)];           // 今のマスの行の、板の語の棒（奥・手前）
+EXT_RAM_BSS_ATTR static Span s_span[2][kChunks * (kRuns + 1)];           // 今のマスの行の、板の語の棒（奥・手前）
 static int s_span_n[2], s_focc_n;
 static uint8_t s_vig[kRainRows][6];             // 行ごとに、明るさの上限が 1・2・3 になる列の範囲 [左, 右) を 3 組（頭のまわりを暗くする）
 static uint32_t s_dirty[(kRainRows + 31) / 32]; // 前に聞いてから、見え方の変わりうるマスの行

@@ -1,5 +1,10 @@
 #include "zc_json.h"
 #include <string.h>
+#ifdef ESP_PLATFORM
+#include "esp_attr.h"
+#else
+#define EXT_RAM_BSS_ATTR   // PC のテスト
+#endif
 
 enum { kMaxTokens = 8192 };   // 考える分も含む
 static const char *MOTION = "robot_motion", *OUTFIT = "robot_outfit";
@@ -39,7 +44,7 @@ static const char *SYSTEM =
 
 
 // 返事の一番外と、content の中の 1 つから引くキー（Bitap の表。最初に 1 回だけ作る）
-static js_keys s_top, s_block;
+EXT_RAM_BSS_ATTR static js_keys s_top, s_block;
 enum { B_TYPE, B_ID, B_NAME, B_INPUT, B_TEXT };
 enum { T_STOP, T_CONTENT, T_CONTAINER };
 

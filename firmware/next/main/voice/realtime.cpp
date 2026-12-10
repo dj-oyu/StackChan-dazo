@@ -224,8 +224,8 @@ static bool pump(esp_tls_t *tls, Talk &t) {
 
 // 聞いている間: 20 ms 分を読んで 8 kHz の μ-law にし、100 ms たまったら送る。send でなければ読み捨てる（半二重。たまった古い音を後で送らない）
 static bool send_mic(esp_tls_t *tls, RtDown &down, size_t &have, bool send) {
-    static int16_t pcm[kFrame], half[kFrame / 2];
-    static uint8_t out[kSend + kFrame / 2];
+    EXT_RAM_BSS_ATTR static int16_t pcm[kFrame], half[kFrame / 2];
+    EXT_RAM_BSS_ATTR static uint8_t out[kSend + kFrame / 2];
     int n = devices_mic_read(pcm, kFrame) & ~1;
     if (!send) { have = 0; return true; }
     int m = rt_down(down, pcm, n, half);
