@@ -70,6 +70,30 @@ zc="$next/components/zclaw"
    "$here/tg_test.cpp" "$out/tg_json.o" "$out/t_cjson.o" "$out/t_jscan.o" "$out/t_jscan_cls.o" -o "$out/tg_test.exe" && "$out/tg_test.exe") >"$log/tg.txt" 2>&1 &
 pids+=("$!:tg")
 
+# にせの cJSON（next/components/zclaw/cJSON.h。zclaw のソースにだけ見せる）。同じテストを本物の cJSON とにせものでビルドし、
+# それぞれが書き出した結果をバイトまで比べる。にせものだけの決まり（置き場が足りないとき・根の数）は、にせもののビルドが自分で確かめる
+kflags="-std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-trap=undefined"
+(zig cc -O1 -I"$cjson" -c "$cjson/cJSON.c" -o "$out/k_cjson.o" &&
+ for c in jscan jscan_cls; do zig cc -std=c11 -O1 -I"$jscan/include" -c "$jscan/$c.c" -o "$out/k_$c.o" || exit 1; done &&
+ zig cc $kflags -I"$jscan/include" -I"$zc" -c "$zc/zc_cjson.c" -o "$out/k_zc_cjson.o" &&
+ zig cc $kflags -I"$cjson" "$here/cjson_test.c" "$out/k_cjson.o" -o "$out/cjson_real.exe" &&
+ zig cc $kflags -I"$zc" "$here/cjson_test.c" "$out/k_zc_cjson.o" "$out/k_jscan.o" "$out/k_jscan_cls.o" -o "$out/cjson_fake.exe" &&
+ "$out/cjson_real.exe" >"$out/cjson_real.txt" && "$out/cjson_fake.exe" >"$out/cjson_fake.txt" &&
+ { cmp "$out/cjson_real.txt" "$out/cjson_fake.txt" || { diff "$out/cjson_real.txt" "$out/cjson_fake.txt" | head -20; exit 1; }; } &&
+ echo "cjson_test: 本物とにせもので $(wc -l <"$out/cjson_real.txt") 行が同じ") >"$log/cjson.txt" 2>&1 &
+pids+=("$!:cjson")
+
+# zclaw の道具（自前の表 zc_tools.c と、上流の tools_memory.c・tools_cron.c・cron.c）。NVS は tools_test.c の中の表。
+# FreeRTOS と esp_err.h・esp_log.h の代わりは zclaw の PC のテスト用のもの（next/zclaw/test/host）を借り、足りない分は shim に置く。
+# 実機（xtensa・riscv）は char に符号がないので、同じにする（符号があると、上流の検査が日本語を制御文字と見て断る）
+zt="$next/zclaw"
+tflags="-O1 -g -Wall -Wextra -Werror -funsigned-char -fsanitize=undefined -fno-sanitize-trap=undefined -I$zc -I$here/shim -I$zt/main -I$zt/test/host -I$jscan/include"
+(for c in "$jscan/jscan.c" "$jscan/jscan_cls.c" "$zt"/main/{cron,cron_utils,tools_cron,tools_memory,memory_keys,tools_common}.c \
+          "$zt/test/host/mock_freertos.c" "$zc/zc_tools.c" "$zc/zc_cjson.c"; do
+   zig cc -std=gnu11 $tflags -c "$c" -o "$out/zt_$(basename "$c").o" || exit 1; done &&
+ zig cc -std=c11 $tflags "$here/tools_test.c" "$out"/zt_*.o -o "$out/tools_test.exe" && "$out/tools_test.exe") >"$log/tools.txt" 2>&1 &
+pids+=("$!:tools")
+
 # microlink（Tailscale）の JSON（ml_json）。今の microlink の cJSON の読み方を答え合わせの相手にする（docs/jscan-spec.md 10.9）
 mj="$next/components/ml_json"
 (zig cc -O1 -I"$cjson" -c "$cjson/cJSON.c" -o "$out/m_cjson.o" &&

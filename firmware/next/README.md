@@ -20,8 +20,8 @@ QEMU（ESP32-S3）と実機（M5Stack CoreS3 + StackChan の胴体）で動き�
 | `components/face3d/` | 3D の顔の描画。形を作る道具と PC での確かめ方は [tools/face3d](../tools/face3d/README.md) |
 | `main/devices/` | ハードの入口。実機は `cores3.cpp`（電源・液晶・タッチ・カメラ・首のサーボ）、ESP-Mosaico は `mosaico.cpp`（と USB の `mosaico_usb.c`）、QEMU は `qemu.cpp`。ほかに、マイクと AEC の `mic.cpp`、25 kHz → 16 kHz の `pcm.cpp`、内蔵 RAM の作業領域の `arena.cpp` |
 | `main/net/` | 実機の通信。Wi-Fi と設定（`net.cpp`）、ブラウザのページと映像（`web.cpp`）、Telegram の写真（`tg.cpp`）、Tailscale（`tailnet.cpp`） |
-| `main/brain/` | エージェント。`brain.cpp` が今の状態を見て通信とツールを進め、`chat.cpp` が Claude とやりとりする JSON を作って読む（PC で試せる） |
-| `components/zclaw/` | zclaw（`next/zclaw/`。下の「実機で動かす」で取る）の通信・Telegram・回数制限だけを使う口 |
+| `main/brain/` | エージェント。`brain.cpp` が今の状態を見て通信とツールを進める。Claude とやりとりする JSON を作って読むのは `components/zclaw/zc_json.c`（PC で試せる） |
+| `components/zclaw/` | zclaw（`next/zclaw/`。下の「実機で動かす」で取る）の通信・Telegram・回数制限を使う口と、会話の組み立て（`zc_json.c`）。記憶と定期実行の道具もビルドに入っているが、まだ呼ばない（[docs/zclaw-boundary.md](../docs/zclaw-boundary.md) の段 2） |
 | `main/voice/` | 声。読み上げ `tts.cpp`、文字起こし `stt.cpp` `listen.cpp`、Realtime `realtime.cpp` `rt.cpp`（CoreS3 だけ）。ウェイクワード（`voice_wakenet`）は空の実装で、`voice.cpp` が `dev: wakenet=<値>` をログに出すだけ。QEMU は `voice.cpp` の空の実装 |
 | `main/robot/` | `motion.cpp` が顔と首の動きを決め、`robot.cpp` が持ち主に合わせて両方に伝える（下の「動きを足す」）。人の追跡とビートは、まだ `dev: tracker=<値>` `dev: beat=<値>` をログに出すだけ。LED にはドライバーがなく、持ち主だけが決まる |
 
