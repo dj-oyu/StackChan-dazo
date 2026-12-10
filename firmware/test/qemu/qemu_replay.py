@@ -41,7 +41,7 @@ class Uart:
         # 仮想液晶は、QEMU が画面を更新するまで次の描き込みを待つ。画面なし（-nographic）だと永久に待つので、
         # SDL の画面を「表示先なし」（SDL_VIDEODRIVER=dummy）で持たせる。窓は出ない
         self.proc = subprocess.Popen(
-            [qemu, "-display", "sdl", "-machine", "esp32s3",
+            [qemu, "-display", "sdl", "-machine", "esp32s3", "-m", "8M",   # PSRAM は CoreS3 と同じ 8 MB
              "-monitor", f"tcp:127.0.0.1:{mon},server=on,wait=off",
              "-drive", f"file={flash},if=mtd,format=raw",
              "-serial", f"tcp:127.0.0.1:{port},server=on,wait=on"],

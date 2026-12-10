@@ -4,7 +4,7 @@
 #include <string.h>
 #include <type_traits>
 
-static constexpr int kMaxVerts = 2500, kMaxTris = 2700, kMaxTexVerts = 560;   // 両手の分（約 650 頂点、見える三角形 約 650）を足した
+static constexpr int kMaxVerts = 2500, kMaxTris = 2700;   // 両手の分（約 650 頂点、見える三角形 約 650）を足した
 static constexpr float kEye = 620 * kFaceScale;     // カメラまでの距離（小さいほど遠近が強い）
 static constexpr float kCx = kFaceCx, kCy = kFaceCy;  // 頭の中心の画面での位置
 
@@ -19,7 +19,7 @@ struct Rows { Row top, bottom; };  // 三角形がかかる行（両端を含む
 static Vert *s_v;
 static Tri *s_t;
 static Rows *s_rows;                           // 帯ごとに全部調べるので、三角形と分けて詰める。三角形の領域の後ろに置く
-static const TexPos *s_tex[kMaxTexVerts];      // 頂点ごとの絵の位置
+static const TexPos **s_tex;   // 頂点ごとの絵の位置（kMaxVerts 個。フードの頂点は手のあとに来ることがあるので、全部の頂点の分を持つ）
 static int s_nv, s_nt, s_nb;
 static bool s_full, s_body;
 static int16_t s_z[kFaceBandRows * kFaceW];
@@ -139,7 +139,8 @@ void raster_init() {
         s_v = (Vert *)malloc(kMaxVerts * sizeof(Vert));
         s_t = (Tri *)malloc(kMaxTris * (sizeof(Tri) + sizeof(Rows)));
         s_cap_rgb = (CapRgb *)malloc(kCaps * (sizeof(CapRgb) + kCapSize * sizeof(CapRow)));   // 元の絵の後ろに、今の暗さの絵を続けて置く
-        if (!s_v || !s_t || !s_cap_rgb) abort();
+        s_tex = (const TexPos **)malloc(kMaxVerts * sizeof *s_tex);
+        if (!s_v || !s_t || !s_cap_rgb || !s_tex) abort();
         s_rows = (Rows *)(s_t + kMaxTris);
         for (int m = 0; m < kCaps; m++) {
             s_cap[kCapMat[m]] = (CapRow *)(s_cap_rgb + kCaps) + m * kCapSize;
@@ -247,8 +248,7 @@ int raster_verts(const Part &part) {
     for (const RigidVert *v = part.verts, *end = v + part.nv; v < end; v++) {
         static constexpr float kP = 1.0f / 64;
         if (part.tex) {
-            if (s_nv < kMaxTexVerts) s_tex[s_nv] = part.tex + (v - part.verts);
-            else s_full = true;
+            if (s_nv < kMaxVerts) s_tex[s_nv] = part.tex + (v - part.verts);
         }
         if (part.mat < RAMPS && s_cap[part.mat]) {   // 明るさの代わりに、画面から見た法線の x と y を 8 bit ずつ入れる
             const Vec n = normal(*v);

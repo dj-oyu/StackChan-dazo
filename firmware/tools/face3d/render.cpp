@@ -17,7 +17,7 @@ static void paint() {
     FaceStats st = face3d_stats();
     if (st.vertices > s_max_verts) s_max_verts = st.vertices;
     if (st.triangles > s_max_tris) s_max_tris = st.triangles;
-    if (st.full) { puts("頂点か三角形の入れ物が足りない（kMaxVerts / kMaxTris / kMaxTexVerts）"); exit(1); }
+    if (st.full) { puts("頂点か三角形の入れ物が足りない（kMaxVerts / kMaxTris）"); exit(1); }
     for (int y = 0; y < kFaceH; y += kFaceBandRows) face3d_band(y, kFaceBandRows, s_frame + y * kFaceW);
 }
 

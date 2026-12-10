@@ -1,2 +1,10 @@
 # QEMU のテスト用（test/qemu/run.ps1 が sdkconfig.defaults の上に重ねる）
 CONFIG_SC_BOARD_QEMU=y
+# PSRAM は CoreS3 と同じく 4 線（QEMU の esp32s3 は 4 線の PSRAM を持つ）。顔の頂点と三角形・字幕の絵・mu の字の入れ物を置く
+# （内蔵 RAM だけでは、mu の帯とタスクを足すと顔の入れ物が取れない）
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_MODE_QUAD=y
+CONFIG_SPIRAM_SPEED_80M=y
+CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=512
+CONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL=65536
+CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y
