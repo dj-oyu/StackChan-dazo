@@ -2,29 +2,29 @@
   "_doc": "過剰設計を止めるための上限。増やすときは、このファイルを直し、理由を reasons に 1 行足す（レビューで見る）。check.py が読む。",
   "spec_variants": {
     "_doc": "仕様の状態の数。ここが増えるのは「とりうる状態が増える」こと。数は stackchan.qnt の型の選択肢の数とぴったり一致させる",
-    "Screen": 7,
+    "Screen": 4,
     "Mode": 5,
     "TalkPhase": 4,
     "Phase": 5,
-    "ToolKind": 7,
+    "ToolKind": 5,
     "Outfit": 2,
-    "ToolOutcome": 7,
+    "ToolOutcome": 5,
     "FailReason": 6,
     "Mood": 4,
     "ReqSrc": 6,
-    "Channel": 3,
-    "Arena": 6
+    "Channel": 2
   },
-  "spec_max_events": 78,
+  "spec_max_events": 65,
   "files": {
     "_doc": "ファイルごとの行数の上限（空行・コメントも数える）",
-    "firmware/spec/stackchan.qnt": 1200,
-    "firmware/components/sc_core/sc_core.c": 710,
-    "firmware/components/sc_core/include/sc_core.h": 240,
+    "firmware/spec/stackchan.qnt": 1050,
+    "firmware/components/sc_core/sc_core.c": 560,
+    "firmware/components/sc_core/include/sc_core.h": 225,
     "firmware/next/main/devices/cores3.cpp": 478,
-    "firmware/next/main/main.cpp": 505,
+    "firmware/next/main/main.cpp": 520,
     "firmware/next/components/face3d/face3d_data.cpp": 2020,
-    "firmware/next/components/face3d/raster.cpp": 461,
+    "firmware/next/components/face3d/raster.cpp": 464,
+    "firmware/next/components/face3d/rain.cpp": 570,
     "firmware/next/components/jscan/jscan.c": 560,
     "firmware/test/host/jscan_test.cpp": 580,
     "firmware/next/components/mu/src/mu_core.c": 956,
@@ -37,32 +37,32 @@
   "areas": {
     "_doc": "置き場所ごとの行数とファイル数の上限。§15.5 の新規コードの見込み（5,000〜5,500 行）をここで割り振る。まだない置き場所は 0 から始め、作るときに増やす",
     "firmware/components/sc_core": {
-      "max_lines": 1310,
+      "max_lines": 1130,
       "max_files": 5
     },
     "firmware/test/host": {
-      "max_lines": 4243,
-      "max_files": 18
+      "max_lines": 5407,
+      "max_files": 32
     },
     "firmware/tools/harness": {
       "max_lines": 400,
       "max_files": 3
     },
     "firmware/components/sc_console": {
-      "max_lines": 350,
+      "max_lines": 330,
       "max_files": 2
     },
     "firmware/next/main": {
-      "max_lines": 6940,
-      "max_files": 51
+      "max_lines": 6642,
+      "max_files": 49
     },
     "firmware/next/components/zclaw": {
-      "max_lines": 210,
-      "max_files": 4
+      "max_lines": 1070,
+      "max_files": 10
     },
     "firmware/next/components/face3d": {
-      "max_lines": 2920,
-      "max_files": 9
+      "max_lines": 3711,
+      "max_files": 13
     },
     "firmware/next/components/tts_dict": {
       "max_lines": 315,
@@ -77,8 +77,8 @@
       "max_files": 3
     },
     "firmware/next/components/jscan": {
-      "max_lines": 1070,
-      "max_files": 6
+      "max_lines": 1403,
+      "max_files": 8
     },
     "firmware/test/qemu": {
       "max_lines": 300,
@@ -250,6 +250,17 @@
     "2026-12-10: 画素のバイトの入れ替えを DMA2D（PPA）でも試した（ユーザーの希望: DMA2D でスワップをやって）。esp-emu の顔はコア 0 で 6.6% 速くなったが、実機の ESP-Mosaico では PPA・CPU・素の C のどれでも顔 1 枚 37〜38 ms、CoreS3 も 41〜43 ms で変わらず、PPA の帯を内部 RAM に足すと Wi-Fi の初期化が NO_MEM で落ちたため、PPA は入れずに消した。実機で測るための切り替え g_mu_swap（コンソールの muswap 0|1）と、mu_debug.h の extern \"C\" だけ残す。mu_disp.c を 579 行に、mu を 3,386 行に。状態と遷移は増やしていない",
     "2026-12-10: 顔の描画が遅い（ユーザー: 顔の描画結構遅いね）。実機の ESP-Mosaico で 1 枚 37 ms のうち 14 ms が送り待ちで、CO5300 の draw_bitmap が帯ごとに窓の命令（CASET・RASET）を送り、その前に積んだ転送の終わりを待っていた。mu に MIPI DCS の液晶の設定（mu_config_t の dcs）を足し、窓は 1 か所に 1 回、帯は RAMWR・RAMWRC の 1 つの書き込みとして続けて積む（mu_disp.c の gram_put）。顔は 32.4〜33.3 ms になった。顔のログに描く時間と送り待ちを出し、コンソールに muprio（描くタスクの優先度。1 と 10 で変わらなかった）を足した。mu_disp.c を 600 行に、mu を 3,418 行に。状態と遷移は増やしていない",
     "2026-12-10: 顔は変わった行だけ描き直す（ユーザーの希望: 変わった所だけ描くのやって）。face3d が三角形のかかる行をこのフレームと前のフレームで覚え、face3d_changed_rows で返す（raster.cpp +13 行。暗くなるエモートと肩・胸の出し入れのときは画面全体）。main.cpp は、待機で画面の表示が変わらず字幕もないときだけ、その行を mu に描かせる（+5 行で 505 行）。顔のログに描いた画素の割合を足した。PC の render.cpp partial で、900 こまが毎回全部描いた絵と 1 画素も違わないことを確かめた。状態と遷移は増やしていない",
-    "2026-12-10: 顔の塗りの命令を実機のクロックで削った（ユーザーの希望: 遅い命令を除く、クロックで分析、S3 版も）。test/clock の性能カウンターと命令ごとの時間で見て、表の両端に端の色を足して切りそろえの min/max を外す、網目を 32 bit に詰めて表を引かない、z を 16 bit に直さない、16 個ずつの組で帯にかからない三角形を飛ばす、背景を 32 bit で書く。raster.cpp +40 行。CoreS3 の実機で顔 1 枚の描画 3.69M → 3.05M クロック（-17%）、手とフードありで -12%。PC の 104 枚と部分描き直し 900 こまは 1 画素も違わない。状態と遷移は増やしていない。hands.cpp +6 行: 手首の輪の角度の cos/sin を初めの 1 回だけ求める（ESP32-S31 は π/4 を超える角の sinf が ROM の double 計算になり、手のある場面の頂点の計算が 1.23M → 0.73M クロック）"
+    "2026-12-10: 顔の塗りの命令を実機のクロックで削った（ユーザーの希望: 遅い命令を除く、クロックで分析、S3 版も）。test/clock の性能カウンターと命令ごとの時間で見て、表の両端に端の色を足して切りそろえの min/max を外す、網目を 32 bit に詰めて表を引かない、z を 16 bit に直さない、16 個ずつの組で帯にかからない三角形を飛ばす、背景を 32 bit で書く。raster.cpp +40 行。CoreS3 の実機で顔 1 枚の描画 3.69M → 3.05M クロック（-17%）、手とフードありで -12%。PC の 104 枚と部分描き直し 900 こまは 1 画素も違わない。状態と遷移は増やしていない。hands.cpp +6 行: 手首の輪の角度の cos/sin を初めの 1 回だけ求める（ESP32-S31 は π/4 を超える角の sinf が ROM の double 計算になり、手のある場面の頂点の計算が 1.23M → 0.73M クロック）",
+    "2026-12-10: 待機の動きを乱数にし、漫符を足した（ユーザーの希望: 待機モーションがランダムでない、ハードの乱数をときどき種にして乱数列を作る、表情や動きや漫符をもっと見せる）。motion.cpp: 決まった 8 コマのくり返しをやめ、数秒ずつの間 17 種を重みつきの乱数でつなぎ、左右・角度・長さも乱数で変える。まばたきは 2〜6 秒の乱数（ときどき 2 回）。robot.cpp は 30 秒ごとに esp_random を種にする。face3d に marks.cpp・marks.h（+2 ファイル、+184 行）: 汗・怒りマーク・ハート・照れ線・ぐるぐる・Zzz・音符を、頭と一緒に回る平らな形で半透明の色 3 つ（B_SWEAT・B_RED・B_HEART）で塗る。FaceInput に mark、動きのキーと Clip に漫符。漫符なしの絵は PC の 104 枚と部分描き直しで 1 画素も変わらない。test/host +24 行（motion_test.cpp: 種で並びが変わる、10 分でどの間も出る、首の範囲、まばたきの間、漫符）。状態と遷移は増やしていない",
+    "2026-12-10: 仕様のダイエット。本体が起こさない出来事を仕様・C・テストから消した（Realtime のツール呼び出し、Sound・Memory、起動の見張り・OTA・初期化、電池と電源、初期設定の送信、internetDown、LED、Arena 型、TFail・TTimeout、EndFail、VRes）。Screen 7→4、ToolKind 7→5、ToolOutcome 7→5、Channel 3→2、遷移 78→64。stackchan.qnt・sc_core・sc_console・next/main の上限も、減った分だけ下げた",
+    "2026-12-10: 思考中の背景の文字の雨と jsample。考え中（FaceInput.think）の間、顔の後ろに電脳空間の文字の雨を降らせる（ユーザーの希望）。face3d に rain.cpp・rain.h（+2 ファイル・490 行。字の形は 16 個の線の部品を足し引きして作り、字の表は持たない。列は字の種だけを持ち、描くときに行ごとの点を作る。コードはエディターのミニマップのような語の棒の板にして落とす。入れ物は決まった大きさの静的なもので CoreS3 4.4 KB・Mosaico 8.7 KB）と raster.cpp +3 行（背景を暗くする・雨の行を塗る・変わった行を足す）。jscan に jsample.c・jsample.h（+2 ファイル・335 行。文を stride バイトおきに読み、1 つの見本が読むのは前 5 バイトから後ろ 24 バイトまでの窓だけ。字の系統・役物・字下げから字の並びを見積もり、コードかどうかは窓の記号の多さで決め、コードの形は行の種類の連鎖と型の表から作る。コードが混ざっていそうかの印 hint を呼んだ側に返す。表は const で役物の Bitap 591 B・コードの形 143 B）。test/host に jsample_test.cpp（+1 ファイル・147 行）と run.sh +5 行。雨を出さない絵は PC の 146 枚と部分描き直し 900 こまで 1 画素も変わらない。状態と遷移は増やしていない",
+    "2026-12-11: 文字の雨を 2 枚の層にし、コードの板をばらまく（ユーザー: 字の種類の見分けがつかない／板が決まった左右に出て、くり返しの絵に見える）。奥は今の 5x5 の字を暗く遅く、手前は点を 2x2 にした 10x10 の字を 12 画素おきに明るく速く、列は 5〜7 本だけ（手前の字と板は下の奥の点を隠す）。板は場所・幅・行の数・出る高さ・間・層を板ごとにでたらめにし、ほかの板が見えていれば逆の層に出す。出る・消えるの全部の描き直しは 4 回にした。rain.cpp +91 行で 564 行、face3d は 3700 行",
+    "2026-12-11: 実機で文字の雨を出し続ける試験用の切り替え（コンソールの rain 0/1/2。robot.cpp が地の文かコード入りの返事を jsample で流す）。考え中にならなくても雨の重さを測れるようにした（ユーザー: CoreS3 で測って）。main.cpp 505 → 506、next/main 6910 → 6927",
+    "2026-12-11: zclaw の組み込みの段 1（docs/zclaw-boundary.md の 8 章）。会話の組み立て brain/chat.cpp・chat.h を、動きを変えずに C に直して next/components/zclaw/zc_json.c・include/zc_json.h へ移した（段 3 で zclaw の agent.c から呼ぶため。Chat & は Chat * に）。数える場所が移っただけ: next/main 6927 → 6620 行・51 → 49 ファイル、next/components/zclaw 210 → 525 行・4 → 6 ファイル。test/host +2 行（run.sh で zc_json.c を C でビルドする）",
+    "2026-12-11: zclaw の組み込みの段 2（docs/zclaw-boundary.md の 8 章）。にせの cJSON（cJSON.h 57 行・zc_cjson.c 224 行。節と文字列は 32 KB の決まった置き場から切り出し、malloc・free を使わない）と、自前の道具の表 zc_tools.c 95 行（上流の tools.c・builtin_tools.def の代わり。記憶 4・定期実行 3・時刻 3・まだつないでいないロボット 2 の 12 個）を足し、上流の cron.c・tools_cron.c・tools_memory.c などをビルドに入れた（まだ呼ばない）。設定と記憶の読み書き（memory_get・memory_set と、足した memory_delete）は、PC でテストできるように zclaw.c から zc_tools.c へ移した（zclaw.c 107 → 78 行）。next/components/zclaw 525 → 872 行・6 → 9 ファイル（設計の見積もりは、にせもの約 250・表 約 80）。test/host は 4419 → 5022 行・19 → 25 ファイル: cjson_test.c 258 行（同じテストを本物の cJSON とにせものでビルドし、書き出した 312,670 行を比べる）、tools_test.c 264 行（道具ごとに正しい引数と違う引数。NVS の代わりの表を含む）、shim に ESP-IDF のヘッダーの代わり 4 つ（nvs.h・nvs_flash.h・freertos/semphr.h・esp_netif_sntp.h。合わせて 57 行。上流のソースをそのままビルドするため。ほかは next/zclaw/test/host のものを借りる）、run.sh +24 行",
+    "2026-12-11: 喋り終えたあとも流れている字幕（コメント）の跡が残っていた。待機では顔の変わった行だけを描き直すので、顔の外を流れる字幕の行が描き直されなかった。ui_set_caption が、字幕が流れている間と流れ切った次の 1 枚に true を返し、その間は画面全部を描き直す。next/main 6620 → 6626",
+    "2026-12-11: 返事の吹き出しが、さわらないと出たままだった（ユーザー: 気になる。30 秒で消す）。仕様に bubbleExpire（吹き出しを閉じる。時間は本体が数える）を足した。遷移 64 → 65。本体は、吹き出しが見えている間（待機のホーム、声の会話で喋っていない間）を数え、ページが替わったら数え直す（main.cpp の bubble_tick）。sc_core.c +2 行、main.cpp 506 → 520、next/main 6626 → 6640",
+    "2026-12-11: zclaw の組み込みの段 3（docs/zclaw-boundary.md の 8 章）。zclaw の agent.c にパッチを当て（出来事 7 種・門・取り消し・1 回の返事の複数の道具・会話 2 つ・履歴を zc_json へ。patches/zclaw.patch 668 → 1384 行。数えない）、ビルドに入れた。まだどこからも呼ばない。next/components/zclaw は 872 → 1065 行・9 → 10 ファイル: zclaw.h +38（出来事と zclaw_start・zclaw_submit・zclaw_cancel）、zclaw.c +81（置き場を 1 回だけ取って始める・渡す・取り消す、local_admin と user_tools の空の関数）、zc_json +60（道具の表を頭に書く、呼び出しを返事の本文から引く chat_call、考えている間に見せるものを拾う chat_notes）、agent.c との間の口 zc_agent.h 14 行。test/host は 5022 → 5407 行・25 → 32 ファイル: agent_test.c 345 行（実機と同じ agent.c・zclaw.c を、台本どおりに返す Claude の代わりで回す。428 個の確かめ）、shim に ESP-IDF のヘッダーの代わり 6 つ（esp_attr.h・esp_err.h・esp_heap_caps.h・esp_log.h・freertos/task.h・freertos/idf_additions.h。合わせて 32 行）、run.sh +8 行。状態と遷移は増やしていない",
+    "2026-12-11: CoreS3 で顔に触れるとマイクの I2S が内蔵 RAM を取れず落ちた（Tailscale がつながったあと空き 3〜6 KB）。12/10 から増えた大きな変数を EXT_RAM_BSS_ATTR で PSRAM に移した（空き 6.5 → 31.3 KB、顔の描画は変わらず）。PC でも組む face3d と zclaw には esp_attr.h の有無を分ける 5 行が要る。rain.cpp 564 → 570、face3d 3700 → 3711、next/main 6640 → 6642（dict.cpp は PC でも組むので内蔵のまま）、zclaw 1065 → 1070"
   ]
 }

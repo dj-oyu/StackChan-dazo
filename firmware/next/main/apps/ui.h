@@ -22,8 +22,9 @@ void ui_set_heard(const char *kana);   // 聞き取ったかな（考えてい�
 // 返事の窓（顔の下。ユーザー: 3 行では顔が隠れるので 2 行まで）
 static constexpr int kWindowRows = 2, kWindowTop = kScreenH - kWindowRows * kLineH - 14;
 // 喋っている間の字幕（docs/caption-design.md）。ニコニコ動画のコメントのように、句ごとに、画面全体の段を右から左へ流す。
-// 毎回の描画の前に、読み上げている文（喋っていなければ ""）と、声がその文のどこまで来たか（0..1、0.5 秒先）と、今の時刻を渡す
-void ui_set_caption(const char *text, float at, int64_t now_us);
+// 毎回の描画の前に、読み上げている文（喋っていなければ ""）と、声がその文のどこまで来たか（0..1、0.5 秒先）と、今の時刻を渡す。
+// 字幕が流れている間と、流れ切った次の 1 枚は true（画面全部を描き直して、跡を消す）
+bool ui_set_caption(const char *text, float at, int64_t now_us);
 static constexpr int kLanes = 9;                    // 段の数（画面全体）
 static constexpr int64_t kFlowUs = 7000000;         // 1 つのコメントが画面を横切る時間（ユーザー: 6〜8 秒）
 // 出てからの時間で、幅 w のコメントの左の端。右の端の外から入り、kFlowUs で左の端の外へ出る

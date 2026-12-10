@@ -1,13 +1,12 @@
-# 現状の画面遷移・状態遷移とコード構造（2026-11-30 時点、`4f4022b`）
+# 旧ファーム（xiaozhi 版）の画面遷移と状態遷移
 
-zclaw 導入（[zclaw-redesign-plan.md](zclaw-redesign-plan.md)）の前に、今のファームがどう動いているかをコードから書き起こしたもの。
-実機では確かめていない。実機で確かめるべき点には **要確認** と書いた。
+旧ファーム（`firmware/main`）の参考。新しいファームは [../next/README.md](../next/README.md) と [../spec/README.md](../spec/README.md)。
+
+コードから書き起こしたもので、実機では確かめていない。
 
 ## 1. 画面遷移
 
-ビルドに入っているアプリは 3 つだけ（`main.cpp`）: Launcher、AI.AGENT、Setup。
-`app_avatar` / `app_dance` / `app_espnow_ctrl` / `app_app_center` / `app_ezdata` はソースはあるが、
-`main/CMakeLists.txt:25` でビルドから外されている。
+ビルドに入っているアプリは 3 つだけ（`main.cpp`）: Launcher、AI.AGENT、Setup。ほかのアプリはソースだけあり、ビルドから外されている。
 
 ```mermaid
 stateDiagram-v2
@@ -32,26 +31,9 @@ stateDiagram-v2
     AgentMode --> [*]: 戻る手段なし（電源・リセットのみ）
 ```
 
-### Setup のメニュー（`app_setup.cpp`）
+Setup のメニュー（`app_setup.cpp`）: Wi-Fi、Device（明るさ・音量・時刻）、AI.Agent（プロバイダー・一般・省電力）、Hardware Test（サーボ・マイク・RGB）、Account、Firmware。
 
-| 区分 | 項目 | ワーカー |
-|---|---|---|
-| Wi-Fi | Change Wi-Fi | `WifiSetupWorker` |
-| Device | Brightness / Volume / Timezone | `BrightnessSetupWorker` / `VolumeSetupWorker` / `TimezoneWorker` |
-| AI.Agent | Provider / General / Power Saving | `AgentProviderWorker`（gpt / grok / xiaozhi）/ `XiaozhiGeneralWorker` / `XiaozhiPowerSavingWorker` |
-| Hardware Test | Servo / Microphone / RGB Strip | `ZeroCalibrationWorker` / `MicTestWorker` / `RgbTestWorker` |
-| Account | Unbind & Reset | `AccountWorker` |
-| Firmware | Version / Check for Updates | `FwVersionWorker` / `SystemUpdateWorker` |
-
-### 気になる点（要確認）
-
-1. **Wi-Fi 設定画面が完了しないはず。** `WifiSetupWorker` は「スマホアプリを入れる → アプリが BLE でつないでくる → Wi-Fi 情報を受け取る」流れ
-   （`AppDownload → WaitAppConnection → AppConnected → Done`）。ところが Bluetooth は外してあり、
-   `Hal::startAppConfigServer()` は「Bluetooth disabled」と警告するだけ（`hal_ble.cpp`）。初回起動では Skip しか抜け道がない。
-   実際の Wi-Fi 設定は、AgentMode に入ったときに xiaozhi の `WifiBoard` が SoftAP の設定モード（`WifiConfigModeEnter`）に入る経路で行われていると思われる。
-2. **初回起動の流れが一周して Welcome に戻る。** Wi-Fi 設定が終わっても `_is_done` にならず、Welcome を出し直す（`startup.cpp`）。Skip を押すまで終わらない。
-3. **AgentMode から戻れない。** Mooncake を破棄して `Application::Run()`（戻らない）に入るため。プロバイダーを変えるには、再起動して Setup に入り直す。
-4. 使われていない 5 アプリの warm reboot 番号（1〜5）が残っている。
+AgentMode から戻れない（Mooncake を破棄して `Application::Run()` に入るため）。プロバイダーを変えるには、再起動して Setup に入り直す。
 
 ## 2. AgentMode の中の状態遷移
 
@@ -84,62 +66,4 @@ stateDiagram-v2
 | Speaking | 口パクの modifier を追加 / LED を青 / idle motion を外す / **追跡 OFF** |
 | それ以外 | ステータス文字列を吹き出しに表示 |
 
-ほかに表示の上に重なるもの:
-- 追跡中のカメラプレビュー + 顔の PiP（`SetDetectionPreviewImage`）
-- 写真の確認パネル（`ShowImageConfirmation`。MCP の撮影ツールと画面のカメラボタンから）
-- 通知（`ShowNotification`）、チャットのテキスト（`SetChatMessage`）
-
 ビート検出（待機中に音楽に合わせて LED と顔が動く）は、xiaozhi の `AudioService` の中で「ウェイクワード待ちかどうか」を見て自分で動いたり止まったりする。
-
-## 3. コード構造の振り返り
-
-### 3.1 ハードに届く経路が 3 通りある
-
-```
-apps / stackchan ──► GetHAL()（Hal、61 メソッド、hal_*.cpp 20 ファイル）
-                        │ 31 箇所で呼ぶ
-                        ▼
-                     hal_bridge::（自由関数 34 個、hal/board/hal_bridge.h）
-                        │
-                        ▼
-                     Board::GetInstance() / Application::GetInstance()（xiaozhi）
-                        ▲
-hal/board/*.cc ─────────┘（逆に board から GetHAL() を 9 箇所で呼ぶ）
-```
-
-- `Hal` は xiaozhi を知らない世界（Mooncake アプリ用）、`hal_bridge` はその間をつなぐ橋、という役割分担だった。
-  しかし、board 側からも `GetHAL()` を呼び返しているので、依存は一方向になっていない。
-- **同じことをする経路が複数ある**: LED は `GetHAL().setRgbColor()` と MCP ツール、カメラは追跡タスクと撮影ツールの両方が `board_get_camera()` を直接使う（`27c1641` で「会話中は追跡が止まるので取り合わない」とし、mutex は使われなくなったが宣言は残っている）、
-  画面は `hal_bridge::display_*` と `Board::GetDisplay()` の直接キャスト。
-
-### 3.2 方針が「表示」に埋まっている
-
-- 「会話中は追跡を止める」「待機中は idle motion を動かす」という**本体の振る舞いの方針**が、`StackChanAvatarDisplay::SetStatus()`（表示クラス）に書かれている。
-- 判定が**多言語の表示文字列の比較**。言語を変えても今は同じ文字列表から引くので壊れないが、表示の文言を変えると振る舞いが変わる危うさがある。
-- 各部品が互いの状態を見て自分で止まる（追跡の `setEngaged()` を見て idle motion が止まる、`is_xiaozhi_idle()` を見て各所が分岐する、AudioService が待機中だけビート検出する）。
-
-### 3.3 置き場所がずれているもの
-
-- `hal_ble.cpp`（324 行）: Bluetooth は無効なのに、初期設定済みフラグ（`isAppConfiged`）の NVS 処理がここにある。
-- `hal_mcp.cpp`: ツール（AI に見せる機能）が HAL に入っている。
-- `stackchan/vision/person_tracker.cpp`（ロボットの層）が `hal/board`（xiaozhi の板）を直接呼ぶ。
-- ビート検出が xiaozhi の `AudioService` の中（リポジトリ内で直接改変）。
-
-### 3.4 取り込んだライブラリの管理が二重
-
-- `xiaozhi-esp32/`（1,451 ファイル）は **git で直接管理されている**。リポジトリ内で GPT Realtime の追加やビート検出などが直接改変されている。
-- 一方で `repos.json` + `fetch_repos.py` + `patches/xiaozhi-esp32.patch`（273 行）という「取得してパッチを当てる」仕組みも残っている。
-  `fetch_repos.py` は「ディレクトリが無ければ clone、あればパッチを当てる」なので、今の改変と食い違う。どちらが正なのかが分からない。
-
-### 3.5 使われていないもの
-
-- ビルドから外された 5 アプリ（約 2,300 行）と、その warm reboot 番号
-- `hal/utils/bleprph/`（ビルド対象外）
-- `hal_account.cpp` / `hal_app_center.cpp` / `hal_ezdata.cpp`（アプリが外されたので、ほぼ呼ばれていない。要確認）
-- `server/` の固定 IP（`47.113.125.164:12800`）に向いたアカウント処理
-
-### 3.6 よくできている部分（残す）
-
-- `stackchan/`（アバター・動作・modifier）: modifier を足し引きして顔と首の動きを合成する仕組みは単純で強い。**これはそのまま使える**
-- `person_tracker`（UHD）: 判定と調整値が整理されていて、計測も docs に残っている
-- `hal/drivers/`: 各チップのドライバーが独立している

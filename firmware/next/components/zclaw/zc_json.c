@@ -1,12 +1,17 @@
-#include "chat.h"
+#include "zc_json.h"
 #include <string.h>
+#ifdef ESP_PLATFORM
+#include "esp_attr.h"
+#else
+#define EXT_RAM_BSS_ATTR   // PC のテスト
+#endif
 
-static constexpr int kMaxTokens = 8192;   // 考える分も含む
+enum { kMaxTokens = 8192 };   // 考える分も含む
 static const char *MOTION = "robot_motion", *OUTFIT = "robot_outfit";
 
 static const char *outfit_name(int i) {   // sc_outfit_t の順
     static const char *NAMES[] = {"normal", "hacker"};
-    return i <= SC_HACKER ? NAMES[i] : nullptr;
+    return i <= SC_HACKER ? NAMES[i] : NULL;
 }
 
 // 会話の間は変えない（変えると、送り返す thinking が使えなくなる）
@@ -39,24 +44,24 @@ static const char *SYSTEM =
 
 
 // 返事の一番外と、content の中の 1 つから引くキー（Bitap の表。最初に 1 回だけ作る）
-static js_keys s_top, s_block;
+EXT_RAM_BSS_ATTR static js_keys s_top, s_block;
 enum { B_TYPE, B_ID, B_NAME, B_INPUT, B_TEXT };
 enum { T_STOP, T_CONTENT, T_CONTAINER };
 
-void chat_init(Chat &c, const char *(*motion_name)(int), const char *model, char *buf, size_t cap, char *text, size_t text_cap) {
+void chat_init(Chat *c, const char *(*motion_name)(int), const char *model, char *buf, size_t cap, char *text, size_t text_cap) {
     static bool keys;
     if (!keys) {
         static const char *const TOP[] = {"stop_reason", "content", "container"}, *const BLOCK[] = {"type", "id", "name", "input", "text"};
         keys = js_keys_init(&s_top, TOP, 3) && js_keys_init(&s_block, BLOCK, 5);
     }
-    c = Chat();
-    c.motion_name = motion_name;
-    c.model = model;
-    c.text = text;
-    c.text_cap = text_cap;
+    memset(c, 0, sizeof *c);
+    c->motion_name = motion_name;
+    c->model = model;
+    c->text = text;
+    c->text_cap = text_cap;
     if (text_cap) text[0] = '\0';
-    jw_init(&c.w, buf, cap);
-    c.head = c.turn = c.w;
+    jw_init(&c->w, buf, cap);
+    c->head = c->turn = c->w;
 }
 
 // 引数が 1 つ（決まった名前から選ぶ）のツール
@@ -93,25 +98,35 @@ static void server_tool(jw *w, const char *type, const char *name, int max_uses,
 }
 
 // 頭: 置き場の先頭から "messages":[ まで。会話を忘れるときだけ書き直す
-static void write_head(Chat &c) {
-    jw *w = &c.w;
+static void write_head(Chat *c) {
+    jw *w = &c->w;
     jw_init(w, w->buf, w->cap);
     jw_obj(w);
-    jw_key(w, "model"); jw_str(w, c.model);
+    jw_key(w, "model"); jw_str(w, c->model);
     jw_key(w, "max_tokens"); jw_int(w, kMaxTokens);
     jw_key(w, "output_config"); jw_obj(w); jw_key(w, "effort"); jw_str(w, "low"); jw_obj_end(w);
     jw_key(w, "fallbacks"); jw_str(w, "default");   // 断られたら、別のモデルが代わりに答える
     jw_key(w, "system"); jw_str(w, SYSTEM);
     jw_key(w, "tools"); jw_arr(w);
-    tool_def(w, MOTION,
-        "顔と首を合わせて動かす。1 回だけ動き、数秒で元に戻る。nod はうなずく、shake は首を横に振る、"
-        "look_left と look_right は、相手から見た左と右を向く、look_up は上を向く。"
-        "ほかの名前は気持ちで、その気持ちの動きのどれかをする（動いている途中に同じ気持ちを頼むと、違う動きに替わる）。happy は喜び、"
-        "sad は悲しみや落ち込み、angry は怒りやすねた気持ち、doubt は疑問、sleepy は眠気、mischief はいたずらや悪だくみ。", "motion", c.motion_name);
-    tool_def(w, OUTFIT,
-        "画面の 3D の顔の服を着替える。normal は服のない普段の姿、hacker は蛍光色の柄のフード。"
-        "次に着替えるまで、そのまま着ている。本体の設定画面でも変わるので、今の服は、このツールの結果でだけ分かる。",
-        "outfit", outfit_name);
+    const char *name, *description, *schema;
+    for (int i = 0; c->tool_at && c->tool_at(i, &name, &description, &schema); i++) {   // zclaw の表。スキーマは JSON のまま写す
+        jw_obj(w);
+        jw_key(w, "name"); jw_str(w, name);
+        jw_key(w, "description"); jw_str(w, description);
+        jw_key(w, "input_schema"); jw_raw(w, schema, strlen(schema));
+        jw_obj_end(w);
+    }
+    if (!c->tool_at) {
+        tool_def(w, MOTION,
+            "顔と首を合わせて動かす。1 回だけ動き、数秒で元に戻る。nod はうなずく、shake は首を横に振る、"
+            "look_left と look_right は、相手から見た左と右を向く、look_up は上を向く。"
+            "ほかの名前は気持ちで、その気持ちの動きのどれかをする（動いている途中に同じ気持ちを頼むと、違う動きに替わる）。happy は喜び、"
+            "sad は悲しみや落ち込み、angry は怒りやすねた気持ち、doubt は疑問、sleepy は眠気、mischief はいたずらや悪だくみ。", "motion", c->motion_name);
+        tool_def(w, OUTFIT,
+            "画面の 3D の顔の服を着替える。normal は服のない普段の姿、hacker は蛍光色の柄のフード。"
+            "次に着替えるまで、そのまま着ている。本体の設定画面でも変わるので、今の服は、このツールの結果でだけ分かる。",
+            "outfit", outfit_name);
+    }
     server_tool(w, "web_search_20260318", "web_search", 3, 0);
     server_tool(w, "web_fetch_20260318", "web_fetch", 2, 16000);
     jw_arr_end(w);
@@ -120,8 +135,8 @@ static void write_head(Chat &c) {
     jw_key(w, "type"); jw_str(w, "auto");
     jw_obj_end(w);
     jw_key(w, "messages"); jw_arr(w);
-    c.head = c.w;
-    c.started = true;
+    c->head = c->w;
+    c->started = true;
 }
 
 static void open_message(jw *w, const char *role) {   // この後に content の値を 1 つ書き、jw_obj_end で閉じる
@@ -130,75 +145,80 @@ static void open_message(jw *w, const char *role) {   // この後に content �
     jw_key(w, "content");
 }
 
-void chat_begin(Chat &c, const char *user, bool fresh) {
+void chat_begin(Chat *c, const char *user, bool fresh) {
     // Web の結果で履歴は大きくなる。足せなくなってから詰まらないように、半分を超えたら忘れる
-    if (fresh || !c.started || (c.w.len - c.head.len) * 2 > c.w.cap - c.head.len) write_head(c);
-    c.turn = c.w;
-    c.calls = 0;
-    c.container[0] = '\0';
-    open_message(&c.w, "user");
-    jw_str(&c.w, user);
-    jw_obj_end(&c.w);
+    if (fresh || !c->started || (c->w.len - c->head.len) * 2 > c->w.cap - c->head.len) write_head(c);
+    c->turn = c->w;
+    c->calls = 0;
+    c->container[0] = '\0';
+    open_message(&c->w, "user");
+    jw_str(&c->w, user);
+    jw_obj_end(&c->w);
 }
 
-const char *chat_request(Chat &c) {
-    jw t = c.w;   // 尻は写しの jw で書く。次に書き足すと上書きされる
+const char *chat_request(Chat *c) {
+    jw t = c->w;   // 尻は写しの jw で書く。次に書き足すと上書きされる
     while (t.depth > 0 && !t.err) {
         if ((t.obj >> (t.depth - 1)) & 1) { jw_obj_end(&t); continue; }
         jw_arr_end(&t);   // messages を閉じた
-        if (t.depth == 1 && c.container[0]) { jw_key(&t, "container"); jw_str(&t, c.container); }
+        if (t.depth == 1 && c->container[0]) { jw_key(&t, "container"); jw_str(&t, c->container); }
     }
-    return jw_end(&t) < 0 ? nullptr : t.buf;
+    return jw_end(&t) < 0 ? NULL : t.buf;
 }
 
 // content からツールの呼び出しを読む。数が合わないか、id がおかしければ false
-static bool read_calls(Chat &c, js_val content) {
-    c.calls = 0;
+static bool read_calls(Chat *c, js_val content) {
+    c->calls = 0;
     js_iter it = js_iter_begin(content);
     js_val b, f[5];
-    while (js_next(&it, nullptr, &b)) {
+    while (js_next(&it, NULL, &b)) {
         js_get_keys(b, &s_block, f);
         if (!js_str_eq(f[B_TYPE], "tool_use")) continue;
-        if (c.calls == SC_MAX_TOOLS_PER_RESP) return false;
-        ChatCall &k = c.call[c.calls++];
-        int32_t n = js_str(f[B_ID], k.id, sizeof k.id);
-        if (n <= 0 || n >= (int32_t)sizeof k.id) return false;
-        k.tool = js_str_eq(f[B_NAME], MOTION) ? CHAT_MOTION : js_str_eq(f[B_NAME], OUTFIT) ? CHAT_OUTFIT : CHAT_UNKNOWN;
-        k.value = -1;
-        const char *(*name)(int) = k.tool == CHAT_OUTFIT ? outfit_name : c.motion_name;
-        js_val want = js_get(f[B_INPUT], k.tool == CHAT_OUTFIT ? "outfit" : "motion");
+        if (c->tool_at) {   // 数えるだけ。id と名前は、あとで本文から引く（chat_call・chat_result）
+            if (js_type(f[B_ID]) != JS_STR || js_type(f[B_NAME]) != JS_STR) return false;
+            c->calls++;
+            continue;
+        }
+        if (c->calls == SC_MAX_TOOLS_PER_RESP) return false;
+        ChatCall *k = &c->call[c->calls++];
+        int32_t n = js_str(f[B_ID], k->id, sizeof k->id);
+        if (n <= 0 || n >= (int32_t)sizeof k->id) return false;
+        k->tool = js_str_eq(f[B_NAME], MOTION) ? CHAT_MOTION : js_str_eq(f[B_NAME], OUTFIT) ? CHAT_OUTFIT : CHAT_UNKNOWN;
+        k->value = -1;
+        const char *(*name)(int) = k->tool == CHAT_OUTFIT ? outfit_name : c->motion_name;
+        js_val want = js_get(f[B_INPUT], k->tool == CHAT_OUTFIT ? "outfit" : "motion");
         for (int i = 0; name(i); i++)
-            if (js_str_eq(want, name(i))) k.value = i;
+            if (js_str_eq(want, name(i))) k->value = i;
     }
-    return c.calls > 0;
+    return c->calls > 0;
 }
 
 // content の text を、エスケープを直してつなぐ。なければ false
-static bool read_text(Chat &c, js_val content) {
+static bool read_text(Chat *c, js_val content) {
     size_t used = 0, total = 0;
-    if (c.text_cap) c.text[0] = '\0';
+    if (c->text_cap) c->text[0] = '\0';
     js_iter it = js_iter_begin(content);
     js_val b, f[5];
-    while (js_next(&it, nullptr, &b)) {
+    while (js_next(&it, NULL, &b)) {
         js_get_keys(b, &s_block, f);
         if (!js_str_eq(f[B_TYPE], "text")) continue;
-        int32_t n = js_str(f[B_TEXT], c.text_cap ? c.text + used : nullptr, c.text_cap - used);
+        int32_t n = js_str(f[B_TEXT], c->text_cap ? c->text + used : NULL, c->text_cap - used);
         if (n < 0) continue;
         total += (size_t)n;
-        if (c.text_cap) used += strlen(c.text + used);
+        if (c->text_cap) used += strlen(c->text + used);
     }
     return total > 0;
 }
 
-static sc_llm_kind_t classify(Chat &c, js_val stop, js_val content) {   // stop_reason を中身より先に見る
-    if (js_str_eq(stop, "refusal")) { c.refused = true; return SC_R_ERR_FATAL; }
+static sc_llm_kind_t classify(Chat *c, js_val stop, js_val content) {   // stop_reason を中身より先に見る
+    if (js_str_eq(stop, "refusal")) { c->refused = true; return SC_R_ERR_FATAL; }
     if (js_str_eq(stop, "max_tokens") || js_str_eq(stop, "model_context_window_exceeded")) return SC_R_TRUNCATED;
     if (js_str_eq(stop, "tool_use")) return read_calls(c, content) ? SC_R_TOOLS : SC_R_ERR_PARSE;
     if (js_str_eq(stop, "end_turn")) return read_text(c, content) ? SC_R_TEXT : SC_R_ERR_PARSE;
     if (js_str_eq(stop, "pause_turn")) {   // 空の content は送り返せない
         js_iter it = js_iter_begin(content);
         js_val b;
-        return js_next(&it, nullptr, &b) ? SC_R_PAUSED : SC_R_ERR_PARSE;
+        return js_next(&it, NULL, &b) ? SC_R_PAUSED : SC_R_ERR_PARSE;
     }
     return SC_R_ERR_PARSE;
 }
@@ -210,8 +230,8 @@ static bool contains(const char *s, size_t n, const char *part) {
     return false;
 }
 
-sc_llm_kind_t chat_accept(Chat &c, int status, const char *body, size_t len) {
-    c.refused = false;
+sc_llm_kind_t chat_accept(Chat *c, int status, const char *body, size_t len) {
+    c->refused = false;
     if (status == 429 && contains(body, len, "enforced_spend_limit_reached")) return SC_R_ERR_FATAL;   // 送り直しても直らない
     if (status < 0 || status == 408 || status == 429 || status >= 500) return SC_R_ERR_RETRYABLE;
     if (status != 200) return SC_R_ERR_FATAL;
@@ -219,36 +239,73 @@ sc_llm_kind_t chat_accept(Chat &c, int status, const char *body, size_t len) {
     js_get_keys(js_parse(body, len), &s_top, f);
     sc_llm_kind_t kind = classify(c, f[T_STOP], f[T_CONTENT]);
     if (kind != SC_R_TEXT && kind != SC_R_TOOLS && kind != SC_R_PAUSED) return kind;
-    int32_t id = kind == SC_R_PAUSED ? js_str(js_get(f[T_CONTAINER], "id"), c.container, sizeof c.container) : -1;
-    if (id <= 0 || id >= (int32_t)sizeof c.container) c.container[0] = '\0';
-    jw keep = c.w;   // content は文字のまま履歴の末尾へ写す（10.1）
-    open_message(&c.w, "assistant");
-    jw_raw(&c.w, f[T_CONTENT].p, f[T_CONTENT].n);
-    jw_obj_end(&c.w);
-    if (!c.w.err) return kind;
-    c.w = keep;
+    int32_t id = kind == SC_R_PAUSED ? js_str(js_get(f[T_CONTAINER], "id"), c->container, sizeof c->container) : -1;
+    if (id <= 0 || id >= (int32_t)sizeof c->container) c->container[0] = '\0';
+    c->content = f[T_CONTENT];
+    jw keep = c->w;   // content は文字のまま履歴の末尾へ写す（10.1）
+    open_message(&c->w, "assistant");
+    jw_raw(&c->w, f[T_CONTENT].p, f[T_CONTENT].n);
+    jw_obj_end(&c->w);
+    if (!c->w.err) return kind;
+    c->w = keep;
     return SC_R_ERR_PARSE;
 }
 
-void chat_result(Chat &c, int i, sc_tool_outcome_t outcome, const char *text) {
-    jw *w = &c.w;
+// content の i 番目の tool_use の中身を f に引く
+static bool nth_call(const Chat *c, int i, js_val f[5]) {
+    js_iter it = js_iter_begin(c->content);
+    js_val b;
+    while (js_next(&it, NULL, &b)) {
+        js_get_keys(b, &s_block, f);
+        if (js_str_eq(f[B_TYPE], "tool_use") && i-- == 0) return true;
+    }
+    return false;
+}
+
+bool chat_call(const Chat *c, int i, js_val *name, js_val *input) {
+    js_val f[5];
+    if (!nth_call(c, i, f)) return false;
+    *name = f[B_NAME];
+    *input = f[B_INPUT];
+    return true;
+}
+
+void chat_notes(const Chat *c, void (*fn)(void *ctx, bool search, js_val text), void *ctx) {
+    js_iter it = js_iter_begin(c->content);
+    js_val b, f[5];
+    while (js_next(&it, NULL, &b)) {
+        js_get_keys(b, &s_block, f);
+        if (js_str_eq(f[B_TYPE], "text") && f[B_TEXT].n > 2) fn(ctx, false, f[B_TEXT]);   // 空の文（"" の 2 バイト）は渡さない
+        if (!js_str_eq(f[B_TYPE], "server_tool_use")) continue;
+        js_val q = js_get(f[B_INPUT], "query");   // web_search は query、web_fetch は url
+        if (!q.p) q = js_get(f[B_INPUT], "url");
+        if (q.p) fn(ctx, true, q);
+    }
+}
+
+void chat_result(Chat *c, int i, sc_tool_outcome_t outcome, const char *text) {
+    jw *w = &c->w;
+    js_val f[5];
     if (i == 0) {   // 1 回の返事で頼まれた分は、1 つの user メッセージにまとめる
         open_message(w, "user");
         jw_arr(w);
     }
     jw_obj(w);
     jw_key(w, "type"); jw_str(w, "tool_result");
-    jw_key(w, "tool_use_id"); jw_str(w, c.call[i].id);
+    jw_key(w, "tool_use_id");
+    if (!c->tool_at) jw_str(w, c->call[i].id);
+    else if (nth_call(c, i, f)) jw_raw(w, f[B_ID].p, f[B_ID].n);   // 本文の文字列を、そのまま写す
+    else w->err = true;   // そんな呼び出しはない（呼ぶ側の誤り）。送らせない
     jw_key(w, "content"); jw_str(w, text);
     if (outcome != SC_TOK) { jw_key(w, "is_error"); jw_bool(w, true); }
     jw_obj_end(w);
-    if (i == c.calls - 1) {
+    if (i == c->calls - 1) {
         jw_arr_end(w);
         jw_obj_end(w);
     }
 }
 
-void chat_rollback(Chat &c) { c.w = c.turn; }
+void chat_rollback(Chat *c) { c->w = c->turn; }
 
 size_t chat_chunk(const char *text, size_t max) {
     size_t n = strlen(text);

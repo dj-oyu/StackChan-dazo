@@ -1,5 +1,7 @@
 #include "raster.h"
 #include "hands.h"
+#include "marks.h"
+#include "rain.h"
 #include <math.h>
 
 // 頭: |x/a|^3 + |y/b|^3 + (z/c)^2 = 1。正面の z が平方根 1 回で出るので、目や口を表面に貼るのが軽い。
@@ -20,6 +22,8 @@ static Vec on_face(Dot d) {
     float ax = fabsf(d.x) * (1 / kA), ay = fabsf(d.y) * (1 / kB), k = 1 - ax * ax * ax - ay * ay * ay;   // 割り算は遅いので、逆数を掛ける
     return {d.x, d.y, (k > 0 ? kC * sqrtf(k) : 0) + d.lift};
 }
+
+Vec face_surface(float x, float y, float lift) { return on_face({x, y, lift}); }
 
 // 上下の線の間が want より細ければ、真ん中から広げる
 static void widen(float &y0, float &y1, float want) {
@@ -214,6 +218,8 @@ void face3d_init() {
     s_time = s_open = 0;
     raster_init();
     hands_reset();
+    marks_reset();
+    rain_reset();
 }
 
 // 表情のモーフ: 全部の値を、行きすぎないばね（臨界減衰）で目標に寄せる。位置も速さも続いているので、
@@ -234,6 +240,7 @@ void face3d_update(const FaceInput &in, float dt) {
     s_time = fmodf(s_time + dt, 2 * kPi / kBreath);
     morph(kPoses[in.emotion], dt);
     s_open += (clamp(in.mouth, 0, 1) - s_open) * (1 - expf(-dt * 28));
+    rain_update(clamp(in.think, 0, 1), in.hood, dt);
 
     const float roll = in.roll + s_pose.tilt, sy = sinf(in.yaw), cy = cosf(in.yaw);
     const float sp = sinf(in.pitch), cp = cosf(in.pitch), sr = sinf(roll), cr = cosf(roll);
@@ -250,6 +257,9 @@ void face3d_update(const FaceInput &in, float dt) {
     raster_flat(B_TONGUE, 246, 130, 130);
     raster_flat(B_SHINE, 255, 255, 255);
     raster_flat(B_BLUSH, 255, 110, 120);
+    raster_flat(B_SWEAT, 150, 215, 255);
+    raster_flat(B_RED, 235, 45, 60);
+    raster_flat(B_HEART, 255, 80, 130);
 
     hands_draw(in, dt, in.yaw, in.pitch, roll, rot);   // 手は顔より手前にあることが多いので、先に塗る
 
@@ -264,6 +274,7 @@ void face3d_update(const FaceInput &in, float dt) {
         draw_eye(side, in);
     }
     draw_mouth(in);
+    marks_draw(in.mark, dt, in.hood);   // 半透明は、あとから足したものが上に重なる（照れ線を頬の赤みの上に）
     if (in.shadow > 0.02f && in.blink < 1) {   // 呼吸 1 回の間に、3 回ゆれる
         const float power = clamp(in.shadow * 1.15f, 0, 1) * (1 - in.blink) * (0.9f + 0.1f * sinf(s_time * kBreath * 3));
         for (int side = -1; side <= 1; side += 2) draw_glow(side, in, power);

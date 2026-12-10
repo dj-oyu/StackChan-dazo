@@ -4,7 +4,9 @@ CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
 CONFIG_SPIRAM=y
 CONFIG_SPIRAM_MODE_QUAD=y
 CONFIG_SPIRAM_SPEED_80M=y
-CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=512
+# 小さな確保（64 B を超えるもの）は PSRAM に置く。512 だと Tailscale（microlink）が立ったあと内蔵の空きが約 3 KB になり、
+# Wi-Fi の送信と TLS の準備（mbedtls_ssl_setup）が失敗し続けて、Telegram も Claude もつながらなかった（2026-12-11 に測った）
+CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=64
 CONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL=65536
 CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
 CONFIG_ESP_MAIN_TASK_STACK_SIZE=12288
@@ -50,6 +52,9 @@ CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_CROSS_SIGNED_VERIFY=y
 CONFIG_MBEDTLS_ECP_FIXED_POINT_OPTIM=y
 # 掛け算を 1 回ずつ RSA の回路に渡すと、渡す手間のほうが大きく、楕円曲線の検証はソフトより 6〜12% 遅い。RSA もソフトになる
 # CONFIG_MBEDTLS_HARDWARE_MPI is not set
+# AES もソフトで計算する。回路を使うと、PSRAM にある TLS のバッファーを写すため 1 回ごとに内蔵の DMA 用の領域（約 400 B）を取り、
+# 内蔵が少ないとそれが取れず、Telegram の受信が切れた。DERP の暗号は ChaCha20 なので、AES を使うのは TLS の記録だけ
+# CONFIG_MBEDTLS_HARDWARE_AES is not set
 # TLS のセッションを取っておき、つなぎ直すときに再開する（Telegram・Claude）。証明書の検証と鍵交換（約 2 s の計算）を省ける
 CONFIG_ESP_TLS_CLIENT_SESSION_TICKETS=y
 # 1 つのパケットを小さくする。既定の 1440 だと IP で 1480 バイトになり、それより小さいパケットしか通さない回線

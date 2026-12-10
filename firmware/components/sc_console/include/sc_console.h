@@ -1,6 +1,6 @@
 // sc_core の状態とイベントを、1 行の文字列でやりとりする（PC の再生と、QEMU・実機の UART で共通）。
-// 入力: "init <0|1> [服] [プロバイダー]" または "<event> <ok> <battery> <how> <msg> <kind> <ran> <llm> <ntools> [tool...]"
-//       後ろの引数は省略できる（例: "wake"、"otaDone 1"、"tgArrive 0 BOk EndDone CmdStop"）
+// 入力: "init <0|1> [服] [プロバイダー]" または "<event> <ok> <how> <msg> <ran> <llm> <arg> <ntools> [tool...]"
+//       後ろの引数は省略できる（例: "wake"、"drainQueue 1"、"tgArrive 0 EndDone CmdStop"）
 // 出力: 状態を JSON 1 行。キーと値の名前は Quint の仕様（stackchan.qnt）と同じ
 #pragma once
 #include <stdbool.h>

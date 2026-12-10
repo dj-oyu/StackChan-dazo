@@ -96,7 +96,7 @@ static void echo_task(void *arg) {
         if (!rec) devices_mic(false);
         s_elen = s_en > 0 ? s_en : 0;   // rec で途中までしか録れなかったとき
         printf("echo: begin %d clip 0\n", s_elen);   // 割れ・あふれ・AEC の時間は mic: のログに出る
-        static char line[2100];
+        EXT_RAM_BSS_ATTR static char line[2100];
         for (int i = 0; i < s_elen; i += 192) {
             size_t o = 0;
             mbedtls_base64_encode((unsigned char *)line, sizeof line, &o, (const unsigned char *)(s_em + 4 * i), 192 * 8);

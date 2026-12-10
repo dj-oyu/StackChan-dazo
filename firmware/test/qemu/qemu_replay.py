@@ -5,10 +5,10 @@
     python qemu_replay.py <qemu-system-xtensa> <flash.bin> <trace.itf.json>...
 
 PC の再生（test/host/replay.py）と同じ比べ方をしたうえで、もう 1 つ確かめる:
-  ファームが資源と首・LED・表情を実際に切り替えたこと。
+  ファームが資源と首・表情を実際に切り替えたこと。
   ファームは切り替えるたびに "dev: <名前>=<値>" をログに出す。それを積み上げた結果が、
   直後に出た状態の w.res と obs（持ち主）にいつも一致していなければならない。
-  画面も同じで、"ui: guide=<ページ>" が、初期設定の入力待ちのときは w.guide、それ以外は none でなければならない。
+  画面も同じで、"ui: guide=<ページ>" が、初期設定の画面のときは w.guide、それ以外は none でなければならない。
   エージェントの様子は、"dev: mood=<様子>" が obs.mood と、服装は "dev: outfit=<服>" が w.outfit と一致しなければならない。
   3D の顔は、Avatar 画面で、起きていて、セントリーモードでもなく、キーボードもログも開いていないときだけ "ui: avatar=1" になる。
 """
@@ -27,7 +27,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "host"))
 import replay  # noqa: E402
 
 RES = ["wakenet", "tracker", "idleMotion", "beat", "realtime", "tts", "stt", "display", "camera"]
-OWNERS = ["head", "led", "face"]
+OWNERS = ["head", "face"]
 DEV = re.compile(r"(?:dev|ui): (\w+)=(\w+)")
 
 
@@ -118,7 +118,7 @@ def check_devices(dev, got):
         return None
     w = got["w"]
     want = {k: "1" if w["res"][k] else "0" for k in RES} | {k: owner(got["obs"][k]) for k in OWNERS}
-    want["guide"] = str(w["guide"]) if (w["screen"] == "Onboarding" and w["onboard"] == "OForm") else "none"
+    want["guide"] = str(w["guide"]) if w["screen"] == "Onboarding" else "none"
     want["mood"] = got["obs"]["mood"]
     want["outfit"] = w["outfit"]
     want["avatar"] = "1" if w["screen"] == "Avatar" and w["mode"] != "Sentry" and not w["asleep"] and w["kbd"] == "KOff" and w["log"] == "LOff" else "0"
@@ -163,7 +163,7 @@ def main():
                 time.sleep(2.5)                # 描き終わるのを待つ（描くのは、イベントが 1 秒届かなくなってから）
                 uart.screenshot(out / f"guide_{page}.png")
                 uart.send("guideNext")
-            arg = " 0 BOk EndDone Chat Motion TOk RText "
+            arg = " 0 EndDone Chat TOk RText "
             keys = [f"{ev}{arg}{c}" for c in (1, 2, 12, 3, 4, 15, 4, 5) for ev in ("kbDown", "kbUp")]
             for name, lines in [
                 ("settings", ["init 1", "bootDone", "settingsOpen"]),

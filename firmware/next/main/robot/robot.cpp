@@ -1,11 +1,13 @@
 #include "robot/robot.h"
 #include <math.h>
+#include <string.h>
 #include "devices/devices.h"
 #include "esp_log.h"
 #include "esp_random.h"
+#include "jsample.h"
 
 static const char *TAG = "dev";
-static const char *PART[] = {"head", "led", "face"};
+static const char *PART[] = {"head", "face"};
 static const char *DRIVER[] = {"NoOwner", "Remote", "Tool", "Status", "Tracker", "IdleAnim", "Beat"};
 static RobotDriver s_head = DRIVER_NONE;
 static Motion s_motion;   // 顔と首の動き。ここから両方に伝える
@@ -71,6 +73,8 @@ void robot_tick(float dt) {
     static float since_boot, since_put;
     static int last[2];
     bool starting = since_boot < 1.5f;   // 起動したときの向きは分からないので、最初の向きまでゆっくり動かして待つ
+    static float since_seed = 1e9f;
+    if ((since_seed += dt) > 30) since_seed = 0, s_motion.rng = esp_random();   // 待機の動きの乱数列は、30 秒ごとにハードの乱数を種にし直す
     if (starting) since_boot += dt;
     else motion_step(s_motion, dt);
     since_put += dt;
@@ -81,4 +85,27 @@ void robot_tick(float dt) {
     put(2, s_motion.pitch.neck, &last[1], starting ? 1000 : 100);
 }
 
-void robot_face_update(float dt) { face3d_update(motion_face(s_motion), dt); }
+// 試験用: 考え中の背景（文字の雨）を出し続ける（コンソールの rain）。1 は地の文、2 はコード入りの返事を流す
+int g_rain_test = 0;
+static void rain_test_feed(float dt) {
+    static const char kText[] =   // 返事の受け皿と同じく、JSON の文字列の中身の形（改行は \\n）
+        "明日の東京の天気を調べています。晴れ時々くもり、最高気温は18度の見込みです。\\n"
+        "```python\\ndef forecast(city, day):\\n    data = api.get_weather(city)\\n    return data.temp[day]\\n\\n"
+        "print(forecast(\\\"tokyo\\\", 1))\\n```\\n傘はいらなさそうですね。ほかに知りたいことはありますか？";
+    static jsample_state st;
+    static int at;
+    static float t;
+    jsg_t g[48];
+    if ((t += dt) < 0.25f) return;
+    t = 0;
+    const int span = g_rain_test == 1 ? (int)(strstr(kText, "```") - kText) : (int)sizeof kText - 1;
+    if (at >= span) at = 0, st = {};
+    const int n = jsample(&st, kText + at, at + 64 < span ? 64 : span - at, 6, g, 48);
+    at += 64;
+    face3d_think_feed(g, n);
+}
+void robot_face_update(float dt) {
+    FaceInput in = motion_face(s_motion);
+    if (g_rain_test) in.think = 1, rain_test_feed(dt);
+    face3d_update(in, dt);
+}

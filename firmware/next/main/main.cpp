@@ -52,7 +52,7 @@ static constexpr bool kDevice = true;   // 設定を打っている間は、口�
 
 // 手で打って確かめるときに読む 1 行（テストは JSON の行だけを見る）
 static void log_summary(const sc_world_t *w) {
-    static const char *SCREEN[] = {"Boot", "Onboarding", "Avatar", "Settings", "Updating", "SafeMode", "PowerOff"};
+    static const char *SCREEN[] = {"Boot", "Onboarding", "Avatar", "Settings"};
     static const char *MODE[] = {"Idle", "Talk", "Announce", "Sentry", "VChat"};
     static const char *TALK[] = {"-", "connecting", "listening", "responding"};
     ESP_LOGI("mode", "%s %s talk=%s wifi=%d net=%d queue=%d%s", SCREEN[w->screen], MODE[w->mode], TALK[w->talk],
@@ -207,13 +207,13 @@ static void draw_tick() {
     float dt = (float)(t - last) * 1e-6f, at;   // at: 字幕の文のどこまで声が来たか
     last = t;
     EXT_RAM_BSS_ATTR static char cap[512];   // 読み上げている文（字幕。喋っていなければ空）
-    voice_caption(cap, sizeof cap, &at), ui_set_caption(cap, at, t);
+    const bool flow = (voice_caption(cap, sizeof cap, &at), ui_set_caption(cap, at, t));   // 字幕が流れている（流れ切った次の 1 枚も）
     robot_face_update(dt < 0.2f ? dt : 0.2f);   // しばらく止まっていたときは、続きからゆっくり動かす
     s_update_us += esp_timer_get_time() - t;
     int y0, y1;   // 待機で画面の表示が変わらなければ、顔の変わった行だけ描き直す（字幕は流れるので全部）
     face3d_changed_rows(&y0, &y1);
     const mu_area_t rows = {0, (int16_t)y0, kPanelW - 1, (int16_t)(y1 - 1)};
-    if (all || cap[0] || mode_world()->mode != SC_IDLE) mu_obj_invalidate(s_screen);
+    if (all || flow || mode_world()->mode != SC_IDLE) mu_obj_invalidate(s_screen);
     else if (y1 > y0) mu_obj_invalidate_area(&rows);
 }
 
@@ -256,7 +256,7 @@ static void apply(const sc_event_t *e) {
     if (w->ag.inbox_len > inbox && w->ag.inbox[inbox] == SC_FROM_VOICE) brain_typed(s_heard);
     if (w->n.saves > saves) ui_set_item(w->kbd_item, net_save_config(kConfigKeys[w->kbd_item], typed) ? ITEM_SAVED : ITEM_FAILED);
     if (w->outfit != outfit) net_save_choice("outfit", w->outfit == SC_HACKER);
-    if (w->provider != provider) net_save_choice("provider", w->provider == SC_PREALTIME);   // 初期化でテキストだけに戻るときも書く
+    if (w->provider != provider) net_save_choice("provider", w->provider == SC_PREALTIME);
     if (e->kind == SC_EV_SETTINGS_REBOOT) esp_restart();   // 保存した設定は、起動するときに読む
 #else
     (void)alerts;
@@ -279,6 +279,19 @@ static void show_reply(const char *text) {   // 本体への返事を、吹き�
     if (!sc_can(mode_world(), &e)) return;
     e.arg = ui_set_reply(text);
     if (e.arg > 0) apply(&e);
+}
+
+// 吹き出しが見えている間を数え、30 秒さわらなければ閉じる（ユーザーの希望）。ページが替わったら数え直す
+static void bubble_tick(const sc_world_t *w) {
+    static int64_t since;
+    static int32_t page;
+    const int64_t now = esp_timer_get_time();
+    const bool seen = s_face_on && w->bubble > 0 && (w->mode == SC_IDLE || (w->mode == SC_VCHAT && w->voice.phase != SC_VSPEAKING));
+    if (!seen || w->bubble != page) since = now, page = w->bubble;
+    if (!seen || now - since < 30 * 1000 * 1000) return;
+    sc_event_t e = {};
+    e.kind = SC_EV_BUBBLE_EXPIRE;
+    apply(&e);
 }
 
 // 声の会話: 聞き終わったら頼みごととして渡し（渡せなければ終わる）、返事を喋り終えたら知らせる
@@ -368,6 +381,7 @@ static void console_line(char *line) {
     if (strncmp(line, "muswap", 6) == 0) { if (line[6]) g_mu_swap = atoi(line + 7); printf("{\"muswap\":%d}\n", g_mu_swap); return; }   // 液晶へ送る前のバイトの入れ替え（mu_debug.h）
     if (strcmp(line, "reboot") == 0) esp_restart();   // provision.ps1 が設定を書いたあと（esptool の reset では、ESP-Mosaico はダウンロードモードに入ったまま）
 #if defined(__XTENSA__)   // PIE は ESP32-S3 だけ（ESP-Mosaico の ESP32-S31 は RISC-V）
+    if (strncmp(line, "rain", 4) == 0) { extern int g_rain_test; g_rain_test = atoi(line + 4); printf("{\"rain\":%d}\n", g_rain_test); return; }   // 試験用: 考え中の文字の雨（0 消す・1 地の文・2 コード入り）
     if (strcmp(line, "jscan") == 0) { jscan_probe_start(); return; }   // PIE の分類を試す（docs/jscan-spec.md の 8 章）
 #endif
 #if !CONFIG_SC_BOARD_QEMU
@@ -490,6 +504,7 @@ extern "C" void app_main(void) {
             apply(&t);
         }
         brain_tick(w);
+        bubble_tick(w);
         bool tool_holds = false;
         for (int ch = 0; ch < SC_CH_COUNT; ch++) tool_holds |= (w->req >> (ch * SC_SRC_COUNT + SC_SRC_TOOL)) & 1;
         if (tool_holds && !robot_acting()) {   // 頼まれた動きが終わった

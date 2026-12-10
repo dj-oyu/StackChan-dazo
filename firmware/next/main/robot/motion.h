@@ -32,15 +32,18 @@ struct Motion {
     MotionAxis yaw = {}, pitch = {kPitchMin, kPitchMin, kPitchMin, 0, 0, 0};
     FaceEmotion emotion;
     FaceGesture gesture = GESTURE_NONE;   // 手のしぐさ（今のキーか、動きのもの）
+    FaceMark mark = MARK_NONE;            // 漫符（今のキーか、動きのもの）
     float shadow = 0;         // 暗くなるエモートの今の深さ（0..1）
     float roll = 0;           // 画面の頭の傾き（度）
     float blush = 0;          // 足している頬の赤み
     float add_roll = 0, add_blush = 0;   // 今の気持ちの動きに重ねる、頭の傾き（度）と頬の赤み
-    float blink_t;
+    float blink_t, blink_gap = 4;   // 前のまばたきからの秒数と、次までの秒数
     bool hood;                // ハッカーの服を着る
     float voice = 0, mouth = 0;       // 今の声の大きさと、口の開き
     float syl_left = 0, syl_len = 1, syl_k = 1;   // 口の開け閉め 1 回分（音節のつもり）の残りと長さと大きさ
-    uint32_t rng = 1;                 // 音節の長さと大きさを決める乱数
+    uint32_t rng = 1;                 // 口の音節・待機の間・まばたきを決める乱数（robot がときどきハードの乱数を種にする）
+    int beat = 0;                     // 待機の今の間（motion.cpp の kBeats の番号）
+    float beat_flip = 1, beat_size = 1, beat_time = 1;   // その間の左右（-1 で入れ替え）、角度と長さの倍率
 };
 
 void motion_step(Motion &m, float dt);

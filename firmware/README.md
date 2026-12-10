@@ -1,3 +1,9 @@
+# 旧ファーム（xiaozhi 版、`firmware/main`）
+
+このファイルは旧ファームの説明です。ESP-IDF は v5.5.4 を使います（下の Tool Chains）。
+
+- 新しいファーム（zclaw 版）: [next/README.md](next/README.md)（ESP-IDF v6.0.1。ESP-Mosaico は v6.2）
+- 状態と遷移の仕様: [spec/README.md](spec/README.md)。旧ファームの画面遷移は [docs/current-state-and-structure.md](docs/current-state-and-structure.md)
 
 ## Build
 
@@ -89,3 +95,15 @@ Open the **Setup** app → **AI provider** → choose **Grok** → **Confirm**
 
 The model is pinned via the URL query parameter; change it without reflashing by
 editing `grok/model` (or `grok/url`) in NVS.
+
+## 旧ファームの注意
+
+- 首の向き（`person_track.h` の `kYawDir` `kPitchDir`、どちらも +1）が、人のほうを向く向きか、実機で確かめていない。逆なら符号を反転する。
+- 人の検出は、まだ途切れやすい（モデルのスコアが 2 値に近い）。机の距離でも悪ければ、カメラの露出・ゲイン制御（V4L2）か、複数の切り出しでの検出を試す。
+- アバターの表示を、通常・人の追跡・ビートの 3 つで取り合っている。表示の持ち主と優先度を決めて、`StackChanAvatarDisplay` の近くに集める。
+- 追跡の重い処理（推論、プレビュー作り、LVGL の画像の差し替え）のフレーム時間とタスクの優先度は、まだ測って整えていない。
+- 暗さの判定（`kFlatStd`＝10 付近）で、プレビューが出たり消えたりするかもしれない。入る・出るのしきい値を分けるヒステリシスは未実装。
+- esp-dl 3.3.0 は ESP-IDF v6.0 でそのままではビルドできない。`managed_components` を作り直したら、ビルドの前に `python tools/patch_esp_dl_for_idf6.py` を実行する（何回実行してもよい）。
+- `TIE728_BOOST` を消すと、推論が約 300 ms に落ちる。
+- `idf.py monitor` は TTY が要るので、エージェントからは使えない。シリアルは COM3 を直接読む（DTR・RTS を false にして、リセットを避ける）。
+- パーティションの配置を変えたときは、USB で全部書き直す（Wi-Fi の設定は NVS の位置が同じなので残る）。

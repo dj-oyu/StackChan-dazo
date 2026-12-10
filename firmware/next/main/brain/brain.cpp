@@ -3,7 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "brain/chat.h"
+#include "zc_json.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -165,7 +165,7 @@ static void start_turn() {
     s_asked = false;
     if (!s_turn) return;
     ESP_LOGI(NOTE, "頼みごとを受けた（%s）", s_w->ag.source == SC_FROM_DEVICE ? "本体" : s_w->ag.source == SC_FROM_VOICE ? "声" : "Telegram");
-    chat_begin(s_chat, s_user, s_w->ag.turn_start == 0);
+    chat_begin(&s_chat, s_user, s_w->ag.turn_start == 0);
 }
 
 static void got(sc_event_t e) {
@@ -180,7 +180,7 @@ static void await_llm() {
     e.llm = SC_R_ERR_RETRYABLE;
     if (!s_asked && s_w->internet) {
         if (s_net != NET_IDLE) return;   // 前のターンの返事を待っている（来たら捨てる）
-        const char *req = chat_request(s_chat);   // 会話の置き場の先頭。送り終わるまで、置き場に書かない
+        const char *req = chat_request(&s_chat);   // 会話の置き場の先頭。送り終わるまで、置き場に書かない
         if (!req) {
             ESP_LOGW(NOTE, "会話が長くなりすぎて、送れなかった");
             e.llm = SC_R_ERR_PARSE;
@@ -196,7 +196,7 @@ static void await_llm() {
         return;
     } else if (s_asked) {
         if (s_w->internet) {   // オフラインのときは、届いていても仕様どおり送り直す
-            if (s_result == ZCLAW_DONE) e.llm = chat_accept(s_chat, s_status, s_body, strlen(s_body));
+            if (s_result == ZCLAW_DONE) e.llm = chat_accept(&s_chat, s_status, s_body, strlen(s_body));
             else if (s_result == ZCLAW_NO_KEY) e.llm = SC_R_ERR_FATAL;
             else if (s_result == ZCLAW_LIMIT) e.llm = SC_R_RATE_LIMITED;
             else if (s_result == ZCLAW_TOO_LARGE) e.llm = SC_R_ERR_PARSE;
@@ -236,14 +236,14 @@ static void run_tool() {
     } else if (o == SC_TUNKNOWN) {
         text = "そのツールはない。使えるのは robot_motion と robot_outfit だけ。";
     }
-    chat_result(s_chat, i, o, text);
+    chat_result(&s_chat, i, o, text);
 }
 
 static void finish_turn() {
     const sc_result_t &r = s_w->ag.result;
     const char *text = s_chat.text ? s_chat.text : "";
     if (r.kind == SC_FAILED) {
-        chat_rollback(s_chat);
+        chat_rollback(&s_chat);
         text = failure(r.reason);   // 決まった文だけで、会話の文は入らない
         ESP_LOGW(NOTE, "%s", text);
     }
@@ -282,7 +282,7 @@ void brain_init(const BrainPorts &ports) {
     s_ports = ports;
     zclaw_init();
     char *chat = aligned_alloc16(kChatMax), *text = (char *)psram_alloc(kTextMax);
-    if (chat && text) chat_init(s_chat, ports.motion_name, zclaw_model(), chat, kChatMax, text, kTextMax);
+    if (chat && text) chat_init(&s_chat, ports.motion_name, zclaw_model(), chat, kChatMax, text, kTextMax);
     else ESP_LOGE(TAG, "会話の置き場を取れない");
     s_body = aligned_alloc16(kReplyMax);
     s_text = (char (*)[ZCLAW_TEXT_MAX])psram_alloc(SC_MAX_INBOX * ZCLAW_TEXT_MAX);

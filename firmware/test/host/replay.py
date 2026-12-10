@@ -36,10 +36,9 @@ def canon(v):
 
 
 def normalize(state):
-    """仕様の w と obs だけを取り出し、集合として扱うもの（req, voiceTools, can）は順番をそろえる。"""
+    """仕様の w と obs だけを取り出し、集合として扱うもの（req, can）は順番をそろえる。"""
     s = json.loads(json.dumps({"w": state["w"], "obs": state["obs"]}))
     s["w"]["req"] = sorted(s["w"]["req"], key=lambda x: json.dumps(x))
-    s["obs"]["voiceTools"] = sorted(s["obs"]["voiceTools"])
     s["obs"]["can"] = sorted(s["obs"].get("can", []), key=lambda x: json.dumps(x))   # 許される遷移（C は sc_can で数える）
     return s
 
@@ -51,8 +50,7 @@ def event_line(ev):
         tag, tools = "RTools", llm["RTools"]
     else:
         tag, tools = llm, []
-    fields = [ev["name"], "1" if ev["ok"] else "0", ev["battery"], ev["how"], ev["msg"],
-              ev["kind"], ev["ran"], tag, str(ev["arg"]), str(len(tools))] + tools
+    fields = [ev["name"], "1" if ev["ok"] else "0", ev["how"], ev["msg"], ev["ran"], tag, str(ev["arg"]), str(len(tools))] + tools
     return " ".join(fields)
 
 
@@ -120,7 +118,7 @@ def replay(runner, path):
 
 def long_run(runner, turns=100):
     """ツールを使うターンを続けても断られないこと。仕様は実行の記録を全部残し、C は新しい 64 件だけを残す。"""
-    turn = ["tgArrive", "agentStart", "llm 0 BOk EndDone Chat Motion TOk RTools 0 1 Motion", "runTool", "llm", "finish"]
+    turn = ["tgArrive", "agentStart", "llm 0 EndDone Chat TOk RTools 0 1 Motion", "runTool", "llm", "finish"]
     lines = ["init 1", "bootDone", "wifiUp", "internetUp"] + turn * turns
     out = subprocess.run([runner], input="\n".join(lines) + "\n", capture_output=True, text=True)
     got = [json.loads(l) for l in out.stdout.splitlines()]
@@ -134,16 +132,16 @@ def long_run(runner, turns=100):
 def secret_hidden(runner):
     """実機の出力から、打った秘密が分からないこと。違う字・違う字数・違う打ち方でも、出力が 1 バイトも変わらない。"""
     def keys(*cells):
-        return [f"{ev} 0 BOk EndDone Chat Motion TOk RText {c}" for c in cells for ev in ("kbDown", "kbUp")]
-    flick = ["kbDown 0 BOk EndDone Chat Motion TOk RText 1", "kbMove 0 BOk EndDone Chat Motion TOk RText 1", "kbUp"]
-    hold = ["kbDown 0 BOk EndDone Chat Motion TOk RText 3", "kbHold", "kbSlide 0 BOk EndDone Chat Motion TOk RText -1", "kbUp"]
+        return [f"{ev} 0 EndDone Chat TOk RText {c}" for c in cells for ev in ("kbDown", "kbUp")]
+    flick = ["kbDown 0 EndDone Chat TOk RText 1", "kbMove 0 EndDone Chat TOk RText 1", "kbUp"]
+    hold = ["kbDown 0 EndDone Chat TOk RText 3", "kbHold", "kbSlide 0 EndDone Chat TOk RText -1", "kbUp"]
     typed = [keys(1), keys(15, 2, 5, 12), keys(2, 12) + flick + hold + keys(9, 3, 9),
              keys(15, 15, 1, 2, 7, 7, 11),             # かなで打って変換し、次の候補に決める
              keys(1) + ["kbMove", "kbUp", "kbdAsk"]]   # 最後は、断られる操作
     for end in (["kbdCancel"], keys(11)):
         outs = []
         for t in typed:
-            lines = ["init 1", "bootDone", "wifiUp", "settingsOpen", "kbdSetting 0 BOk EndDone Chat Motion TOk RText 5"]
+            lines = ["init 1", "bootDone", "wifiUp", "settingsOpen", "kbdSetting 0 EndDone Chat TOk RText 5"]
             lines += t + ["wifiDown"] + end + ["settingsClose"]
             out = subprocess.run([runner, "device"], input="\n".join(lines) + "\n", capture_output=True, text=True)
             if out.returncode:

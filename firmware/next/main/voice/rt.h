@@ -43,7 +43,7 @@ int32_t rt_append(char *out, size_t cap, const uint8_t *g711, size_t n);
 size_t rt_append_cap(size_t n);   // n バイトの音の rt_append に要る大きさ（NUL も入れて）
 int32_t rt_cancel(char *out, size_t cap);   // response.cancel（タッチで黙らせた）
 
-// 半二重（spec の talkSendsMic）: 返事の途中と、鳴らし終えて quiet_us がこれに届くまで（DMA の残りと部屋の響き）は、マイクの音を送らない
+// 半二重（仕様には書かない。ここだけの決まり）: 返事の途中と、鳴らし終えて quiet_us がこれに届くまで（DMA の残りと部屋の響き）は、マイクの音を送らない
 static constexpr int64_t kRtEchoTailUs = 400 * 1000;
 inline bool rt_sends_mic(bool replying, int64_t quiet_us) { return !replying && quiet_us >= kRtEchoTailUs; }
 

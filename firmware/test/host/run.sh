@@ -44,8 +44,10 @@ jscan="$next/components/jscan"
 [ -f "$cjson/cJSON.c" ] || { echo "cJSON がない。先に python fetch_repos.py test/cjson で取ってくる"; exit 1; }
 (zig cc -O1 -I"$cjson" -c "$cjson/cJSON.c" -o "$out/cjson.o" &&
  for c in jscan jscan_cls; do zig cc -std=c11 -O1 -I"$jscan/include" -c "$jscan/$c.c" -o "$out/c_$c.o" || exit 1; done &&
- zig c++ -std=c++17 -O1 -g -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-trap=undefined -I"$next/main/brain" -I"$core/include" -I"$cjson" -I"$jscan/include" \
-   "$next/main/brain/chat.cpp" "$here/chat_test.cpp" "$out/cjson.o" "$out/c_jscan.o" "$out/c_jscan_cls.o" -o "$out/chat_test.exe" && "$out/chat_test.exe") >"$log/chat.txt" 2>&1 &
+ zig cc -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-trap=undefined -I"$core/include" -I"$jscan/include" -I"$next/components/zclaw/include" \
+   -c "$next/components/zclaw/zc_json.c" -o "$out/zc_json.o" &&
+ zig c++ -std=c++17 -O1 -g -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-trap=undefined -I"$next/components/zclaw/include" -I"$core/include" -I"$cjson" -I"$jscan/include" \
+   "$here/chat_test.cpp" "$out/zc_json.o" "$out/cjson.o" "$out/c_jscan.o" "$out/c_jscan_cls.o" -o "$out/chat_test.exe" && "$out/chat_test.exe") >"$log/chat.txt" 2>&1 &
 pids+=("$!:chat")
 
 # JSON の読み書き（jscan）。素直な構文解析と cJSON を答え合わせの相手にする（docs/jscan-spec.md の 8 章）
@@ -53,6 +55,11 @@ pids+=("$!:chat")
  for c in jscan jscan_cls; do zig cc -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-trap=undefined -I"$jscan/include" -c "$jscan/$c.c" -o "$out/j_$c.o" || exit 1; done &&
  zig c++ -std=c++17 -O1 -g -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-trap=undefined -I"$jscan/include" -I"$cjson"    "$here/jscan_test.cpp" "$out/j_jscan.o" "$out/j_jscan_cls.o" "$out/j_cjson.o" -o "$out/jscan_test.exe" && "$out/jscan_test.exe") >"$log/jscan.txt" 2>&1 &
 pids+=("$!:jscan")
+
+# 文字の雨（face3d の考え中の背景）に流す字を、文から飛び飛びに読む jsample（jscan の 1 段目と Bitap を使う）
+(for c in jsample jscan_cls; do zig cc -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-trap=undefined -I"$jscan/include" -c "$jscan/$c.c" -o "$out/s_$c.o" || exit 1; done &&
+ zig c++ -std=c++17 -O1 -g -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-trap=undefined -I"$jscan/include" "$here/jsample_test.cpp" "$out/s_jsample.o" "$out/s_jscan_cls.o" -o "$out/jsample_test.exe" && "$out/jsample_test.exe") >"$log/jsample.txt" 2>&1 &
+pids+=("$!:jsample")
 
 # Telegram の JSON（zclaw の telegram.c から呼ぶ tg_json）。cJSON を答え合わせの相手にする
 zc="$next/components/zclaw"
@@ -62,6 +69,38 @@ zc="$next/components/zclaw"
  zig c++ -std=c++17 -O1 -g -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-trap=undefined -I"$zc" -I"$cjson" -I"$jscan/include" \
    "$here/tg_test.cpp" "$out/tg_json.o" "$out/t_cjson.o" "$out/t_jscan.o" "$out/t_jscan_cls.o" -o "$out/tg_test.exe" && "$out/tg_test.exe") >"$log/tg.txt" 2>&1 &
 pids+=("$!:tg")
+
+# にせの cJSON（next/components/zclaw/cJSON.h。zclaw のソースにだけ見せる）。同じテストを本物の cJSON とにせものでビルドし、
+# それぞれが書き出した結果をバイトまで比べる。にせものだけの決まり（置き場が足りないとき・根の数）は、にせもののビルドが自分で確かめる
+kflags="-std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-trap=undefined"
+(zig cc -O1 -I"$cjson" -c "$cjson/cJSON.c" -o "$out/k_cjson.o" &&
+ for c in jscan jscan_cls; do zig cc -std=c11 -O1 -I"$jscan/include" -c "$jscan/$c.c" -o "$out/k_$c.o" || exit 1; done &&
+ zig cc $kflags -I"$jscan/include" -I"$zc" -c "$zc/zc_cjson.c" -o "$out/k_zc_cjson.o" &&
+ zig cc $kflags -I"$cjson" "$here/cjson_test.c" "$out/k_cjson.o" -o "$out/cjson_real.exe" &&
+ zig cc $kflags -I"$zc" "$here/cjson_test.c" "$out/k_zc_cjson.o" "$out/k_jscan.o" "$out/k_jscan_cls.o" -o "$out/cjson_fake.exe" &&
+ "$out/cjson_real.exe" >"$out/cjson_real.txt" && "$out/cjson_fake.exe" >"$out/cjson_fake.txt" &&
+ { cmp "$out/cjson_real.txt" "$out/cjson_fake.txt" || { diff "$out/cjson_real.txt" "$out/cjson_fake.txt" | head -20; exit 1; }; } &&
+ echo "cjson_test: 本物とにせもので $(wc -l <"$out/cjson_real.txt") 行が同じ") >"$log/cjson.txt" 2>&1 &
+pids+=("$!:cjson")
+
+# zclaw の道具（自前の表 zc_tools.c と、上流の tools_memory.c・tools_cron.c・cron.c）。NVS は tools_test.c の中の表。
+# FreeRTOS と esp_err.h・esp_log.h の代わりは zclaw の PC のテスト用のもの（next/zclaw/test/host）を借り、足りない分は shim に置く。
+# 実機（xtensa・riscv）は char に符号がないので、同じにする（符号があると、上流の検査が日本語を制御文字と見て断る）
+zt="$next/zclaw"
+tflags="-O1 -g -Wall -Wextra -Werror -funsigned-char -fsanitize=undefined -fno-sanitize-trap=undefined -I$zc -I$here/shim -I$zt/main -I$zt/test/host -I$jscan/include"
+(for c in "$jscan/jscan.c" "$jscan/jscan_cls.c" "$zt"/main/{cron,cron_utils,tools_cron,tools_memory,memory_keys,tools_common}.c \
+          "$zt/test/host/mock_freertos.c" "$zc/zc_tools.c" "$zc/zc_cjson.c"; do
+   zig cc -std=gnu11 $tflags -c "$c" -o "$out/zt_$(basename "$c").o" || exit 1; done &&
+ zig cc -std=c11 $tflags "$here/tools_test.c" "$out"/zt_*.o -o "$out/tools_test.exe" && "$out/tools_test.exe") >"$log/tools.txt" 2>&1 &
+pids+=("$!:tools")
+
+# zclaw のエージェント（patches/zclaw.patch で直した agent.c と、包み zclaw.c）。Claude の返事は agent_test.c の台本。
+# 出来事の順番、1 回の返事の複数の道具と門、取り消しと履歴の巻き戻し、黙って捨てる道の TURN_END、2 つの会話
+aflags="$tflags -I$zc/include -I$core/include"
+(for c in "$jscan/jscan.c" "$jscan/jscan_cls.c" "$zt"/main/{agent,agent_commands}.c "$zc"/{zclaw,zc_json,zc_cjson}.c; do
+   zig cc -std=gnu11 $aflags -c "$c" -o "$out/za_$(basename "$c").o" || exit 1; done &&
+ zig cc -std=gnu11 $aflags "$here/agent_test.c" "$out"/za_*.o -o "$out/agent_test.exe" && "$out/agent_test.exe" | grep -v '^\[[IWE]\]') >"$log/agent.txt" 2>&1 &
+pids+=("$!:agent")
 
 # microlink（Tailscale）の JSON（ml_json）。今の microlink の cJSON の読み方を答え合わせの相手にする（docs/jscan-spec.md 10.9）
 mj="$next/components/ml_json"

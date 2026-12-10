@@ -79,22 +79,27 @@ static int pick_lane(int w) {
     return best;
 }
 
-void ui_set_caption(const char *text, float at, int64_t now_us) {
+bool ui_set_caption(const char *text, float at, int64_t now_us) {
+    static bool flowed;   // 前の 1 枚で流れていた
     s_now = now_us;
     for (auto &c : s_com)   // 流れ切ったもの
         if (c.on && c.t0 && ui_comment_x(now_us - c.t0, c.w) + c.w <= 0) c.on = false;
     if (!text[0]) {   // 喋っていない: 出していない句は捨てる（止められたとき）
         for (auto &c : s_com) c.on = c.on && c.t0;
         s_last[0] = '\0';
-        return;
-    }
-    if (strcmp(text, s_last) != 0) {   // 文が替わった。前の文の出していない句は、すぐ出す
+    } else if (strcmp(text, s_last) != 0) {   // 文が替わった。前の文の出していない句は、すぐ出す
         for (auto &c : s_com) c.from = c.on && !c.t0 ? 0 : c.from;
         split(text);
         at = 0;
     }
-    for (auto &c : s_com)   // 声が句の頭まで来たら出す（声より 0.5 秒先）
-        if (c.on && !c.t0 && c.from <= at) c.lane = pick_lane(c.w), c.t0 = now_us;
+    bool flow = false;
+    for (auto &c : s_com) {   // 声が句の頭まで来たら出す（声より 0.5 秒先）
+        if (text[0] && c.on && !c.t0 && c.from <= at) c.lane = pick_lane(c.w), c.t0 = now_us;
+        flow = flow || (c.on && c.t0);
+    }
+    const bool redraw = flow || flowed;
+    flowed = flow;
+    return redraw;
 }
 
 // 背景の箱なしで、白い字に黒い縁をつけて顔の上に重ねる

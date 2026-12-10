@@ -1,8 +1,9 @@
 // PC で顔を描いて PPM に書く。実機と同じ next/components/face3d を、同じ行数ずつの帯で描く。
-//   zig c++ -std=c++17 -O2 -I../../next/components/face3d/include render.cpp ../../next/components/face3d/*.cpp -o render.exe
+//   zig c++ -std=c++17 -O2 -I../../next/components/face3d/include -I../../next/components/jscan/include render.cpp ../../next/components/face3d/*.cpp -o render.exe
 //   render <出力フォルダー> sheet   表情 12 種（普段の姿とフード姿）と、向き・口・まばたき・電池・暗くなるエモートの見本
 //   render <出力フォルダー> morph   表情から表情への移り変わり（全部の組み合わせ）と、まばたき・口・暗くなるエモートに飛びがないかの検査
 //   render <出力フォルダー> hands   手のしぐさ 9 種と、構え（FISTS）からの突きの 4 こま
+//   render <出力フォルダー> marks   漫符 7 種（表情と組み合わせて）と、動きの途中のこま
 //   render <出力フォルダー> partial face3d_changed_rows の行だけ描き直した絵が、毎回全部描いた絵と同じかの検査
 #include <math.h>
 #include <stdio.h>
@@ -205,8 +206,28 @@ static void hands(const char *dir, FaceInput base) {
     run("punch_4_back", in, 2.2f * 2 + 1.95f);
 }
 
+// 漫符。表情と合わせ、1.2 秒たったところ（出きったあと）を描く。0.6 秒後のこまと、フード姿も
+static void marks(const char *dir, FaceInput base) {
+    static const char *kMarkNames[MARKS] = {"none", "sweat", "anger", "heart", "shy", "dizzy", "sleep", "note"};
+    static const FaceEmotion kMood[MARKS] = {FACE_NEUTRAL, FACE_SAD, FACE_ANGRY, FACE_HAPPY, FACE_HAPPY, FACE_DOUBT, FACE_SLEEPY, FACE_HAPPY};
+    char name[48];
+    for (int m = MARK_SWEAT; m < MARKS; m++)
+        for (int f = 0; f < 3; f++) {   // 2 こまと、フード姿
+            FaceInput in = base;
+            in.hood = f == 2;
+            in.mark = (FaceMark)m;
+            in.emotion = kMood[m];
+            in.blush = m == MARK_SHY ? 0.8f : 0;
+            face3d_init();
+            for (int i = 0, n = 72 + (f == 1) * 36; i < n; i++) face3d_update(in, 1 / 60.0f);
+            paint();
+            snprintf(name, sizeof name, "mark_%d_%s_%s", m, kMarkNames[m], f == 2 ? "hood" : f ? "b" : "a");
+            write(dir, name);
+        }
+}
+
 // 実機の mu のように、変わった行だけを偶数の行から 8 行ずつ描き直して液晶の代わりに重ね、毎回全部描いた絵と比べる。
-// 10 fps で、しぐさ・表情・向き・暗くなるエモート・フードを順に変える
+// 10 fps で、しぐさ・表情・漫符・向き・暗くなるエモート・フードを順に変える
 static int partial(FaceInput base) {
     static uint16_t panel[kFaceW * kFaceH];
     face3d_init();
@@ -215,6 +236,7 @@ static int partial(FaceInput base) {
         FaceInput in = base;
         in.gesture = (FaceGesture)(f / 60 % GESTURES);
         in.emotion = (FaceEmotion)(f / 45 % FACE_EMOTIONS);
+        in.mark = (FaceMark)(f / 50 % MARKS);
         in.yaw = 0.4f * sinf(f * 0.05f), in.pitch = 0.15f * sinf(f * 0.031f), in.roll = 0.1f * sinf(f * 0.023f);
         in.mouth = f % 7 < 3 ? 0.6f : 0, in.blink = f % 40 == 0 ? 1 : 0;
         in.shadow = f >= 600 && f < 660 ? (f - 600) / 60.0f : 0, in.hood = f >= 700 && f < 800;
@@ -246,6 +268,7 @@ int main(int argc, char **argv) {
     if (!strcmp(argv[2], "morph")) result = morph(base);
     else if (!strcmp(argv[2], "hands")) hands(argv[1], base);
     else if (!strcmp(argv[2], "partial")) result = partial(base);
+    else if (!strcmp(argv[2], "marks")) marks(argv[1], base);
     else sheet(argv[1], base);
     printf("最大: 頂点 %d 三角形 %d\n", s_max_verts, s_max_tris);
     return result;

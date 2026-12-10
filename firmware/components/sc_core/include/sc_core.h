@@ -19,7 +19,6 @@ extern "C" {
 #define SC_MAX_ROUNDS 5
 #define SC_MAX_ATTEMPTS 3
 #define SC_MAX_HISTORY 24     // 会話の履歴がこれ以上なら、次のターンの始めに全部忘れる
-#define SC_MAX_BOOT_FAILURES 4
 #define SC_TG_GUIDE_PAGES 7  // Telegram の準備の手順のページ数
 #define SC_LOG_BACK_MAX 99   // ログをさかのぼれるページ数
 #define SC_BUBBLE_MAX 999    // 吹き出しのページ数
@@ -36,16 +35,14 @@ extern "C" {
 #define SC_EXECS_CAP 64
 
 // ---------- 型 ----------
-typedef enum { SC_BOOT, SC_ONBOARDING, SC_AVATAR, SC_SETTINGS, SC_UPDATING, SC_SAFEMODE, SC_POWEROFF } sc_screen_t;
-typedef enum { SC_OFORM, SC_OTRYING, SC_OFAILED } sc_onboard_t;
+typedef enum { SC_BOOT, SC_ONBOARDING, SC_AVATAR, SC_SETTINGS } sc_screen_t;
 // SC_SENTRY: セントリーモード（スマホから見張る）。SC_VCHAT: 本体だけで聞いて喋る会話（spec/voice.qnt）。SC_TALK は Realtime
 typedef enum { SC_IDLE, SC_TALK, SC_ANNOUNCE, SC_SENTRY, SC_VCHAT } sc_mode_t;
 typedef enum { SC_PTEXT, SC_PREALTIME } sc_provider_t;   // AI プロバイダー: テキストだけ（呼びかけると VChat）/ Realtime の音声を持つ（Talk）
 typedef enum { SC_VIDLE, SC_VLISTENING, SC_VTHINKING, SC_VSPEAKING } sc_vphase_t;
 typedef struct { sc_vphase_t phase; int32_t heard, answered, interrupted, bannered, abandoned; } sc_voice_t;   // voice.qnt の Voice
 typedef enum { SC_TNONE, SC_TCONNECTING, SC_TLISTENING, SC_TRESPONDING } sc_talk_t;
-typedef enum { SC_BOK, SC_BLOW, SC_BCRITICAL } sc_battery_t;
-typedef enum { SC_END_DONE, SC_END_TOUCH, SC_END_FAIL } sc_announce_end_t;
+typedef enum { SC_END_DONE, SC_END_TOUCH } sc_announce_end_t;   // 読み上げの終わり: 音が止まった / タッチで黙らせた
 typedef enum { SC_KOFF, SC_KSETTING, SC_KASK } sc_kbd_t;  // 本体のキーボード: 閉じている / 設定の項目 / 頼みごと
 typedef enum { SC_LOFF, SC_LBRIEF, SC_LALL } sc_log_view_t;   // ホームに重ねて出すログ: 閉じている / 要点 / 全部
 typedef enum { SC_BARE, SC_HACKER } sc_outfit_t;              // 3D の顔の服装: 普段の姿 / ハッカーの服
@@ -61,7 +58,7 @@ typedef struct {
     int32_t cell;
     sc_dir_t dir;                  // PKey
     sc_hold_phase_t phase;         // PHold
-    int32_t anchor, base;          // PHold
+    int32_t anchor;                // PHold: 起点のカーソル
 } sc_press_t;
 // 打った字は UTF-8 のバイト列で持つ（決めた文字列をそのまま NVS やエージェントに渡せる）。
 // 長さ・カーソルは「何字」で数える（仕様の List[str] と同じ）。バイト数は 1 字 4 バイトまでで足りる大きさ
@@ -74,14 +71,15 @@ typedef struct {
     sc_press_t press;
 } sc_kb_t;
 
-typedef enum { SC_CH_HEAD, SC_CH_LED, SC_CH_FACE, SC_CH_COUNT } sc_channel_t;
+typedef enum { SC_CH_HEAD, SC_CH_FACE, SC_CH_COUNT } sc_channel_t;
 typedef enum { SC_SRC_REMOTE, SC_SRC_TOOL, SC_SRC_STATUS, SC_SRC_TRACKER, SC_SRC_IDLEANIM, SC_SRC_BEAT, SC_SRC_COUNT } sc_req_src_t;
 #define SC_NO_OWNER (-1)
 
 typedef enum { SC_FROM_TELEGRAM, SC_FROM_CRON, SC_FROM_VOICE, SC_FROM_DEVICE } sc_source_t;
 typedef enum { SC_MSG_CHAT, SC_MSG_STOP, SC_MSG_RESUME } sc_tg_msg_t;
-typedef enum { SC_K_MOTION, SC_K_PHOTO, SC_K_SOUND, SC_K_CRONSET, SC_K_MEMORY, SC_K_WEAR_BARE, SC_K_WEAR_HACKER } sc_tool_kind_t;
-typedef enum { SC_TOK, SC_TBADARGS, SC_TUNKNOWN, SC_TDENIED, SC_TBUSY, SC_TFAIL, SC_TTIMEOUT } sc_tool_outcome_t;
+typedef enum { SC_K_MOTION, SC_K_PHOTO, SC_K_CRONSET, SC_K_WEAR_BARE, SC_K_WEAR_HACKER } sc_tool_kind_t;
+// SC_TOK は「受け付けて始めた」。効いたかどうかは確かめない。ほかは、実行していない
+typedef enum { SC_TOK, SC_TBADARGS, SC_TUNKNOWN, SC_TDENIED, SC_TBUSY } sc_tool_outcome_t;
 typedef enum { SC_R_TEXT, SC_R_TOOLS, SC_R_TRUNCATED, SC_R_ERR_RETRYABLE, SC_R_ERR_FATAL, SC_R_ERR_PARSE, SC_R_RATE_LIMITED, SC_R_PAUSED } sc_llm_kind_t;
 typedef enum { SC_READY, SC_AWAIT_LLM, SC_BACKOFF, SC_RUN_TOOL, SC_DONE } sc_phase_t;
 typedef enum { SC_F_TRUNCATED, SC_F_REJECTED, SC_F_BAD_RESPONSE, SC_F_RATE_LIMITED, SC_F_UNREACHABLE, SC_F_MAX_ROUNDS } sc_fail_reason_t;
@@ -92,9 +90,6 @@ typedef struct {
     bool stt;      // 文字起こし（VChat で聞いている間）
     bool camera;   // セントリーモードの配信と映像の比べ
 } sc_res_t;
-
-// 内蔵 RAM の作業領域（アリーナ）の持ち主（仕様の Arena）。同時に持つのは 1 つだけ
-typedef enum { SC_ARENA_NONE, SC_ARENA_TTS, SC_ARENA_STT, SC_ARENA_LISTEN, SC_ARENA_CAMERA, SC_ARENA_REALTIME } sc_arena_t;
 
 typedef struct { int32_t id; sc_tool_kind_t kind; } sc_call_t;
 
@@ -136,15 +131,15 @@ typedef struct {
 } sc_exec_t;
 
 typedef struct {
-    int32_t fired, spoken, interrupted, bannered, injected, dropped;
-    int32_t inbox_dropped, paused_dropped, lost_turns, talk_failed, cancelled_calls;
+    int32_t fired, spoken, interrupted, bannered, dropped;
+    int32_t inbox_dropped, paused_dropped, lost_turns, talk_failed;
     int32_t stall_alerts;   // セントリーモードで「止まった」と Telegram に知らせた回数
     int32_t saves;          // 本体で打った設定を保存した回数（保存するのは kbd_item の項目）
 } sc_counters_t;
 
 typedef struct {
-    sc_screen_t screen; sc_onboard_t onboard; bool asleep, overlay;
-    int32_t guide;  // 初期設定の入力待ちの間に出す、Telegram の準備の手順のページ
+    sc_screen_t screen; bool asleep;
+    int32_t guide;  // 初期設定の画面に出す、Telegram の準備の手順のページ
     sc_kbd_t kbd;   // 本体のキーボードが開いているか、何を打っているか
     sc_kb_t kb;     // キーボードの中身。閉じているときは空
     int32_t kbd_item;   // 打っている設定の項目。閉じたあとも、次に開くまで残る
@@ -154,11 +149,9 @@ typedef struct {
     sc_outfit_t outfit;   // 再起動しても残る（呼ぶ側が保存し、sc_init に渡す）
     sc_provider_t provider;   // 同じく、再起動しても残る
     sc_voice_t voice;     // VChat の中身
-    bool configured, healthy; int32_t boot_failures; bool ota_pending, running_new;
-    sc_battery_t battery; bool time_synced; int32_t cron_count;
+    bool configured, time_synced; int32_t cron_count;   // configured は起動のときに決まる
     bool wifi, internet, tailnet, remote;
     sc_mode_t mode; sc_res_t res; sc_talk_t talk;
-    sc_call_t voice_call; int32_t voice_call_len;   // 0 または 1
     int32_t queue; bool person;
     int32_t still; bool saw_motion;   // セントリーモード: 続けて変わらなかった回数 / 動きを見たか
     uint32_t req;                                    // bit (ch * SC_SRC_COUNT + src)
@@ -169,21 +162,19 @@ typedef struct {
 
 // ---------- 遷移（Quint の action と 1 対 1） ----------
 typedef enum {
-    SC_EV_POWER_ON, SC_EV_BOOT_DONE, SC_EV_MARK_HEALTHY, SC_EV_CRASH,
-    SC_EV_ONBOARD_SUBMIT, SC_EV_ONBOARD_RESULT, SC_EV_ONBOARD_RETRY, SC_EV_ONBOARD_SKIP,
-    SC_EV_GUIDE_NEXT, SC_EV_GUIDE_PREV,
-    SC_EV_SAFE_RETRY, SC_EV_FACTORY_RESET, SC_EV_SETTINGS_OPEN, SC_EV_SETTINGS_CLOSE, SC_EV_SETTINGS_REBOOT, SC_EV_OUTFIT_NEXT, SC_EV_PROVIDER_NEXT,
+    SC_EV_BOOT_DONE, SC_EV_ONBOARD_SKIP, SC_EV_GUIDE_NEXT, SC_EV_GUIDE_PREV,
+    SC_EV_SETTINGS_OPEN, SC_EV_SETTINGS_CLOSE, SC_EV_SETTINGS_REBOOT, SC_EV_OUTFIT_NEXT, SC_EV_PROVIDER_NEXT,
     SC_EV_LOG_OPEN, SC_EV_LOG_SWITCH, SC_EV_LOG_SCROLL, SC_EV_LOG_CLOSE, SC_EV_BUBBLE_SHOW,
-    SC_EV_OTA_START, SC_EV_OTA_DONE, SC_EV_BATTERY_TO, SC_EV_SLEEP, SC_EV_TOUCH,
+    SC_EV_SLEEP, SC_EV_TOUCH,
     SC_EV_KBD_SETTING, SC_EV_KBD_ASK, SC_EV_KBD_CANCEL,
     SC_EV_KB_DOWN, SC_EV_KB_MOVE, SC_EV_KB_HOLD, SC_EV_KB_SLIDE, SC_EV_KB_UP,
-    SC_EV_WIFI_UP, SC_EV_WIFI_DOWN, SC_EV_INTERNET_UP, SC_EV_INTERNET_DOWN,
+    SC_EV_WIFI_UP, SC_EV_WIFI_DOWN, SC_EV_INTERNET_UP,
     SC_EV_TAILNET_UP, SC_EV_TAILNET_DOWN, SC_EV_REMOTE_CONNECT, SC_EV_REMOTE_DISCONNECT,
     SC_EV_REMOTE_CMD, SC_EV_REMOTE_RELEASE, SC_EV_NTP_SYNC, SC_EV_SENTRY_START, SC_EV_SENTRY_STOP, SC_EV_SENTRY_FRAME,
     SC_EV_WAKE, SC_EV_HEARD, SC_EV_HEARD_NOTHING, SC_EV_CHAT_REPLY, SC_EV_SPEAK_END, SC_EV_TALK_CONNECTED, SC_EV_TALK_CONNECT_FAIL, SC_EV_USER_SPOKE, SC_EV_RESPONSE_DONE,
-    SC_EV_BARGE_IN, SC_EV_TALK_END, SC_EV_TALK_DROP, SC_EV_VOICE_CALL, SC_EV_VOICE_TOOL_RUN,
+    SC_EV_BARGE_IN, SC_EV_TALK_END, SC_EV_TALK_DROP,
     SC_EV_NOTICE, SC_EV_DRAIN_QUEUE, SC_EV_ANNOUNCE_END, SC_EV_PERSON_FOUND, SC_EV_PERSON_LOST,   // NOTICE: 外から通知が届いた（noticeIn）
-    SC_EV_BEAT_ON, SC_EV_BEAT_OFF, SC_EV_TOOL_LEASE_EXPIRE,
+    SC_EV_BEAT_ON, SC_EV_BEAT_OFF, SC_EV_TOOL_LEASE_EXPIRE, SC_EV_BUBBLE_EXPIRE,
     SC_EV_TG_ARRIVE, SC_EV_CRON_FIRE, SC_EV_AGENT_START, SC_EV_LLM, SC_EV_BACKOFF_ELAPSED,
     SC_EV_RUN_TOOL, SC_EV_FINISH,
     SC_EV_COUNT
@@ -191,14 +182,12 @@ typedef enum {
 
 typedef struct {
     sc_event_kind_t kind;
-    bool ok;                         // onboardResult / otaDone / drainQueue(ttsOk) / chatReply(ttsOk) / sentryFrame(changed)
-    sc_battery_t battery;            // batteryTo
+    bool ok;                         // drainQueue(ttsOk) / chatReply(ttsOk) / sentryFrame(changed)
     sc_announce_end_t how;           // announceEnd / speakEnd
     sc_tg_msg_t msg;                 // tgArrive
-    sc_tool_kind_t kind_arg;         // voiceCall
-    sc_tool_outcome_t ran;           // voiceToolRun / runTool
+    sc_tool_outcome_t ran;           // runTool
     sc_llm_kind_t llm;               // llm
-    int32_t arg;                     // kbDown のマス / kbMove の向き（sc_dir_t）/ kbSlide の字数 / logScroll の向き / bubbleShow のページ数
+    int32_t arg;                     // kbDown のマス / kbMove の向き（sc_dir_t）/ kbSlide の字数 / kbdSetting の項目 / logScroll の向き / bubbleShow のページ数
     sc_tool_kind_t tools[SC_MAX_TOOLS_PER_RESP];  // llm(RTools)
     int32_t tools_len;
 } sc_event_t;
@@ -212,9 +201,7 @@ sc_err_t sc_apply(sc_world_t *w, const sc_event_t *e);
 
 // ---------- 方針（純粋な関数） ----------
 int sc_owner_of(uint32_t req, sc_channel_t ch);   // SC_NO_OWNER または sc_req_src_t
-bool sc_voice_ok(sc_tool_kind_t k);
 sc_mood_t sc_mood(const sc_agent_t *a);
-sc_arena_t sc_arena_owner(sc_res_t r);   // 資源 r のときのアリーナの持ち主（仕様の arenaOwner）
 
 // ---------- かな漢字変換（kbd.qnt の cands） ----------
 // イベントのあと変換中なら、呼ぶ側は毎回、辞書の sel 番目の候補 word（送りがなは付けない）と候補の数 n を渡す。

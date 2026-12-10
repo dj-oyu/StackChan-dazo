@@ -14,19 +14,17 @@
 //   - 考えている間は 3 つとも止める（Claude につなぐ TLS に内蔵 RAM を空ける）
 //   - 聞き取った頼みごとは、黙って消えない（喋った・黙らせた・吹き出しだけ・捨てた、のどれかに必ず数える）
 // 時間（何秒黙ったら終わるか、など）は書かない。「起こった」という出来事として扱う。
-// これだけを動かす行動・不変条件・シナリオは voice_test.qnt にある。
+// シナリオは stackchan_test.qnt の chat* のテストにある。
 module voice {
   type VPhase = VIdle | VListening | VThinking | VSpeaking
-  // 読み上げの終わり（通知の読み上げと共通）: 最後まで喋った / タッチで黙らせた / 途中で失敗した
-  type AnnounceEnd = EndDone | EndTouch | EndFail
-  // 内蔵 RAM を使う 3 つ
-  type VRes = { wakenet: bool, stt: bool, tts: bool }
+  // 読み上げの終わり（通知の読み上げと共通）: 音が止まった / タッチで黙らせた
+  type AnnounceEnd = EndDone | EndTouch
   // 「黙って消えない」を確かめるための数
   type VCount = {
     heard: int,         // 聞き取れた頼みごと
-    answered: int,      // 返事を最後まで喋った
+    answered: int,      // 返事の音が止まった（喋り終えたか、途中で合成が止まった。本体は区別しない）
     interrupted: int,   // 返事をタッチで黙らせた
-    bannered: int,      // 返事を吹き出しだけにした（読み上げを始められない・途中で失敗した）
+    bannered: int,      // 返事を吹き出しだけにした（読み上げを始められない）
     abandoned: int,     // 返事の前、または喋っている途中で会話が終わった
   }
   type Voice = { phase: VPhase, n: VCount }
@@ -34,8 +32,6 @@ module voice {
   pure val VCOUNT0: VCount = { heard: 0, answered: 0, interrupted: 0, bannered: 0, abandoned: 0 }
   pure val VOICE0: Voice = { phase: VIdle, n: VCOUNT0 }
 
-  // 資源の表: 段階 → 動かしておくもの。待ち受けの wakenet は「聞いてよい」で、画面や文字入力で止めるのは stackchan.qnt の表
-  pure def voiceRes(p: VPhase): VRes = { wakenet: p == VIdle, stt: p == VListening, tts: p == VSpeaking }
   // 返事がまだ届け終わっていない頼みごとがあるか
   pure def inFlight(p: VPhase): bool = p == VThinking or p == VSpeaking
   // 聞き取った頼みごとは、黙って消えない
@@ -43,7 +39,7 @@ module voice {
     v.n.heard == v.n.answered + v.n.interrupted + v.n.bannered + v.n.abandoned + (if (inFlight(v.phase)) 1 else 0)
 
   // ---------- 遷移（条件 vCanX と関数 vX） ----------
-  // ウェイクワード / 画面のタッチ。返事を作るのにインターネットが要る
+  // 顔のタッチ（ウェイクワードは、まだつないでいない）。返事を作るのにインターネットが要る
   pure def vCanWake(v: Voice, online: bool): bool = v.phase == VIdle and online
   pure def vWake(v: Voice): Voice = { ...v, phase: VListening }
 
@@ -64,12 +60,11 @@ module voice {
     n: match how {
       | EndDone => { ...v.n, answered: v.n.answered + 1 }
       | EndTouch => { ...v.n, interrupted: v.n.interrupted + 1 }
-      | EndFail => { ...v.n, bannered: v.n.bannered + 1 }
     },
   }
 
   // 会話が終わる: 黙ったまま時間が過ぎた・何も聞き取れなかった / 聞いている・考えている間のタッチ /
-  // 電池切れ・再起動・画面やモードの切り替え。待ち受けなら何も変わらない
+  // 画面やモードの切り替え。待ち受けなら何も変わらない
   pure def vEnd(v: Voice): Voice =
     { phase: VIdle, n: { ...v.n, abandoned: v.n.abandoned + (if (inFlight(v.phase)) 1 else 0) } }
 }

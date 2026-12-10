@@ -3,9 +3,11 @@
 #include "robot/robot.h"
 #include "voice/voice.h"
 
-static sc_world_t s_w;
+#include "esp_attr.h"
+EXT_RAM_BSS_ATTR static sc_world_t s_w;   // 内蔵 RAM はマイクと通信に回す
 static sc_res_t s_on;  // 今つけている資源（起動したときは全部切れている）
-static int s_owner[SC_CH_COUNT] = {SC_NO_OWNER, SC_NO_OWNER, SC_NO_OWNER};
+static int s_owner[SC_CH_COUNT] = {SC_NO_OWNER, SC_NO_OWNER};
+static_assert(ROBOT_HEAD == (int)SC_CH_HEAD && ROBOT_FACE == (int)SC_CH_FACE, "RobotPart は Channel と同じ並び");
 
 static sc_outfit_t s_outfit;   // 今、顔に着せている服（起動したときは普段の姿）
 static sc_mood_t s_mood;   // 今、顔と首に出している様子（起動したときは Calm）
@@ -13,11 +15,11 @@ static_assert(MOOD_CALM == (int)SC_CALM && MOOD_SORRY == (int)SC_SORRY, "MotionM
 
 static_assert(DRIVER_REMOTE == SC_SRC_REMOTE + 1 && DRIVER_BEAT == SC_SRC_BEAT + 1, "RobotDriver は ReqSrc と同じ並び");
 
-// 今の状態 s_w に合わせて、資源と首・LED・表情を切り替える。
+// 今の状態 s_w に合わせて、資源と首・表情を切り替える。
 // 資源をどうしたいかは仕様の表（sc_core の res）で決まっていて、ここは順番だけを決める
 static void sync() {
     const sc_res_t &want = s_w.res;
-    // 1. 先に止める。内蔵 RAM の作業領域（アリーナ）を使うもの（sc_arena_owner。仕様の arenaOneOwner で 1 つまで）は、
+    // 1. 先に止める。内蔵 RAM の作業領域（アリーナ）を使うもの（仕様の arenaUsers。arenaOneOwner で 1 つまで）は、
     //    止める関数が使い終わるまで待つので、止めてから始めれば持ち主が重ならない（§14.3）
     if (s_on.idle_motion && !want.idle_motion) robot_idle_motion(false);
     if (s_on.beat && !want.beat) robot_beat(false);
@@ -40,7 +42,7 @@ static void sync() {
     if (!s_on.idle_motion && want.idle_motion) robot_idle_motion(true);
     bool camera_started = !s_on.camera && want.camera;
     s_on = want;
-    // 3. 首・LED・表情は、要求のうち一番優先度の高いものに渡す
+    // 3. 首・表情は、要求のうち一番優先度の高いものに渡す
     for (int ch = 0; ch < SC_CH_COUNT; ch++) {
         int o = sc_owner_of(s_w.req, (sc_channel_t)ch);
         if (o == s_owner[ch]) continue;

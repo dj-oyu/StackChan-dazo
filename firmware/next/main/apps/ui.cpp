@@ -40,8 +40,7 @@ static constexpr int kPad = 10;
 static const char *s_title = "", *s_body = "", *s_hint = "";
 static char s_page[26];   // "%d / %d" が入る長さ
 static int s_shown_guide = -2;           // 今出している手順のページ（-1 は手順を出していない）
-static sc_screen_t s_shown_screen = SC_POWEROFF;
-static sc_onboard_t s_shown_onboard = SC_OFORM;
+static int s_shown_screen = -1;         // 今出している画面（sc_screen_t）。-1 は、次の ui_show で必ず描き直す
 static bool s_shown_sentry = false;
 // 見張りの間だけ出す、本体のページの QR コード。1 行が 1 つの数で、ビット x が左から x 番目のマス
 static uint32_t s_qr[32];
@@ -49,7 +48,7 @@ static int s_qr_n;   // 1 辺のマスの数。0 は QR コードがない
 
 void ui_set_url(const char *url) {
     s_qr_n = 0;
-    s_shown_screen = SC_POWEROFF;   // 次の ui_show で描き直す
+    s_shown_screen = -1;   // 次の ui_show で描き直す
     if (!url[0]) return;
     esp_qrcode_config_t cfg = {};
     cfg.display_func = [](esp_qrcode_handle_t qr) {
@@ -92,7 +91,7 @@ static int64_t s_reveal_until;
 
 void ui_set_item(int item, ItemState state) {
     s_item[item] = state;
-    s_shown_screen = SC_POWEROFF;   // 次の ui_show で描き直す
+    s_shown_screen = -1;   // 次の ui_show で描き直す
 }
 
 static bool masked() { return s_w->kbd == SC_KSETTING && kItems[s_w->kbd_item].secret; }
@@ -295,18 +294,12 @@ static void show_text(const char *title, const char *body) {
 static void show_screen(const sc_world_t *w) {
     switch (w->screen) {
     case SC_BOOT: show_text("StackChan", "起動しています…"); break;
-    case SC_ONBOARDING:
-        if (w->onboard == SC_OTRYING) show_text("初期設定", "確認しています…");
-        else if (w->onboard == SC_OFAILED) show_text("初期設定", "つながりませんでした。\n設定ページで入力し直してください。");
-        break;
+    case SC_ONBOARDING: break;   // show_guide が描く
     case SC_AVATAR:   // セントリーモードのほかは、main が 3D の顔を描く
         if (w->mode == SC_SENTRY) show_text("セントリーモード", "");   // 下に本体のページの QR コード
         else show_text("StackChan", "");
         break;
     case SC_SETTINGS: break;   // draw_settings が描く
-    case SC_UPDATING: show_text("更新", "更新しています…\n電源を切らないでください。"); break;
-    case SC_SAFEMODE: show_text("セーフモード", "起動に何度も失敗しました。\n画面をタッチすると、もう一度起動します。"); break;
-    case SC_POWEROFF: show_text("", ""); break;
     }
 }
 
@@ -328,12 +321,12 @@ bool ui_show(const sc_world_t *w) {
     update_reveal();
     find_page();
     if (w->log != SC_LOFF) logview_load(w);
-    bool form = w->screen == SC_ONBOARDING && w->onboard == SC_OFORM;
+    bool form = w->screen == SC_ONBOARDING;
     int guide = form ? (int)w->guide : -1;
     bool sentry = w->mode == SC_SENTRY;
     const bool worn = w->screen == SC_SETTINGS && w->outfit * 2 + w->provider != chosen;   // 設定画面の、今の服か音声の名前が変わる
     chosen = w->outfit * 2 + w->provider;
-    if (w->log == SC_LOFF && !typing && !was_typing && !worn && guide == s_shown_guide && w->screen == s_shown_screen && w->onboard == s_shown_onboard && sentry == s_shown_sentry)
+    if (w->log == SC_LOFF && !typing && !was_typing && !worn && guide == s_shown_guide && (int)w->screen == s_shown_screen && sentry == s_shown_sentry)
         return false;
     if (form) show_guide(guide);
     else show_screen(w);
@@ -343,7 +336,6 @@ bool ui_show(const sc_world_t *w) {
     }
     s_shown_guide = guide;
     s_shown_screen = w->screen;
-    s_shown_onboard = w->onboard;
     s_shown_sentry = sentry;
     return true;
 }

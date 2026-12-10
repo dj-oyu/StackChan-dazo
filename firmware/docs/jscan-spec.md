@@ -7,7 +7,7 @@ cJSON の今の使い方を全部洗い出し、そこから要るものだけ�
 ## 1. 目的と範囲
 
 - ファームから cJSON を外す。使っているのは次の 6 か所である（2 章）。
-  - `next/main/brain/chat.cpp`
+  - `next/main/brain/chat.cpp`（2026-12-11 に `next/components/zclaw/zc_json.c`・`include/zc_json.h` へ移した。下の「chat.cpp」「chat」はこれのこと）
   - `next/main/brain/brain.cpp`
   - zclaw の `telegram.c`
   - microlink の `ml_coord.c`、`ml_filter.c`、`microlink.c`

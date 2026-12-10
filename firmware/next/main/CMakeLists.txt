@@ -2,14 +2,14 @@
 # sdkconfig.defaults.mosaico）、どちらでもなければ CoreS3（sdkconfig.defaults.cores3）
 set(srcs "main.cpp" "mode.cpp" "voice/voice.cpp" "robot/robot.cpp" "robot/motion.cpp" "apps/ui.cpp" "apps/text.cpp" "apps/touch.cpp"
          "apps/log.cpp" "apps/logview.cpp" "apps/voiceui.cpp")
-set(net_srcs "net/net.cpp" "net/web.cpp" "net/tg.cpp" "net/tailnet.cpp" "brain/brain.cpp" "brain/chat.cpp" "dict.cpp")
+set(net_srcs "net/net.cpp" "net/web.cpp" "net/tg.cpp" "net/tailnet.cpp" "brain/brain.cpp" "dict.cpp")
 if(CONFIG_SC_BOARD_QEMU)
     list(APPEND srcs "devices/qemu.cpp")
 elseif(CONFIG_SC_BOARD_MOSAICO)   # 読み上げと文字起こしはある。ウェイクワード・エコーキャンセル（esp-sr）・Realtime・カメラはない
     list(APPEND srcs "devices/mosaico.cpp" "devices/mosaico_usb.c" "voice/tts.cpp" "voice/stt.cpp" "voice/cloud_stt.cpp" "voice/listen.cpp" ${net_srcs})
 else()
     list(APPEND srcs "devices/cores3.cpp" "net/net.cpp" "net/web.cpp" "net/tg.cpp" "net/tailnet.cpp"
-         "brain/brain.cpp" "brain/chat.cpp" "dict.cpp" "voice/tts.cpp" "voice/stt.cpp" "voice/listen.cpp" "voice/realtime.cpp" "voice/rt.cpp" "devices/mic.cpp" "devices/echo.cpp" "devices/pcm.cpp" "devices/arena.cpp" "devices/charlcd.cpp" "devices/marquee.cpp")
+         "brain/brain.cpp" "dict.cpp" "voice/tts.cpp" "voice/stt.cpp" "voice/listen.cpp" "voice/realtime.cpp" "voice/rt.cpp" "devices/mic.cpp" "devices/echo.cpp" "devices/pcm.cpp" "devices/arena.cpp" "devices/charlcd.cpp" "devices/marquee.cpp")
 endif()
 idf_component_register(
     SRCS ${srcs}

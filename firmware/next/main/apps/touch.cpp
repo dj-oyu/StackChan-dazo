@@ -82,7 +82,7 @@ static bool tapped(const sc_world_t *w, sc_event_t *e) {
         // そうでなければ、消えている画面をつける・吹き出しを進める・入力欄を出す。出ていれば、入力欄でキーボードを開く
         bool face = s.y0 < kFieldTop && s.y < kFieldTop;
         e->kind = SC_EV_WAKE;
-        if (!(face && !w->asleep && !w->overlay && w->bubble == 0 && sc_can(w, e)))
+        if (!(face && !w->asleep && w->bubble == 0 && sc_can(w, e)))
             e->kind = w->field && s.y0 >= kFieldTop && s.y >= kFieldTop ? SC_EV_KBD_ASK : SC_EV_TOUCH;
     }
     else if (w->screen == SC_ONBOARDING) e->kind = s.x < kItemW ? SC_EV_GUIDE_PREV : SC_EV_GUIDE_NEXT;
