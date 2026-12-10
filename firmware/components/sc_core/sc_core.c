@@ -6,11 +6,7 @@
 
 #define REQ(ch, src) (1u << ((ch) * SC_SRC_COUNT + (src)))
 
-static uint32_t req_src_mask(sc_req_src_t src) {
-    uint32_t m = 0;
-    for (int ch = 0; ch < SC_CH_COUNT; ch++) m |= REQ(ch, src);
-    return m;
-}
+static uint32_t req_src_mask(sc_req_src_t src) { return REQ(SC_CH_HEAD, src) | REQ(SC_CH_FACE, src); }
 
 // ============================================================
 // 方針
@@ -28,19 +24,10 @@ static sc_res_t want_res(sc_screen_t s, sc_mode_t m, bool asleep, sc_kbd_t k, sc
         .realtime = home && m == SC_TALK,
         .tts = home && (m == SC_ANNOUNCE || (m == SC_VCHAT && vp == SC_VSPEAKING)),
         .stt = home && m == SC_VCHAT && vp == SC_VLISTENING,
-        .display = s != SC_POWEROFF && !asleep,
+        .display = !asleep,
         .camera = home && m == SC_SENTRY,
     };
     return r;
-}
-
-sc_arena_t sc_arena_owner(sc_res_t r) {
-    if (r.tts) return SC_ARENA_TTS;
-    if (r.stt) return SC_ARENA_STT;
-    if (r.wakenet || r.tracker) return SC_ARENA_LISTEN;
-    if (r.camera) return SC_ARENA_CAMERA;
-    if (r.realtime) return SC_ARENA_REALTIME;
-    return SC_ARENA_NONE;
 }
 
 // 喋っている（この間は画面と音のほかは何も進めない。エージェントも止める）
@@ -51,8 +38,9 @@ static int prio(sc_req_src_t s) {
     case SC_SRC_REMOTE: return 5;
     case SC_SRC_TOOL: return 4;
     case SC_SRC_STATUS: return 3;
-    case SC_SRC_TRACKER: return 2;
-    default: return 1;  // IdleAnim / Beat
+    case SC_SRC_TRACKER:
+    case SC_SRC_BEAT: return 2;
+    default: return 1;  // IdleAnim
     }
 }
 
@@ -64,10 +52,6 @@ int sc_owner_of(uint32_t req, sc_channel_t ch) {
     return best;
 }
 
-bool sc_voice_ok(sc_tool_kind_t k) {
-    return k != SC_K_SOUND;
-}
-
 sc_mood_t sc_mood(const sc_agent_t *a) {
     if (a->phase == SC_READY) return SC_CALM;
     if (a->phase != SC_DONE) return SC_THINKING;
@@ -77,21 +61,17 @@ sc_mood_t sc_mood(const sc_agent_t *a) {
 #define ALLOW (-1)
 // 実行の前の検査。ALLOW か、止めた理由の結果を返す
 static int precheck(const sc_world_t *w, sc_tool_kind_t k, sc_source_t src) {
-    bool idle_home = w->mode == SC_IDLE && w->screen == SC_AVATAR;
-    if (src == SC_FROM_VOICE && !sc_voice_ok(k)) return SC_TUNKNOWN;
     if (k == SC_K_CRONSET && src == SC_FROM_CRON) return SC_TDENIED;
     if (k == SC_K_CRONSET && w->cron_count >= SC_MAX_CRON) return SC_TDENIED;
-    if (k == SC_K_PHOTO) {
-        if (src == SC_FROM_VOICE) return w->mode == SC_TALK || w->mode == SC_VCHAT ? ALLOW : SC_TBUSY;
-        return (w->mode == SC_IDLE || w->mode == SC_SENTRY) && w->screen == SC_AVATAR ? ALLOW : SC_TBUSY;   // 見張りの間も撮れる
+    if (k == SC_K_PHOTO) {   // 仕様の photoOk: 声の会話からは会話の間、ほかからは待機中か見張りの間のホーム
+        if (src == SC_FROM_VOICE) return w->mode == SC_VCHAT ? ALLOW : SC_TBUSY;
+        return (w->mode == SC_IDLE || w->mode == SC_SENTRY) && w->screen == SC_AVATAR ? ALLOW : SC_TBUSY;
     }
-    if (k == SC_K_SOUND) return idle_home ? ALLOW : SC_TBUSY;
     if (k == SC_K_MOTION) return w->screen == SC_AVATAR && w->kbd == SC_KOFF && w->mode != SC_SENTRY ? ALLOW : SC_TBUSY;
     return ALLOW;
 }
 
-static bool is_executed(sc_tool_outcome_t o) { return o == SC_TOK || o == SC_TFAIL || o == SC_TTIMEOUT; }
-static bool ran_ok(sc_tool_outcome_t o) { return is_executed(o) || o == SC_TBADARGS || o == SC_TUNKNOWN; }
+static bool ran_ok(sc_tool_outcome_t o) { return o == SC_TOK || o == SC_TBADARGS || o == SC_TUNKNOWN; }
 
 static bool agent_active(const sc_world_t *w) {
     return w->configured && (w->screen == SC_AVATAR || w->screen == SC_SETTINGS);
@@ -115,11 +95,9 @@ static void agent0(sc_agent_t *a) {
 void sc_init(sc_world_t *w, bool configured, sc_outfit_t outfit, sc_provider_t provider) {
     memset(w, 0, sizeof *w);
     w->screen = SC_BOOT;
-    w->onboard = SC_OFORM;
     w->configured = configured;
     w->outfit = outfit;
     w->provider = provider;
-    w->battery = SC_BOK;
     w->mode = SC_IDLE;
     w->res = want_res(SC_BOOT, SC_IDLE, false, SC_KOFF, SC_VIDLE);
     sc_kb_start(&w->kb, SC_MKANA);
@@ -161,19 +139,13 @@ static void go_k(sc_world_t *w, sc_screen_t s, sc_mode_t m, bool asleep, sc_kbd_
     if (!keep_tracker) req &= ~req_src_mask(SC_SRC_TRACKER);
     if (!keep_beat) req &= ~req_src_mask(SC_SRC_BEAT);
     if (r.idle_motion) req |= REQ(SC_CH_HEAD, SC_SRC_IDLEANIM) | REQ(SC_CH_FACE, SC_SRC_IDLEANIM);
-    if (m != SC_IDLE) req |= REQ(SC_CH_LED, SC_SRC_STATUS) | REQ(SC_CH_FACE, SC_SRC_STATUS);
-    bool stay_talk = m == SC_TALK && w->mode == SC_TALK;
-    bool stay_sentry = m == SC_SENTRY && w->mode == SC_SENTRY;
+    if (m != SC_IDLE) req |= REQ(SC_CH_FACE, SC_SRC_STATUS);
 
     w->req = s == SC_AVATAR ? req : 0;
     w->person = w->person && keep_tracker;
-    w->talk = m == SC_TALK ? (stay_talk ? w->talk : SC_TCONNECTING) : SC_TNONE;
-    if (!stay_talk) {
-        w->n.cancelled_calls += w->voice_call_len;
-        w->voice_call_len = 0;
-    }
-    w->overlay = w->overlay && stay_talk;
-    if (!stay_sentry) { w->still = 0; w->saw_motion = false; }
+    w->talk = m == SC_TALK ? SC_TCONNECTING : SC_TNONE;   // Talk と Sentry には Idle からしか入らない
+    w->still = 0;
+    w->saw_motion = false;
     w->screen = s;
     w->mode = m;
     w->asleep = asleep;
@@ -187,58 +159,23 @@ static void go_k(sc_world_t *w, sc_screen_t s, sc_mode_t m, bool asleep, sc_kbd_
 // 画面やモードを変える go は、いつもキーボードを閉じる
 static void go(sc_world_t *w, sc_screen_t s, sc_mode_t m, bool asleep) { go_k(w, s, m, asleep, SC_KOFF); }
 
-// 再起動・電源断: RAM の状態はすべて消える。消えたものは数に残す
-static void reset_all(sc_world_t *w, sc_screen_t s) {
-    w->n.dropped += w->queue + (w->mode == SC_ANNOUNCE ? 1 : 0);
+// 再起動: RAM の状態はすべて消える。消えたもの（積んだ通知・途中のターン・受信キュー）は数に残す
+static void f_settings_reboot(sc_world_t *w) {
+    w->n.dropped += w->queue;
     w->n.lost_turns += w->ag.phase != SC_READY ? 1 : 0;
     w->n.inbox_dropped += w->ag.inbox_len;
-    w->n.cancelled_calls += w->voice_call_len;
-    v_end(&w->voice);
-    // 残すもの: configured, outfit, provider, boot_failures, ota_pending, running_new, battery, cron_count, execs, next_id, n, voice の数
-    w->screen = s;
-    w->onboard = SC_OFORM;
+    // 残すもの: configured, outfit, provider, cron_count, execs, next_id, n, voice（設定画面なので、段階は VIdle）
+    w->screen = SC_BOOT;
     w->guide = 0;
-    w->kbd = SC_KOFF;
     w->kbd_item = 0;
-    w->field = false;
-    w->log = SC_LOFF;
-    w->log_back = w->bubble = 0;
-    sc_kb_start(&w->kb, SC_MKANA);
+    w->bubble = 0;
     sc_kb_start(&w->draft, SC_MKANA);
-    w->asleep = false;
-    w->overlay = false;
-    w->healthy = false;
     w->time_synced = false;
     w->wifi = w->internet = w->tailnet = w->remote = false;
-    w->mode = SC_IDLE;
-    w->res = want_res(s, SC_IDLE, false, SC_KOFF, SC_VIDLE);
-    w->talk = SC_TNONE;
-    w->voice_call_len = 0;
+    w->res = want_res(SC_BOOT, SC_IDLE, false, SC_KOFF, SC_VIDLE);
     w->queue = 0;
-    w->person = false;
-    w->still = 0;
-    w->saw_motion = false;
     w->req = 0;
     agent0(&w->ag);
-}
-
-// ============================================================
-// 起動・設定・電源
-// ============================================================
-static void f_boot_done(sc_world_t *w) {
-    if (w->boot_failures >= SC_MAX_BOOT_FAILURES) go(w, SC_SAFEMODE, SC_IDLE, false);
-    else if (w->configured) go(w, SC_AVATAR, SC_IDLE, false);
-    else { go(w, SC_ONBOARDING, SC_IDLE, false); w->onboard = SC_OFORM; }
-}
-
-static void f_crash(sc_world_t *w) {
-    int32_t failures = (w->healthy ? 0 : w->boot_failures) + 1;
-    bool rollback = w->ota_pending && !w->healthy;
-    bool ota = w->ota_pending, nw = w->running_new;
-    reset_all(w, SC_BOOT);
-    w->boot_failures = failures > SC_MAX_BOOT_FAILURES ? SC_MAX_BOOT_FAILURES : failures;
-    w->ota_pending = ota && !rollback;
-    w->running_new = nw && !rollback;
 }
 
 // ============================================================
@@ -256,34 +193,21 @@ static void fail_talk(sc_world_t *w) {
     }
 }
 
-static void net_cut(sc_world_t *w, bool wifi, bool internet, bool tailnet) {
-    w->wifi = wifi;
-    w->internet = internet;
-    w->tailnet = tailnet;
-    if (!wifi) drop_remote(w);   // 遠隔操作は LAN か tailnet。Wi-Fi が落ちたら切れる
-    if (!internet) fail_talk(w);
-}
-
 // ============================================================
 // 通知とツール
 // ============================================================
-// AI の返事と外からの通知は積んでおき、エージェントが手すきになってから読み上げる（drainQueue）
+// AI の返事と外からの通知は積んでおき、エージェントが手すきになってから読み上げる（drainQueue）。
+// Realtime の会話中といっぱいのときは、積まずに捨てて数える
 static void notice_arrive(sc_world_t *w) {
     w->n.fired++;
-    if (w->mode == SC_TALK) w->n.injected++;
-    else if (w->queue < SC_MAX_QUEUE) w->queue++;
+    if (w->mode != SC_TALK && w->queue < SC_MAX_QUEUE) w->queue++;
     else w->n.dropped++;
 }
 
-static void tool_effect(sc_world_t *w, sc_tool_kind_t k, sc_source_t src, sc_tool_outcome_t o) {
+static void tool_effect(sc_world_t *w, sc_tool_kind_t k, sc_tool_outcome_t o) {
     if (o != SC_TOK) return;
     switch (k) {
-    case SC_K_MOTION:
-        w->req |= REQ(SC_CH_HEAD, SC_SRC_TOOL) | REQ(SC_CH_LED, SC_SRC_TOOL) | REQ(SC_CH_FACE, SC_SRC_TOOL);
-        break;
-    case SC_K_PHOTO:
-        if (src == SC_FROM_VOICE && w->mode == SC_TALK) w->overlay = true;   // Realtime の会話中だけ、確認パネルを出す
-        break;
+    case SC_K_MOTION: w->req |= req_src_mask(SC_SRC_TOOL); break;
     case SC_K_CRONSET: w->cron_count++; break;
     case SC_K_WEAR_BARE: w->outfit = SC_BARE; break;
     case SC_K_WEAR_HACKER: w->outfit = SC_HACKER; break;
@@ -359,7 +283,7 @@ static void f_run_tool(sc_world_t *w, sc_tool_outcome_t ran) {
     sc_source_t src = a->source;
     sc_tool_outcome_t o = final_outcome(w, c.kind, src, ran);
     log_exec(w, c, o, src);
-    tool_effect(w, c.kind, src, o);
+    tool_effect(w, c.kind, o);
     history_push(a, (sc_entry_t){.kind = SC_E_TOOL_RESULT, .result_id = c.id, .outcome = o, .is_error = o != SC_TOK});
     for (int i = 1; i < a->pending_len; i++) a->pending[i - 1] = a->pending[i];
     a->pending_len--;
@@ -390,33 +314,18 @@ static bool can_kbd_submit(const sc_world_t *w) {
 bool sc_can(const sc_world_t *w, const sc_event_t *e) {
     const sc_agent_t *a = &w->ag;
     switch (e->kind) {
-    case SC_EV_POWER_ON: return w->screen == SC_POWEROFF;
     case SC_EV_BOOT_DONE: return w->screen == SC_BOOT;
-    case SC_EV_MARK_HEALTHY: return w->screen == SC_AVATAR && !w->healthy;
-    case SC_EV_CRASH: return w->screen != SC_POWEROFF;
-    case SC_EV_ONBOARD_SUBMIT: return w->screen == SC_ONBOARDING && w->onboard == SC_OFORM && w->kbd == SC_KOFF;
-    case SC_EV_ONBOARD_RESULT: return w->screen == SC_ONBOARDING && w->onboard == SC_OTRYING;
-    case SC_EV_ONBOARD_RETRY: return w->screen == SC_ONBOARDING && w->onboard == SC_OFAILED;
-    case SC_EV_ONBOARD_SKIP: return w->screen == SC_ONBOARDING && w->onboard != SC_OTRYING && w->kbd == SC_KOFF;
-    case SC_EV_GUIDE_NEXT:
-        return w->screen == SC_ONBOARDING && w->onboard == SC_OFORM && w->kbd == SC_KOFF &&
-               w->guide < SC_TG_GUIDE_PAGES - 1;
-    case SC_EV_GUIDE_PREV:
-        return w->screen == SC_ONBOARDING && w->onboard == SC_OFORM && w->kbd == SC_KOFF && w->guide > 0;
-    case SC_EV_SAFE_RETRY: return w->screen == SC_SAFEMODE;
-    case SC_EV_FACTORY_RESET: return (w->screen == SC_SETTINGS || w->screen == SC_SAFEMODE) && w->kbd == SC_KOFF;
+    case SC_EV_ONBOARD_SKIP: return w->screen == SC_ONBOARDING;
+    case SC_EV_GUIDE_NEXT: return w->screen == SC_ONBOARDING && w->guide < SC_TG_GUIDE_PAGES - 1;
+    case SC_EV_GUIDE_PREV: return w->screen == SC_ONBOARDING && w->guide > 0;
     case SC_EV_SETTINGS_OPEN: return w->screen == SC_AVATAR && w->mode == SC_IDLE && !w->asleep && w->kbd == SC_KOFF;
     case SC_EV_SETTINGS_CLOSE: return w->screen == SC_SETTINGS && w->kbd == SC_KOFF;
     case SC_EV_SETTINGS_REBOOT:
     case SC_EV_PROVIDER_NEXT:
     case SC_EV_OUTFIT_NEXT: return w->screen == SC_SETTINGS && w->kbd == SC_KOFF;
-    case SC_EV_OTA_START:
-        return w->screen == SC_SETTINGS && w->kbd == SC_KOFF && w->internet && w->battery == SC_BOK && a->phase == SC_READY && !w->ota_pending;
-    case SC_EV_OTA_DONE: return w->screen == SC_UPDATING;
-    case SC_EV_BATTERY_TO: return w->screen != SC_POWEROFF && e->battery != w->battery;
     case SC_EV_SLEEP: return w->screen == SC_AVATAR && w->mode == SC_IDLE && !w->asleep && w->kbd == SC_KOFF;
     case SC_EV_TOUCH: return w->screen == SC_AVATAR &&
-               (w->asleep || w->overlay ||
+               (w->asleep ||
                 (w->mode == SC_IDLE && w->kbd == SC_KOFF && w->log == SC_LOFF && w->configured && !w->field));
     case SC_EV_LOG_OPEN:
         return w->screen == SC_AVATAR && w->mode == SC_IDLE && !w->asleep && w->kbd == SC_KOFF && w->log == SC_LOFF;
@@ -427,8 +336,7 @@ bool sc_can(const sc_world_t *w, const sc_event_t *e) {
                w->log_back + e->arg <= SC_LOG_BACK_MAX;
     case SC_EV_BUBBLE_SHOW: return agent_active(w) && e->arg >= 1 && e->arg <= SC_BUBBLE_MAX;
     case SC_EV_KBD_SETTING:
-        return e->arg >= 0 && e->arg < SC_SETTING_ITEMS && w->kbd == SC_KOFF &&
-               ((w->screen == SC_ONBOARDING && w->onboard == SC_OFORM) || w->screen == SC_SETTINGS);
+        return e->arg >= 0 && e->arg < SC_SETTING_ITEMS && w->kbd == SC_KOFF && w->screen == SC_SETTINGS;
     case SC_EV_KBD_ASK: return w->field;
     case SC_EV_KBD_CANCEL: return w->kbd != SC_KOFF || w->field;
     case SC_EV_KB_DOWN: return w->kbd != SC_KOFF && w->kb.press.kind == SC_PNONE && e->arg >= 0 && e->arg < SC_KB_CELLS;
@@ -437,15 +345,12 @@ bool sc_can(const sc_world_t *w, const sc_event_t *e) {
     case SC_EV_KB_SLIDE: return w->kbd != SC_KOFF && sc_kb_can_slide(&w->kb);
     case SC_EV_KB_UP: return w->kbd != SC_KOFF && w->kb.press.kind != SC_PNONE;
 
-    case SC_EV_WIFI_UP:
-        return w->configured && !w->wifi &&
-               (w->screen == SC_AVATAR || w->screen == SC_SETTINGS || w->screen == SC_SAFEMODE);
+    case SC_EV_WIFI_UP: return w->configured && !w->wifi && (w->screen == SC_AVATAR || w->screen == SC_SETTINGS);
     case SC_EV_WIFI_DOWN: return w->wifi;
     case SC_EV_INTERNET_UP: return w->wifi && !w->internet;
-    case SC_EV_INTERNET_DOWN: return w->internet;
     case SC_EV_TAILNET_UP: return w->internet && !w->tailnet;
     case SC_EV_TAILNET_DOWN: return w->tailnet;
-    case SC_EV_REMOTE_CONNECT: return (w->wifi || w->tailnet) && !w->remote;
+    case SC_EV_REMOTE_CONNECT: return w->wifi && !w->remote;   // LAN でも tailnet 越しでも、Wi-Fi の上
     case SC_EV_REMOTE_DISCONNECT: return w->remote;
     case SC_EV_REMOTE_CMD: return w->remote && w->screen == SC_AVATAR;
     case SC_EV_REMOTE_RELEASE: return (w->req & req_src_mask(SC_SRC_REMOTE)) != 0;
@@ -465,20 +370,18 @@ bool sc_can(const sc_world_t *w, const sc_event_t *e) {
     case SC_EV_TALK_CONNECTED: return w->talk == SC_TCONNECTING;
     case SC_EV_TALK_CONNECT_FAIL: return w->talk == SC_TCONNECTING;
     case SC_EV_USER_SPOKE: return w->talk == SC_TLISTENING;
-    case SC_EV_RESPONSE_DONE: return w->talk == SC_TRESPONDING && w->voice_call_len == 0;
+    case SC_EV_RESPONSE_DONE:
     case SC_EV_BARGE_IN: return w->talk == SC_TRESPONDING;
     case SC_EV_TALK_END: return w->mode == SC_TALK || w->mode == SC_VCHAT;
     case SC_EV_TALK_DROP: return w->mode == SC_TALK && w->talk != SC_TCONNECTING;
-    case SC_EV_VOICE_CALL: return w->talk == SC_TRESPONDING && w->voice_call_len == 0;
-    case SC_EV_VOICE_TOOL_RUN: return w->voice_call_len > 0 && ran_ok(e->ran);
-    case SC_EV_NOTICE: return w->screen != SC_POWEROFF;   // 電源が切れている間は届かない
+    case SC_EV_NOTICE: return true;
     case SC_EV_DRAIN_QUEUE:   // 読み上げを始めるのは、エージェントが手すきのときだけ
         return w->screen == SC_AVATAR && w->mode == SC_IDLE && w->kbd == SC_KOFF && w->queue > 0 && a->phase == SC_READY;
     case SC_EV_ANNOUNCE_END: return w->mode == SC_ANNOUNCE;
     case SC_EV_PERSON_FOUND: return w->res.tracker && !w->person;
     case SC_EV_PERSON_LOST: return w->person;
-    case SC_EV_BEAT_ON: return w->res.beat && !(w->req & REQ(SC_CH_LED, SC_SRC_BEAT));
-    case SC_EV_BEAT_OFF: return (w->req & REQ(SC_CH_LED, SC_SRC_BEAT)) != 0;
+    case SC_EV_BEAT_ON: return w->res.beat && !(w->req & REQ(SC_CH_FACE, SC_SRC_BEAT));
+    case SC_EV_BEAT_OFF: return (w->req & REQ(SC_CH_FACE, SC_SRC_BEAT)) != 0;
     case SC_EV_TOOL_LEASE_EXPIRE: return (w->req & req_src_mask(SC_SRC_TOOL)) != 0;
 
     case SC_EV_TG_ARRIVE:
@@ -500,57 +403,18 @@ sc_err_t sc_apply(sc_world_t *w, const sc_event_t *e) {
     if (!sc_can(w, e)) return SC_ERR_NOT_ENABLED;
     sc_agent_t *a = &w->ag;
     switch (e->kind) {
-    case SC_EV_POWER_ON: reset_all(w, SC_BOOT); w->battery = SC_BLOW; break;
-    case SC_EV_BOOT_DONE: f_boot_done(w); break;
-    case SC_EV_MARK_HEALTHY: w->healthy = true; w->boot_failures = 0; w->ota_pending = false; break;
-    case SC_EV_CRASH: f_crash(w); break;
-    case SC_EV_ONBOARD_SUBMIT: w->onboard = SC_OTRYING; w->guide = 0; break;
-    case SC_EV_ONBOARD_RESULT:
-        if (e->ok) { w->configured = true; go(w, SC_AVATAR, SC_IDLE, false); w->onboard = SC_OFORM; }
-        else w->onboard = SC_OFAILED;
-        break;
-    case SC_EV_ONBOARD_RETRY: w->onboard = SC_OFORM; break;
-    case SC_EV_ONBOARD_SKIP: go(w, SC_AVATAR, SC_IDLE, false); w->onboard = SC_OFORM; w->guide = 0; break;
+    case SC_EV_BOOT_DONE: go(w, w->configured ? SC_AVATAR : SC_ONBOARDING, SC_IDLE, false); break;
+    case SC_EV_ONBOARD_SKIP: go(w, SC_AVATAR, SC_IDLE, false); w->guide = 0; break;
     case SC_EV_GUIDE_NEXT: w->guide++; break;
     case SC_EV_GUIDE_PREV: w->guide--; break;
-    case SC_EV_SAFE_RETRY: reset_all(w, SC_BOOT); w->boot_failures = 0; break;
-    case SC_EV_FACTORY_RESET:
-        w->configured = false;
-        w->outfit = SC_BARE;
-        w->provider = SC_PTEXT;
-        reset_all(w, SC_BOOT);
-        w->boot_failures = 0;
-        w->cron_count = 0;
-        break;
     case SC_EV_SETTINGS_OPEN: go(w, SC_SETTINGS, SC_IDLE, false); break;
     case SC_EV_SETTINGS_CLOSE: go(w, SC_AVATAR, SC_IDLE, false); break;
-    case SC_EV_SETTINGS_REBOOT: {
-        int32_t bf = w->healthy ? 0 : w->boot_failures;
-        reset_all(w, SC_BOOT);
-        w->boot_failures = bf;
-        break;
-    }
+    case SC_EV_SETTINGS_REBOOT: f_settings_reboot(w); break;
     case SC_EV_OUTFIT_NEXT: w->outfit = w->outfit == SC_BARE ? SC_HACKER : SC_BARE; break;
     case SC_EV_PROVIDER_NEXT: w->provider = w->provider == SC_PTEXT ? SC_PREALTIME : SC_PTEXT; break;
-    case SC_EV_OTA_START: go(w, SC_UPDATING, SC_IDLE, false); break;
-    case SC_EV_OTA_DONE:
-        if (e->ok) {
-            reset_all(w, SC_BOOT);
-            w->ota_pending = true;
-            w->running_new = true;
-            w->boot_failures = 0;
-        } else {
-            go(w, SC_SETTINGS, SC_IDLE, false);
-        }
-        break;
-    case SC_EV_BATTERY_TO:
-        if (e->battery == SC_BCRITICAL) reset_all(w, SC_POWEROFF);
-        w->battery = e->battery;
-        break;
     case SC_EV_SLEEP: go(w, SC_AVATAR, SC_IDLE, true); break;
     case SC_EV_TOUCH:
-        if (w->asleep) go(w, SC_AVATAR, w->mode, false);
-        else if (w->overlay) w->overlay = false;
+        if (w->asleep) go(w, SC_AVATAR, SC_IDLE, false);   // 消えているのは Idle の間だけ
         else if (w->bubble > 0) w->bubble--;
         else w->field = true;
         break;
@@ -587,16 +451,19 @@ sc_err_t sc_apply(sc_world_t *w, const sc_event_t *e) {
         break;
 
     case SC_EV_WIFI_UP: w->wifi = true; break;
-    case SC_EV_WIFI_DOWN: net_cut(w, false, false, false); break;
+    case SC_EV_WIFI_DOWN:   // 上のインターネットと tailnet、遠隔操作もまとめて落ちる
+        w->wifi = w->internet = w->tailnet = false;
+        drop_remote(w);
+        fail_talk(w);
+        break;
     case SC_EV_INTERNET_UP: w->internet = true; break;
-    case SC_EV_INTERNET_DOWN: net_cut(w, true, false, false); break;
     case SC_EV_TAILNET_UP: w->tailnet = true; break;
-    case SC_EV_TAILNET_DOWN: net_cut(w, w->wifi, w->internet, false); break;
+    case SC_EV_TAILNET_DOWN: w->tailnet = false; break;
     case SC_EV_REMOTE_CONNECT: w->remote = true; break;
     case SC_EV_REMOTE_DISCONNECT: drop_remote(w); break;
     case SC_EV_REMOTE_CMD:
-        if (w->asleep) go(w, SC_AVATAR, w->mode, false);
-        w->req |= req_src_mask(SC_SRC_REMOTE);
+        if (w->asleep) go(w, SC_AVATAR, SC_IDLE, false);
+        w->req |= REQ(SC_CH_HEAD, SC_SRC_REMOTE);   // スマホが持つのは首だけ
         w->still = 0;   // 見張りの間に首を動かしたら、映像を比べ直す
         break;
     case SC_EV_REMOTE_RELEASE: w->req &= ~req_src_mask(SC_SRC_REMOTE); break;
@@ -626,34 +493,16 @@ sc_err_t sc_apply(sc_world_t *w, const sc_event_t *e) {
         break;
     case SC_EV_SPEAK_END:
         if (e->how == SC_END_DONE) w->voice.answered++;
-        else if (e->how == SC_END_TOUCH) w->voice.interrupted++;
-        else w->voice.bannered++;
+        else w->voice.interrupted++;
         chat_to(w, SC_VLISTENING);
         break;
     case SC_EV_TALK_CONNECTED: w->talk = SC_TLISTENING; break;
     case SC_EV_TALK_CONNECT_FAIL: fail_talk(w); break;
     case SC_EV_USER_SPOKE: w->talk = SC_TRESPONDING; break;
-    case SC_EV_RESPONSE_DONE: w->talk = SC_TLISTENING; break;
-    case SC_EV_BARGE_IN:
-        w->talk = SC_TLISTENING;
-        w->n.cancelled_calls += w->voice_call_len;
-        w->voice_call_len = 0;
-        break;
+    case SC_EV_RESPONSE_DONE:
+    case SC_EV_BARGE_IN: w->talk = SC_TLISTENING; break;
     case SC_EV_TALK_END: go(w, SC_AVATAR, SC_IDLE, false); break;
     case SC_EV_TALK_DROP: fail_talk(w); break;
-    case SC_EV_VOICE_CALL:
-        w->voice_call = (sc_call_t){.id = w->next_id, .kind = e->kind_arg};
-        w->voice_call_len = 1;
-        w->next_id++;
-        break;
-    case SC_EV_VOICE_TOOL_RUN: {
-        sc_call_t c = w->voice_call;
-        sc_tool_outcome_t o = final_outcome(w, c.kind, SC_FROM_VOICE, e->ran);
-        log_exec(w, c, o, SC_FROM_VOICE);
-        tool_effect(w, c.kind, SC_FROM_VOICE, o);
-        w->voice_call_len = 0;
-        break;
-    }
     case SC_EV_NOTICE: notice_arrive(w); break;
     case SC_EV_DRAIN_QUEUE:
         w->queue--;
@@ -663,13 +512,12 @@ sc_err_t sc_apply(sc_world_t *w, const sc_event_t *e) {
     case SC_EV_ANNOUNCE_END:
         go(w, SC_AVATAR, SC_IDLE, false);
         if (e->how == SC_END_DONE) w->n.spoken++;
-        else if (e->how == SC_END_TOUCH) w->n.interrupted++;
-        else w->n.bannered++;
+        else w->n.interrupted++;
         break;
     case SC_EV_PERSON_FOUND: w->person = true; w->req |= REQ(SC_CH_HEAD, SC_SRC_TRACKER); break;
     case SC_EV_PERSON_LOST: w->person = false; w->req &= ~REQ(SC_CH_HEAD, SC_SRC_TRACKER); break;
-    case SC_EV_BEAT_ON: w->req |= REQ(SC_CH_LED, SC_SRC_BEAT); break;
-    case SC_EV_BEAT_OFF: w->req &= ~REQ(SC_CH_LED, SC_SRC_BEAT); break;
+    case SC_EV_BEAT_ON: w->req |= REQ(SC_CH_FACE, SC_SRC_BEAT); break;
+    case SC_EV_BEAT_OFF: w->req &= ~REQ(SC_CH_FACE, SC_SRC_BEAT); break;
     case SC_EV_TOOL_LEASE_EXPIRE: w->req &= ~req_src_mask(SC_SRC_TOOL); break;
 
     case SC_EV_TG_ARRIVE:

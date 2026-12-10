@@ -186,7 +186,7 @@ static void messages() {
     CHECK(js_str_eq(js_get(root, "type"), "input_audio_buffer.append"));
     CHECK(rt_append(buf, 40, pcmu, sizeof pcmu) < 0);
     CHECK(rt_append_cap(800) >= (size_t)rt_append(buf, sizeof buf, (const uint8_t *)buf, 0) + 1068);   // 100 ms の音が入る大きさ
-    // 半二重（spec の talkSendsMic）: 返事の途中と、鳴らし終えて響きが残るあいだは、マイクの音を送らない
+    // 半二重（仕様には書かない。ここだけの決まり）: 返事の途中と、鳴らし終えて響きが残るあいだは、マイクの音を送らない
     CHECK(!rt_sends_mic(true, 10 * 1000 * 1000));
     CHECK(!rt_sends_mic(false, 0) && !rt_sends_mic(false, kRtEchoTailUs - 1));
     CHECK(rt_sends_mic(false, kRtEchoTailUs) && rt_sends_mic(false, 10 * 1000 * 1000));

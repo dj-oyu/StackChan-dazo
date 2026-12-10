@@ -5,7 +5,7 @@
 #include "esp_random.h"
 
 static const char *TAG = "dev";
-static const char *PART[] = {"head", "led", "face"};
+static const char *PART[] = {"head", "face"};
 static const char *DRIVER[] = {"NoOwner", "Remote", "Tool", "Status", "Tracker", "IdleAnim", "Beat"};
 static RobotDriver s_head = DRIVER_NONE;
 static Motion s_motion;   // 顔と首の動き。ここから両方に伝える

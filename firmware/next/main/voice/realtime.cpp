@@ -1,7 +1,7 @@
 // Realtime の声の会話（OpenAI Realtime API。実機だけ）。WebSocket（TLS）で api.openai.com につなぎ、
 // 音は G.711 μ-law・8 kHz で行き来する（形の変換は voice/rt.cpp）。仕様の Talk の間だけ動く（mode.cpp が voice_realtime で切り替える）。
 //   聞く: マイク（16 kHz）→ 8 kHz → μ-law → 100 ms ごとに input_audio_buffer.append。話し終わりはサーバーが決めて返事を作る。
-//         半二重（spec の talkSendsMic）: 返事の途中と鳴らし終えた直後は送らない。AEC では割り込みの声まで消えた（tools/echo_probe.py --rec）
+//         半二重（仕様には書かない。ここだけの決まり）: 返事の途中と鳴らし終えた直後は送らない。AEC では割り込みの声まで消えた（tools/echo_probe.py --rec）
 //   喋る: 届いた音を PSRAM の輪にためて鳴らす。返事の途中に顔をタッチされたら黙る（voice_rt_barge）
 // 鍵は NVS "sc" の oai_key（next/provision.ps1 で書く）。ログにも画面にも出さない
 #include <fcntl.h>

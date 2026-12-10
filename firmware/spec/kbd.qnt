@@ -2,20 +2,20 @@
 // 本体のキーボード（4×4 のフリック + SKK）の中身。stackchan.qnt が読み込む。
 //
 // 画面に見えないまま持っている状態を、全部ここに書き出す:
-//   押しているキーと、なぞっている向き / 長押しの段階（風船がふくらみ中か、覆い終わったか）/
+//   押しているキーと、なぞっている向き / 長押しの段階（待っている間か、長押しになったか。なったキーは色が変わる）/
 //   選択の起点 / ▽の読み・送りがなの始まり・変換中か・何番目の候補か / かな・英字・数字のどれか
-// 指の座標から向き・何字ぶん動いたかを決めるのは C（sc_kbd）の純粋な関数で、ここでは出来事の引数になる。
+// 指の座標から向き・何字ぶん動いたかを決めるのは next/main/apps/touch.cpp の typing()（前の位置を覚えている）で、ここでは出来事の引数になる。
 // SKK の辞書引きは skk_core の仕事なので、ここでは小さな代わりの辞書（DICT）を引く。PC と QEMU のテストでは C も同じものを引く
 // （sc_console_dict）。本物の辞書引きは next/main/dict.cpp にあり、test/host/dict_test.cpp で確かめる。
 module kbd {
   type Dir = DC | DL | DU | DR | DD                    // 中央（動いていない）・左・上・右・下
   type KeyT = KChars(int) | KBs | KSpace | KEnter | KMark | KMode
   type Layer = MKana | MAlpha | MDigit
-  type HoldPhase = Growing | Armed                     // 風船がふくらみ中 / 覆い終わった（カーソルを動かせる）
+  type HoldPhase = Growing | Armed                     // 長押しを待っている / 長押しになった（カーソルを動かせる）
   type Press =
     | PNone
     | PKey({ cell: int, dir: Dir })                    // 文字のキー・変換・確定など。離したときに 1 回だけ効く
-    | PHold({ cell: int, phase: HoldPhase, anchor: int, base: int })   // ⌫ と空白の長押し
+    | PHold({ cell: int, phase: HoldPhase, anchor: int })   // ⌫ と空白の長押し。anchor は起点のカーソル
   type Kb = {
     mode: Layer,
     text: List[str], cur: int,                         // 確定した文字と、カーソル（字と字の間。0〜長さ）
@@ -156,7 +156,7 @@ module kbd {
   // 指を置いた。⌫ と空白は、読みがないときだけ長押しになる（読みの間はカーソルを読みの外に出さない）
   pure def kbDownTo(kb: Kb, cell: int): Kb =
     if (isHoldKey(LAYOUT[cell]) and not(reading(kb)))
-      { ...kb, press: PHold({ cell: cell, phase: Growing, anchor: kb.cur, base: kb.cur }) }
+      { ...kb, press: PHold({ cell: cell, phase: Growing, anchor: kb.cur }) }
     else { ...kb, press: PKey({ cell: cell, dir: DC }) }
 
   // なぞる向きが変わった（文字のキーと、読みがあるときの空白だけ）
@@ -169,17 +169,17 @@ module kbd {
     | _ => kb
   }
 
-  // 風船がキーを覆った: ここからカーソル（⌫ なら選択の端）を動かせる。起点は今のカーソル
+  // 長押しになった: ここからカーソル（⌫ なら選択の端）を動かせる。起点は指を置いたときのカーソル（待つ間は動かない）
   pure def canHold(kb: Kb): bool = match kb.press { | PHold(h) => h.phase == Growing | _ => false }
   pure def kbHoldTo(kb: Kb): Kb = match kb.press {
-    | PHold(h) => { ...kb, press: PHold({ ...h, phase: Armed, anchor: kb.cur, base: kb.cur }) }
+    | PHold(h) => { ...kb, press: PHold({ ...h, phase: Armed }) }
     | _ => kb
   }
 
-  // 覆ったあと左右になぞった（n は覆った位置から何字ぶんか）。文字列の端で止まる
+  // 長押しのあと左右になぞった（n は長押しになった位置から何字ぶんか）。文字列の端で止まる
   pure def canSlide(kb: Kb): bool = match kb.press { | PHold(h) => h.phase == Armed | _ => false }
   pure def kbSlideTo(kb: Kb, n: int): Kb = match kb.press {
-    | PHold(h) => { ...kb, cur: clamp(h.base + n, 0, kb.text.length()) }
+    | PHold(h) => { ...kb, cur: clamp(h.anchor + n, 0, kb.text.length()) }
     | _ => kb
   }
 
@@ -287,7 +287,6 @@ module kbd {
                    and (p.dir != DC implies (isChars(LAYOUT[p.cell]) or LAYOUT[p.cell] == KSpace))
       | PHold(h) => isHoldKey(LAYOUT[h.cell]) and not(reading(kb))
                     and h.anchor >= 0 and h.anchor <= kb.text.length()
-                    and h.base >= 0 and h.base <= kb.text.length()
     },
   }
 }

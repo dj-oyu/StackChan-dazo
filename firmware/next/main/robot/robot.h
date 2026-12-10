@@ -1,8 +1,8 @@
-// 首・LED・表情と、それを動かすもの（§15.1 robot/）。首と 3D の顔は、1 つの動き（motion.h）から動かす。ほかは空実装
+// 首・表情と、それを動かすもの（§15.1 robot/）。首と 3D の顔は、1 つの動き（motion.h）から動かす。ほかは空実装
 #pragma once
 #include "robot/motion.h"
 
-enum RobotPart { ROBOT_HEAD, ROBOT_LED, ROBOT_FACE };
+enum RobotPart { ROBOT_HEAD, ROBOT_FACE };   // 仕様の Channel と同じ並び
 // 部位を動かしてよい相手。仕様の ReqSrc と同じ並び（mode が対応させる）
 enum RobotDriver { DRIVER_NONE, DRIVER_REMOTE, DRIVER_TOOL, DRIVER_STATUS, DRIVER_TRACKER, DRIVER_IDLE_ANIM, DRIVER_BEAT };
 

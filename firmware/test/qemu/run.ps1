@@ -1,5 +1,5 @@
 # QEMU（ESP32-S3）でのテスト: 新しいファーム（next/）をビルドし、QEMU で起動して、
-# Quint のトレースを UART で流す。状態が仕様と一致すること、資源と首・LED・表情を実際に切り替えたことを確かめる。
+# Quint のトレースを UART で流す。状態が仕様と一致すること、資源と首・表情を実際に切り替えたことを確かめる。
 #   pwsh -File firmware/test/qemu/run.ps1          # シナリオのテストのトレース
 #   $env:SIM=100; pwsh -File firmware/test/qemu/run.ps1   # それに加えて、ランダムなトレース
 #   $env:QEMU_SHOTS="$PWD\shots"; pwsh -File firmware/test/qemu/run.ps1   # 初期設定の手順の各ページの画面も PNG で保存

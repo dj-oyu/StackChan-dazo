@@ -214,7 +214,7 @@ void sc_kb_down(sc_kb_t *kb, int32_t cell) {
     if (is_hold_key(cell) && !sc_kb_reading(kb)) {
         p.kind = SC_PHOLD;
         p.phase = SC_GROWING;
-        p.anchor = p.base = kb->cur;
+        p.anchor = kb->cur;
     } else {
         p.kind = SC_PKEY;
         p.dir = SC_DC;
@@ -231,13 +231,12 @@ void sc_kb_move(sc_kb_t *kb, sc_dir_t d) {
 bool sc_kb_can_hold(const sc_kb_t *kb) { return kb->press.kind == SC_PHOLD && kb->press.phase == SC_GROWING; }
 void sc_kb_hold(sc_kb_t *kb) {
     if (kb->press.kind != SC_PHOLD) return;
-    kb->press.phase = SC_ARMED;
-    kb->press.anchor = kb->press.base = kb->cur;
+    kb->press.phase = SC_ARMED;   // 起点は指を置いたときのカーソルのまま
 }
 bool sc_kb_can_slide(const sc_kb_t *kb) { return kb->press.kind == SC_PHOLD && kb->press.phase == SC_ARMED; }
 void sc_kb_slide(sc_kb_t *kb, int32_t n) {
     if (kb->press.kind != SC_PHOLD) return;
-    int32_t c = kb->press.base + n;
+    int32_t c = kb->press.anchor + n;
     kb->cur = c < 0 ? 0 : c > kb->text_len ? kb->text_len : c;
 }
 void sc_kb_selection(const sc_kb_t *kb, int32_t *from, int32_t *to) {

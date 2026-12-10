@@ -48,7 +48,7 @@ static constexpr bool kDevice = true;   // 設定を打っている間は、口�
 
 // 手で打って確かめるときに読む 1 行（テストは JSON の行だけを見る）
 static void log_summary(const sc_world_t *w) {
-    static const char *SCREEN[] = {"Boot", "Onboarding", "Avatar", "Settings", "Updating", "SafeMode", "PowerOff"};
+    static const char *SCREEN[] = {"Boot", "Onboarding", "Avatar", "Settings"};
     static const char *MODE[] = {"Idle", "Talk", "Announce", "Sentry", "VChat"};
     static const char *TALK[] = {"-", "connecting", "listening", "responding"};
     ESP_LOGI("mode", "%s %s talk=%s wifi=%d net=%d queue=%d%s", SCREEN[w->screen], MODE[w->mode], TALK[w->talk],
@@ -252,7 +252,7 @@ static void apply(const sc_event_t *e) {
     if (w->ag.inbox_len > inbox && w->ag.inbox[inbox] == SC_FROM_VOICE) brain_typed(s_heard);
     if (w->n.saves > saves) ui_set_item(w->kbd_item, net_save_config(kConfigKeys[w->kbd_item], typed) ? ITEM_SAVED : ITEM_FAILED);
     if (w->outfit != outfit) net_save_choice("outfit", w->outfit == SC_HACKER);
-    if (w->provider != provider) net_save_choice("provider", w->provider == SC_PREALTIME);   // 初期化でテキストだけに戻るときも書く
+    if (w->provider != provider) net_save_choice("provider", w->provider == SC_PREALTIME);
     if (e->kind == SC_EV_SETTINGS_REBOOT) esp_restart();   // 保存した設定は、起動するときに読む
 #else
     (void)alerts;
