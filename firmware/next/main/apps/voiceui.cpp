@@ -17,9 +17,9 @@ void ui_set_heard(const char *kana) { snprintf(s_heard, sizeof s_heard, "「%s�
 
 // ---------- 字幕のコメント（docs/caption-design.md） ----------
 // 句は PSRAM に写す（喋り終えたあとも、流れ切るまで出す）。t0 が 0 の句は、声がそこへ来るのを待っている
-static constexpr int kComments = 24, kPhraseW = kScreenW - 2 * kPad, kBitsW = kPhraseW + 2;
+static constexpr int kComments = 24, kPhraseW = kScreenW - 2 * kPad, kBitsW = panel_x(kPhraseW) + 3;   // 絵の幅は液晶の画素
 // 句ごとの絵（縁の 1 px を含む）。上位 4 ビットが白い字、下位 4 ビットが黒い縁の濃さ。句を作るときに一度だけ描き、毎回はこれを重ねる
-EXT_RAM_BSS_ATTR static uint8_t s_cbits[kComments][kLineH * kBitsW], s_tmp[kLineH * kBitsW];
+EXT_RAM_BSS_ATTR static uint8_t s_cbits[kComments][kLineHP * kBitsW], s_tmp[kLineHP * kBitsW];
 EXT_RAM_BSS_ATTR static char s_ctext[kComments][160], s_last[512], s_sent[512];   // コメントの句 / 今の文（受けたまま / 記号を除いた）
 static struct {
     int64_t t0;
@@ -54,11 +54,11 @@ static void split(const char *text) {
         memcpy(s_ctext[i], p, n), s_ctext[i][n] = '\0';
         s_com[i] = {0, total ? (float)chars(s_sent, p) / total : 0, 0, text_width(s_ctext[i]), true};
         memset(s_tmp, 0, sizeof s_tmp);
-        text_alpha(s_tmp, kBitsW, kLineH, 1, s_ctext[i]);
-        for (int k = 0; k < kLineH * kBitsW; k++) {   // 縁は上下左右の字の濃さのいちばん濃いもの
+        text_alpha(s_tmp, kBitsW, kLineHP, 1, s_ctext[i]);
+        for (int k = 0; k < kLineHP * kBitsW; k++) {   // 縁は上下左右の字の濃さのいちばん濃いもの
             const int c = k % kBitsW, r = k / kBitsW;
             int o = std::max(c > 0 ? s_tmp[k - 1] : 0, c + 1 < kBitsW ? s_tmp[k + 1] : 0);
-            o = std::max({o, r > 0 ? (int)s_tmp[k - kBitsW] : 0, r + 1 < kLineH ? (int)s_tmp[k + kBitsW] : 0});
+            o = std::max({o, r > 0 ? (int)s_tmp[k - kBitsW] : 0, r + 1 < kLineHP ? (int)s_tmp[k + kBitsW] : 0});
             s_cbits[i][k] = (uint8_t)(s_tmp[k] << 4 | o);
         }
         p = e;
@@ -102,12 +102,13 @@ void voiceui_comments(const Band &b) {
     static constexpr uint16_t kWhite = rgb565(0xffffff), kBlack = rgb565(0x000000);
     for (int i = 0; i < kComments; i++) {
         if (!s_com[i].on || !s_com[i].t0) continue;
-        const int x = ui_comment_x(s_now - s_com[i].t0, s_com[i].w) - 1, y = ui_comment_y(s_com[i].lane);   // 絵は縁の 1 px だけ左から
-        if (y >= b.y0 + b.rows || y + kLineH <= b.y0) continue;
+        // 液晶の画素で。絵は縁の 1 px だけ左から
+        const int x = panel_x(ui_comment_x(s_now - s_com[i].t0, s_com[i].w)) - 1, y = panel_y(ui_comment_y(s_com[i].lane));
+        if (y >= b.py0 + b.prows || y + kLineHP <= b.py0) continue;
         const uint8_t *bits = s_cbits[i];
-        const int w = std::min(s_com[i].w + 2, kBitsW);   // 絵の 1 バイトは、下の 4 bit が縁（黒）、上の 4 bit が字（白）の濃さ
-        text_blend(b, x, y, w, kLineH, kBlack, [&](int c, int r) { return bits[r * kBitsW + c] & 15; });
-        text_blend(b, x, y, w, kLineH, kWhite, [&](int c, int r) { return bits[r * kBitsW + c] >> 4; });
+        const int w = std::min(panel_x(s_com[i].w) + 3, kBitsW);   // 絵の 1 バイトは、下の 4 bit が縁（黒）、上の 4 bit が字（白）の濃さ
+        panel_blend(b, x, y, w, kLineHP, kBlack, [&](int c, int r) { return bits[r * kBitsW + c] & 15; });
+        panel_blend(b, x, y, w, kLineHP, kWhite, [&](int c, int r) { return bits[r * kBitsW + c] >> 4; });
     }
 }
 

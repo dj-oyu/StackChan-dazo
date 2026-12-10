@@ -17,4 +17,7 @@ model,    data, spiffs,  0xcd0000, 0x50000
 # 英単語 → カタカナの読み（754,968 B。VOICEVOX の kanalizer-dataset 117,659 語と next/en_kana_extra.tsv を
 #   next/en_kana_pack.py で 256 語ずつの deflate にまとめたもの）。読み上げの辞書を引く前に、英単語を読みに置き換える
 en_kana,  data, 0x45,    0xd20000, 0xc0000
-# 0xde0000 から後ろの 2.125 MB は空き
+# 画面の字（next/font/jp_sans.ttf、1,141,240 B。Noto Sans JP を next/font/make_font.py で 4,149 字に絞ったもの）。
+#   mu が mmap したまま TrueType として読む。idf.py flash でアプリと一緒に書く（main/CMakeLists.txt）
+font,     data, 0x46,    0xde0000, 0x130000
+# 0xf10000 から後ろの 960 KB は空き

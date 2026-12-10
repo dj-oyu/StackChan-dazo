@@ -389,6 +389,7 @@ extern "C" void app_main(void) {
     devices_init();
     mu_lock(-1);   // ここからは、入力を待つ間だけ放す
     screen_init();
+    text_init();
     face3d_init();
 #if CONFIG_SC_BOARD_QEMU
     mode_init(false, SC_BARE, SC_PTEXT);  // QEMU では未設定として起動する

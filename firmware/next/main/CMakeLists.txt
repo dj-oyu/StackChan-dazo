@@ -14,7 +14,7 @@ endif()
 idf_component_register(
     SRCS ${srcs}
     INCLUDE_DIRS "."
-    REQUIRES sc_core sc_console ui_font face3d mu esp_driver_uart esp_driver_usb_serial_jtag esp_driver_i2c esp_driver_i2s esp_driver_spi
+    REQUIRES sc_core sc_console face3d mu esp_partition esp_driver_uart esp_driver_usb_serial_jtag esp_driver_i2c esp_driver_i2s esp_driver_spi
              esp_lcd esp_timer nvs_flash esp_wifi esp_netif esp_event esp_http_server esp_http_client
              esp-tls mbedtls zclaw skk_core tts_dict esp_partition jscan)
 # 板ごとの部品（esp-sr、BSP など）は idf_component.yml の rules で選び、そこから REQUIRES に入る
@@ -45,3 +45,5 @@ if("microlink" IN_LIST build_components)
     idf_component_get_property(ml_lib microlink COMPONENT_LIB)
     target_compile_options(${ml_lib} PRIVATE "-Wno-error=stringop-truncation")
 endif()
+# 画面の字のフォント（区画 font）も、idf.py flash でアプリと一緒に書く。QEMU のテストの flash イメージ（flash_args から作る）にも入る
+esptool_py_flash_to_partition(flash "font" "${CMAKE_CURRENT_SOURCE_DIR}/../font/jp_sans.ttf")

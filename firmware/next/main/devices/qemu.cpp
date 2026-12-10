@@ -17,7 +17,6 @@ void devices_init() {
     ESP_ERROR_CHECK(esp_lcd_panel_init(panel));
     mu_config_t mc = {};   // 0 は mu の既定（スタック 8 KB）
     mc.panel = panel, mc.panel_kind = MU_PANEL_GRAM, mc.width = kWidth, mc.height = kHeight, mc.strip_rows = kBandRows;
-    mc.swap_bytes = true;   // 帯は実機の液晶の順（上位バイトが先）。仮想液晶は逆
     mc.task_core = 0, mc.task_prio = 1;
     ESP_ERROR_CHECK(mu_init(&mc));
 }

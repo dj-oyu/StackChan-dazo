@@ -1,10 +1,27 @@
 #include "apps/text.h"
 #include <algorithm>
-#include "ui_font.h"
+#include <string.h>
+#include "esp_log.h"
+#include "esp_partition.h"
+#include "mu.h"
 
-static const lv_font_fmt_txt_dsc_t *dsc_of(const lv_font_t *f) { return (const lv_font_fmt_txt_dsc_t *)f->dsc; }
+// 字の大きさ（液晶の画素）と、行の上から字の並ぶ線まで（2D の画面の座標。今までのフォントと同じ位置）
+static constexpr int kPx = 20 * kUiNum / kUiDen, kBase = 20;
+static mu_font_t s_font, s_half;
+static bool s_ok;
 
-// 次の 1 字を取り出して進める。壊れた UTF-8 は 1 バイトずつ飛ばす（0xFFFD。フォントにないので描かれない）
+bool text_init() {
+    const esp_partition_t *p = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, "font");
+    const void *ttf;
+    esp_partition_mmap_handle_t handle;
+    s_ok = p && esp_partition_mmap(p, 0, p->size, ESP_PARTITION_MMAP_DATA, &ttf, &handle) == ESP_OK &&
+           mu_font_add((const uint8_t *)ttf, p->size, kPx, &s_font) == ESP_OK &&
+           mu_font_add((const uint8_t *)ttf, p->size, kPx / 2, &s_half) == ESP_OK;
+    if (!s_ok) ESP_LOGE("text", "区画 font にフォントがない（idf.py flash で書く）。字は出ない");
+    return s_ok;
+}
+
+// 次の 1 字を取り出して進める。壊れた UTF-8 は 1 バイトずつ飛ばす（0xFFFD。フォントにない）
 static uint32_t next_char(const char *&s) {
     uint8_t c = (uint8_t)*s++;
     if (c < 0x80) return c;
@@ -20,56 +37,12 @@ static uint32_t next_char(const char *&s) {
     return cp;
 }
 
-static int glyph_id(const lv_font_fmt_txt_dsc_t *d, uint32_t cp) {
-    for (int i = 0; i < d->cmap_num; i++) {
-        const lv_font_fmt_txt_cmap_t &m = d->cmaps[i];
-        uint32_t r = cp - m.range_start;   // cp が小さければ、とても大きな数になる
-        if (r >= m.range_length) continue;
-        if (m.type == LV_FONT_FMT_TXT_CMAP_FORMAT0_TINY) return m.glyph_id_start + (int)r;
-        if (m.type == LV_FONT_FMT_TXT_CMAP_FORMAT0_FULL) return m.glyph_id_start + ((const uint8_t *)m.glyph_id_ofs_list)[r];
-        const uint16_t *end = m.unicode_list + m.list_length, *it = std::lower_bound(m.unicode_list, end, (uint16_t)r);
-        if (it == end || *it != r) continue;
-        int k = (int)(it - m.unicode_list);
-        return m.glyph_id_start + (m.type == LV_FONT_FMT_TXT_CMAP_SPARSE_FULL ? ((const uint16_t *)m.glyph_id_ofs_list)[k] : k);
-    }
-    return 0;
-}
-
-// 字の形と、それが入っているフォントのデータ。どこにもなければ nullptr
-static const lv_font_fmt_txt_glyph_dsc_t *find(uint32_t cp, const lv_font_fmt_txt_dsc_t **d) {
-    if (cp == ' ') {   // フォントに半角の空白がないので、幅だけの字にする（英語の語の間が詰まらないように）
-        static const lv_font_fmt_txt_glyph_dsc_t space = [] { lv_font_fmt_txt_glyph_dsc_t g = {}; g.adv_w = 6 << 4; return g; }();
-        *d = dsc_of(&font_noto_jp_20_4);
-        return &space;
-    }
-    for (const lv_font_t *f = &font_noto_jp_20_4; f; f = f->fallback) {
-        *d = dsc_of(f);
-        if (int id = glyph_id(*d, cp)) return &(*d)->glyph_dsc[id];
-    }
-    return nullptr;
-}
-static int advance(const lv_font_fmt_txt_glyph_dsc_t *g) { return (g->adv_w + 8) >> 4; }
-
-static uint16_t mix(uint16_t fg, uint16_t bg, int a) {   // a = 0〜15。色のバイトは、混ぜる間だけ元の順に戻す
-    fg = __builtin_bswap16(fg), bg = __builtin_bswap16(bg);
-    auto ch = [&](int shift, int mask) {
-        int f = (fg >> shift) & mask, b = (bg >> shift) & mask;
-        return (b * 15 + (f - b) * a + 7) / 15 << shift;
-    };
-    return __builtin_bswap16((uint16_t)(ch(11, 31) | ch(5, 63) | ch(0, 31)));
-}
-
-static int alpha(const uint8_t *bits, const lv_font_fmt_txt_glyph_dsc_t *g, int c, int r) {
-    if (c >= g->box_w || r >= g->box_h) return 0;
-    int n = r * g->box_w + c;
-    return n & 1 ? bits[n >> 1] & 15 : bits[n >> 1] >> 4;
-}
-
-static void draw_glyph(const Band &b, int x, int y, uint16_t color, const lv_font_fmt_txt_dsc_t *d,
-                       const lv_font_fmt_txt_glyph_dsc_t *g) {
-    if (x >= kScreenW || x + g->box_w <= 0 || y >= b.y0 + b.rows || y + g->box_h <= b.y0) return;   // 画面・帯の外（流れる字幕の、はみ出した字）
-    const uint8_t *bits = d->glyph_bitmap + g->bitmap_index;
-    text_blend(b, x, y, g->box_w, g->box_h, color, [&](int c, int r) { return alpha(bits, g, c, r); });
+static int to_panel(int w) { return w * kUiNum / kUiDen; }
+static int to_screen(int pw) { return (pw * kUiDen + kUiNum - 1) / kUiNum; }
+static int line_top(mu_font_t f, int y, int base) { return panel_y(y) + to_panel(base) - mu_font_base(f); }   // mu の行の上（液晶）
+static mu_dc_t dc_of(const Band &b) {
+    const mu_area_t a = {0, (int16_t)b.py0, kPanelW - 1, (int16_t)(b.py0 + b.prows - 1)};
+    return {b.px, a, a};
 }
 
 // 画面の上下の端に接する塗りは、液晶の端まで伸ばす（倍率が 1 でない液晶の、上下の余り）
@@ -79,76 +52,50 @@ void fill_rect(const Band &b, int x, int y, int w, int h, uint16_t color) {
     for (int r = y0; n > 0 && r < y1; r++) std::fill_n(b.px + (r - b.py0) * kPanelW + x0, n, color);
 }
 
-int text_width(const char *s) {
-    int w = 0;
-    const lv_font_fmt_txt_dsc_t *d;
-    while (*s)
-        if (auto *g = find(next_char(s), &d)) w += advance(g);
-    return w;
-}
+int text_width(const char *s) { return s_ok ? to_screen(mu_text_width(s_font, s)) : 0; }
 
 bool text_drawable(const char *s, int bytes) {
-    const lv_font_fmt_txt_dsc_t *d;
-    for (const char *end = s + bytes; s < end;)
-        if (!find(next_char(s), &d)) return false;
+    for (const char *end = s + bytes; s_ok && s < end;)
+        if (!mu_font_has(s_font, next_char(s))) return false;
     return true;
 }
 
-uint16_t text_mix(uint16_t fg, uint16_t bg, int a) { return mix(fg, bg, a); }
+uint16_t text_mix(uint16_t fg, uint16_t bg, int a) {   // a = 0〜15
+    auto ch = [&](int shift, int mask) {
+        int f = (fg >> shift) & mask, b = (bg >> shift) & mask;
+        return (b * 15 + (f - b) * a + 7) / 15 << shift;
+    };
+    return (uint16_t)(ch(11, 31) | ch(5, 63) | ch(0, 31));
+}
 
 void text_alpha(uint8_t *out, int stride, int rows, int x, const char *s) {
-    const int base = font_noto_jp_20_4.line_height - font_noto_jp_20_4.base_line;
-    for (int cx = x; *s;) {
-        const lv_font_fmt_txt_dsc_t *d;
-        auto *g = find(next_char(s), &d);
-        if (!g) continue;
-        const uint8_t *bits = d->glyph_bitmap + g->bitmap_index;
-        const int gx = cx + g->ofs_x, gy = base - g->box_h - g->ofs_y;
-        for (int r = std::max(0, -gy); r < std::min<int>(g->box_h, rows - gy); r++)
-            for (int c = std::max(0, -gx); c < std::min<int>(g->box_w, stride - gx); c++)
-                out[(gy + r) * stride + gx + c] = (uint8_t)std::max<int>(out[(gy + r) * stride + gx + c], alpha(bits, g, c, r));
-        cx += advance(g);
-    }
+    if (!s_ok) return;
+    mu_text_alpha(s_font, s, out, stride, rows, x, to_panel(kBase) - mu_font_base(s_font));
+    for (int i = 0; i < stride * rows; i++) out[i] = (uint8_t)((out[i] * 15 + 127) / 255);
 }
 
 void draw_half(const Band &b, int x, int y, uint16_t color, const char *s) {
-    const lv_font_fmt_txt_dsc_t *d;
-    auto *g = find(next_char(s), &d);
-    if (!g) return;
-    const uint8_t *bits = d->glyph_bitmap + g->bitmap_index;
-    x += g->ofs_x / 2;
-    y += (font_noto_jp_20_4.line_height - font_noto_jp_20_4.base_line - g->box_h - g->ofs_y) / 2;
-    text_blend(b, x, y, (g->box_w + 1) / 2, (g->box_h + 1) / 2, color, [&](int c, int r) {
-        int a = alpha(bits, g, 2 * c, 2 * r) + alpha(bits, g, 2 * c + 1, 2 * r) + alpha(bits, g, 2 * c, 2 * r + 1) +
-                alpha(bits, g, 2 * c + 1, 2 * r + 1);
-        return std::min(15, a * 2 / 5);   // 細い線が消えないよう、少し濃くする
-    });
+    if (!s_ok || !*s) return;
+    const char *e = s;
+    next_char(e);
+    const mu_dc_t dc = dc_of(b);
+    mu_draw_text_n(&dc, panel_x(x), line_top(s_half, y, kBase / 2), s_half, color, s, e);
 }
 
 const char *text_row_end(const char *s, int w) {
-    const lv_font_fmt_txt_dsc_t *d;
-    for (int x = 0; *s;) {
-        const char *at = s;
-        uint32_t cp = next_char(s);
-        if (cp == '\n') return s;
-        auto *g = find(cp, &d);
-        if (g && x > 0 && x + advance(g) > w) return at;
-        if (g) x += advance(g);
-    }
-    return s;
+    const char *end;
+    if (s_ok) return mu_text_line(s_font, s, to_panel(w), &end);
+    end = strchr(s, '\n');
+    return end ? end + 1 : s + strlen(s);
 }
 
 void draw_text(const Band &b, int x, int y, int w, uint16_t color, const char *s, const char *end) {
-    const int base = font_noto_jp_20_4.line_height - font_noto_jp_20_4.base_line;
-    int cx = x;
-    while (*s && s != end) {
-        uint32_t cp = next_char(s);
-        if (cp == '\n') { cx = x; y += kLineH; continue; }
-        const lv_font_fmt_txt_dsc_t *d;
-        auto *g = find(cp, &d);
-        if (!g) continue;
-        if (cx + advance(g) > x + w) { cx = x; y += kLineH; }
-        draw_glyph(b, cx + g->ofs_x, y + base - g->box_h - g->ofs_y, color, d, g);
-        cx += advance(g);
+    if (!s_ok) return;
+    const mu_dc_t dc = dc_of(b);
+    for (; *s && (!end || s < end); y += kLineH) {
+        const char *e, *next = mu_text_line(s_font, s, to_panel(w), &e);
+        if (y < b.y0 + b.rows && y + kLineH > b.y0)   // 帯にかかる行だけ
+            mu_draw_text_n(&dc, panel_x(x), line_top(s_font, y, kBase), s_font, color, s, end && end < e ? end : e);
+        s = next;
     }
 }

@@ -17,7 +17,7 @@ index 10b3a08..a3876a3 100644
      version: '^1.1'
      public: true  # mu.h takes an esp_lcd_touch_handle_t
 diff --git a/components/mu/include/mu.h b/components/mu/include/mu.h
-index 7fc6fc6..28da2af 100644
+index 7fc6fc6..081adc6 100644
 --- a/components/mu/include/mu.h
 +++ b/components/mu/include/mu.h
 @@ -1,13 +1,15 @@
@@ -53,7 +53,27 @@ index 7fc6fc6..28da2af 100644
  #define MU_HOT IRAM_ATTR  // code that runs per pixel / per glyph / per object drawn
  
  /* ---------- geometry and colour ---------- */
-@@ -266,6 +273,8 @@ void mu_async(void (*fn)(void *), void *arg);  // run on the engine task
+@@ -117,9 +124,19 @@ typedef struct {
+ void mu_font_set_icons(const mu_icon_t *icons);
+ 
+ int mu_font_line_h(mu_font_t f);
++int mu_font_base(mu_font_t f);  // baseline below the line top
++bool mu_font_has(mu_font_t f, uint32_t cp);  // the font (or an icon) has cp
+ int mu_text_width(mu_font_t f, const char *s);
+ // One line of text with its line top at y (no wrapping; for buttons and keys).
+ void mu_draw_text(const mu_dc_t *dc, int x, int y, mu_font_t f, mu_color_t c, const char *s);
++// The same, up to end (NULL: the whole string).
++void mu_draw_text_n(const mu_dc_t *dc, int x, int y, mu_font_t f, mu_color_t c, const char *s, const char *end);
++// Wraps s as a label does (at max_w px, at a newline, with the kinsoku rules):
++// the first line is [s, *end) and the next starts at the returned pointer.
++const char *mu_text_line(mu_font_t f, const char *s, int max_w, const char **end);
++// The coverage (0-255) of one line, line top at y, into an 8-bit picture
++// (stride x rows), keeping the larger value. Returns the pen x after it.
++int mu_text_alpha(mu_font_t f, const char *s, uint8_t *out, int stride, int rows, int x, int y);
+ 
+ /* ---------- objects (mu_core.c) ---------- */
+ 
+@@ -266,6 +283,8 @@ void mu_async(void (*fn)(void *), void *arg);  // run on the engine task
  typedef enum {
      MU_PANEL_RGB,  // esp_lcd_new_rgb_panel (S31, P4, S3)
      MU_PANEL_DPI,  // esp_lcd_new_panel_dpi: MIPI DSI (P4)
@@ -62,7 +82,7 @@ index 7fc6fc6..28da2af 100644
  } mu_panel_kind_t;
  
  typedef struct {
-@@ -281,6 +290,13 @@ typedef struct {
+@@ -281,6 +300,13 @@ typedef struct {
                         // core 1 has PIE (the SIMD unit mu uses for wide fills)
      int task_prio;     // its priority (5)
      int task_stack;    // its stack in bytes (8 KB; mu uses under 2 KB)
@@ -76,7 +96,7 @@ index 7fc6fc6..28da2af 100644
  } mu_config_t;
  
  #define MU_CONFIG_DEFAULT() {.strip_rows = 20, .task_core = 1, .task_prio = 5, .task_stack = 8 * 1024}
-@@ -306,3 +322,7 @@ void mu_remove_frame_hook(mu_frame_hook_t fn, void *user);
+@@ -306,3 +332,7 @@ void mu_remove_frame_hook(mu_frame_hook_t fn, void *user);
  typedef void (*mu_input_hook_t)(bool pressed, int x, int y, int source, void *user);
  esp_err_t mu_add_input_hook(mu_input_hook_t fn, void *user);
  void mu_remove_input_hook(mu_input_hook_t fn, void *user);
@@ -241,3 +261,111 @@ index 0c1235a..55ab0e1 100644
      int back = 0;
      while (back == s_last || back == s_prev) back++;
  
+diff --git a/components/mu/src/mu_text.c b/components/mu/src/mu_text.c
+index eac9759..9675074 100644
+--- a/components/mu/src/mu_text.c
++++ b/components/mu/src/mu_text.c
+@@ -93,6 +93,18 @@ int mu_font_line_h(mu_font_t f)
+     return s_fonts[f].line_h;
+ }
+ 
++int mu_font_base(mu_font_t f)
++{
++    return s_fonts[f].base;
++}
++
++static const mu_icon_t *find_icon(uint32_t cp, int px);
++
++bool mu_font_has(mu_font_t f, uint32_t cp)
++{
++    return (s_icons && find_icon(cp, s_fonts[f].px)) || mu_ttf_has(s_fonts[f].ttf, cp);
++}
++
+ /* ---------- glyph cache ---------- */
+ 
+ static void cache_clear(void)
+@@ -297,6 +309,13 @@ static void measure_line(mu_font_t f, const char *p, int max_w, const char **end
+     *next = *q == '\n' ? q + 1 : q;
+ }
+ 
++const char *mu_text_line(mu_font_t f, const char *s, int max_w, const char **end)
++{
++    const char *next;
++    measure_line(f, s, max_w, end, &next);
++    return next;
++}
++
+ static bool pg_push(label_t *t, const mu_glyph_t *g, int x, int y)
+ {
+     if (t->npg == t->cap) {
+@@ -556,10 +575,15 @@ void mu_label_fit(mu_obj_t *o)
+ }
+ 
+ MU_HOT void mu_draw_text(const mu_dc_t *dc, int x, int y, mu_font_t f, mu_color_t c, const char *s)
++{
++    mu_draw_text_n(dc, x, y, f, c, s, NULL);
++}
++
++MU_HOT void mu_draw_text_n(const mu_dc_t *dc, int x, int y, mu_font_t f, mu_color_t c, const char *s, const char *end)
+ {
+     int base = y + s_fonts[f].base;
+     if (y > dc->clip.y2 || y + s_fonts[f].line_h + 8 < dc->clip.y1) return;
+-    while (*s) {
++    while (*s && s != end) {
+         const mu_glyph_t *g = glyph(f, utf8_next(&s));
+         if (x > dc->clip.x2) return;
+         if (g->w) mu_mask(dc, x + g->ox, base - g->top, g->w, g->h, g->w, g->a8, c);
+@@ -567,6 +591,24 @@ MU_HOT void mu_draw_text(const mu_dc_t *dc, int x, int y, mu_font_t f, mu_color_
+     }
+ }
+ 
++int mu_text_alpha(mu_font_t f, const char *s, uint8_t *out, int stride, int rows, int x, int y)
++{
++    int base = y + s_fonts[f].base;
++    while (*s) {
++        const mu_glyph_t *g = glyph(f, utf8_next(&s));
++        if (!g) continue;
++        int gx = x + g->ox, gy = base - g->top;
++        for (int r = gy < 0 ? -gy : 0; r < g->h && gy + r < rows; r++) {
++            for (int c = gx < 0 ? -gx : 0; c < g->w && gx + c < stride; c++) {
++                uint8_t *o = &out[(gy + r) * stride + gx + c], a = g->a8[r * g->w + c];
++                if (a > *o) *o = a;
++            }
++        }
++        x += g->adv;
++    }
++    return x;
++}
++
+ /* ---------- debug console "fontbench" ---------- */
+ 
+ void mu_font_bench(mu_font_t f)
+diff --git a/components/mu_ttf/include/mu_ttf.h b/components/mu_ttf/include/mu_ttf.h
+index d105460..63ba563 100644
+--- a/components/mu_ttf/include/mu_ttf.h
++++ b/components/mu_ttf/include/mu_ttf.h
+@@ -38,6 +38,8 @@ bool mu_ttf_open(mu_ttf_t *f, const uint8_t *data, size_t size);
+ // Line height and the baseline's distance from the line top, as FreeType's
+ // size metrics give them (so text sits where it did with FreeType).
+ void mu_ttf_line_metrics(const mu_ttf_t *f, int px, int *line_h, int *base);
++// Whether the font has cp (not just its "missing" box).
++bool mu_ttf_has(const mu_ttf_t *f, uint32_t cp);
+ // Looks up cp at px pixels. A character the font lacks gets glyph 0 (the
+ // font's "missing" box), as with FreeType. false only for broken data.
+ bool mu_ttf_find(const mu_ttf_t *f, uint32_t cp, int px, mu_ttf_glyph_t *g);
+diff --git a/components/mu_ttf/mu_ttf.c b/components/mu_ttf/mu_ttf.c
+index 6ea7a94..5d62b52 100644
+--- a/components/mu_ttf/mu_ttf.c
++++ b/components/mu_ttf/mu_ttf.c
+@@ -104,6 +104,11 @@ static uint16_t glyph_index(const mu_ttf_t *f, uint32_t cp)
+     return g ? (uint16_t)(g + delta) : 0;
+ }
+ 
++bool mu_ttf_has(const mu_ttf_t *f, uint32_t cp)
++{
++    return glyph_index(f, cp) != 0;
++}
++
+ bool mu_ttf_find(const mu_ttf_t *f, uint32_t cp, int px, mu_ttf_glyph_t *g)
+ {
+     // A missing character gets glyph 0, the font's "missing" box, as FreeType does.

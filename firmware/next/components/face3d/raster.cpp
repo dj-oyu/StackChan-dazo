@@ -32,7 +32,7 @@ static uint16_t s_ramp[RAMPS][256], s_cloth[9][32], s_face[32][32], s_body_color
 static uint8_t s_dim[2][256];                  // 今の暗さでの値（0〜255 を引く）: [0] 暗くなる色、[1] 光って残る色
 
 static inline int clampi(int v, int hi) { return v < 0 ? 0 : v > hi ? hi : v; }
-static uint16_t rgb(int r, int g, int b) { return __builtin_bswap16((uint16_t)((r >> 3) << 11 | (g >> 2) << 5 | b >> 3)); }   // 液晶へ送る順（上位バイトが先）
+static uint16_t rgb(int r, int g, int b) { return (uint16_t)((r >> 3) << 11 | (g >> 2) << 5 | b >> 3); }
 
 static uint16_t dim(int r, int g, int b, int glow) { return rgb(s_dim[glow][r], s_dim[glow][g], s_dim[glow][b]); }
 
@@ -282,10 +282,9 @@ void raster_tris(const Part &part, int base) {
 // 4×4 のベイヤー配列。RGB565 の色の段差を目立たなくする
 static const uint8_t kBayer[4][4] = {{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};
 
-static inline uint16_t blend(uint16_t dst, uint16_t src, uint32_t a) {   // a は 0〜32。色のバイトは、混ぜる間だけ元の順に戻す
-    uint32_t d = __builtin_bswap16(dst), s = __builtin_bswap16(src);
+static inline uint16_t blend(uint32_t d, uint32_t s, uint32_t a) {   // a は 0〜32
     d = (d | d << 16) & 0x07E0F81F, s = (s | s << 16) & 0x07E0F81F, d = (d + (((s - d) * a) >> 5)) & 0x07E0F81F;
-    return __builtin_bswap16((uint16_t)(d | d >> 16));
+    return (uint16_t)(d | d >> 16);
 }
 
 // (n * inv) >> cut を 32 bit で返す。cut は 1〜63
