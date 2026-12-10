@@ -27,6 +27,10 @@
     "firmware/next/components/face3d/raster.cpp": 408,
     "firmware/next/components/jscan/jscan.c": 560,
     "firmware/test/host/jscan_test.cpp": 580,
+    "firmware/next/components/mu/src/mu_core.c": 956,
+    "firmware/next/components/mu/src/mu_disp.c": 541,
+    "firmware/next/components/mu/src/mu_text.c": 632,
+    "firmware/next/components/mu_ttf/mu_ttf.c": 404,
     "firmware/test/host/ml_json_test.cpp": 715
   },
   "default_max_lines_c": 400,
@@ -79,6 +83,26 @@
     "firmware/test/qemu": {
       "max_lines": 300,
       "max_files": 3
+    },
+    "firmware/next/components/mu": {
+      "max_lines": 3292,
+      "max_files": 9
+    },
+    "firmware/next/components/mu_ttf": {
+      "max_lines": 453,
+      "max_files": 2
+    },
+    "firmware/test/mu_suite/main": {
+      "max_lines": 230,
+      "max_files": 2
+    },
+    "firmware/test/mu_suite/run.py": {
+      "max_lines": 150,
+      "max_files": 1
+    },
+    "firmware/test/mu_suite/build.ps1": {
+      "max_lines": 40,
+      "max_files": 1
     }
   },
   "forbidden": {
@@ -220,6 +244,7 @@
     "2026-12-10: ESP-Mosaico の USB での書き換えを直す（アプリの区画を書く途中で止まり、BOOT とリセットを 2 回頼んだ）。64 KiB ずつ消して書き、進みと止まった番地（再起動しても消えない RAM）を出す。行が落ちても PC が確かめられる crc を足し、flash・crc の読み取りは mosaico_usb_command に寄せた（main.cpp は 476 行のまま）。USB のタスクの優先度を 5 から 10 にし（聞き取り・Tailscale に負けて、stt mic の行が 7〜15 秒遅れていた。0.5 秒になった）、受け取る間はメインのループの優先度を上げる（起動の直後は 11 KB/s だった）。送り口を 4 KB にする。next/main の上限は 6816 行",
     "2026-12-10: 文字起こしの読み出しを貪欲法からビーム探索にし、ホットワード（自分の名前「すたっくちゃん」）を選びやすくする（ユーザー: こんにちはスタックちゃんって言ってたんだけど → 実機は「つたくちゃん」などと出した）。listen.cpp の beam_* と、listen_test.cpp の test_beam。PC で作った試作と 47 個の音で同じ結果になることを確かめた。実機で、本人の録音 2 つと TTS に部屋の雑音を混ぜた 45 個で「すたっくちゃん」が 17 回中 0 回から 17 回、似た音の 30 文では 0 回のまま、かなの誤りは 32% から 22%。next/main の上限は 6940 行、test/host は 4243 行",
     "2026-12-10: 画面を自作の mu（dj-oyu/esp32s31-rss-signage の components/mu*。python fetch_repos.py next/mu、数えない）で描く（ユーザーの希望: 大改造。mu に載せ替える）。段階 1: mu に、画面を自分で覚えている液晶（CO5300 の QSPI・ILI9342C の SPI・QEMU の仮想液晶）へ帯をそのまま送る出力を足し（patches/mu.patch）、顔と 2D の画面を液晶いっぱいの部品 1 つとして mu のタスクで描く。状態と画面の中身は、入力を待つ間のほかは mu の鍵を持って触る。main.cpp の上限を 500 に（描き終わりの記録を mu の知らせで受けるため）。devices/ は 3 つの板で帯と送信を消した。状態と遷移は増やしていない",
-    "2026-12-10: mu への載せ替えの段階 2。字を mu の TrueType（区画 font に置いた next/font/jp_sans.ttf。Noto Sans JP を今までと同じ 4,149 字に絞る next/font/make_font.py）で、液晶の画素のまま描く（Mosaico は 30 px。今までは 20 px の絵を 1.5 倍に広げていた）。LVGL 形式のフォント ui_font を外した（アプリ −760 KB）。帯の画素はこの CPU の並びにし、mu が送るときに入れ替える（face3d も）。text.cpp は作り直し、text_blend を panel_blend に替えた。mu に字の関数を 5 つ足した（patches/mu.patch）。状態と遷移は増やしていない"
+    "2026-12-10: mu への載せ替えの段階 2。字を mu の TrueType（区画 font に置いた next/font/jp_sans.ttf。Noto Sans JP を今までと同じ 4,149 字に絞る next/font/make_font.py）で、液晶の画素のまま描く（Mosaico は 30 px。今までは 20 px の絵を 1.5 倍に広げていた）。LVGL 形式のフォント ui_font を外した（アプリ −760 KB）。帯の画素はこの CPU の並びにし、mu が送るときに入れ替える（face3d も）。text.cpp は作り直し、text_blend を panel_blend に替えた。mu に字の関数を 5 つ足した（patches/mu.patch）。状態と遷移は増やしていない",
+    "2026-12-10: mu を取ってくるのをやめ、next/components/mu と mu_ttf に写して StackChan と一緒に育てる（ユーザーの希望: mu はまだ独立したリポジトリを持たない。repos.json の next/mu と patches/mu.patch を消した）。今まで数えていなかった mu の 3,745 行を、今の行数のまま上限にする。test/mu_suite を足した（ユーザーの希望: エミュレーターで時間を測りながら ESP32-S3 と S31 向けの mu の測りものを作る）。液晶の代わりの panel に場面を描き、時間と絵の CRC を esp-emu で取って baseline と比べる。状態と遷移は増やしていない"
   ]
 }

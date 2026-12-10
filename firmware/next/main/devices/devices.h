@@ -1,7 +1,7 @@
 // 板の初期化とドライバー（§15.1 devices/）。ハードへの入口はここだけ。
 // 実機（M5Stack CoreS3 + StackChan の胴体）は cores3.cpp、QEMU のテスト用は qemu.cpp（CONFIG_SC_BOARD_QEMU）、
 // ESP-Mosaico（ESP32-S31、480×480 の AMOLED）は mosaico.cpp（CONFIG_SC_BOARD_MOSAICO）。
-// devices_init() は液晶と、画面を描く mu（next/mu。帯に描いて液晶へ送るタスク）も用意する。切り替えたことは "dev: <名前>=<値>" のログで知らせる（QEMU のテストが読む）。
+// devices_init() は液晶と、画面を描く mu（next/components/mu。帯に描いて液晶へ送るタスク）も用意する。切り替えたことは "dev: <名前>=<値>" のログで知らせる（QEMU のテストが読む）。
 #pragma once
 #include <stddef.h>
 #include <stdint.h>

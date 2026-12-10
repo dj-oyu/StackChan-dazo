@@ -1,0 +1,5 @@
+# Name,   Type, SubType, Offset,   Size
+nvs,      data, nvs,     0x9000,   0x6000
+factory,  app,  factory, 0x10000,  0x200000
+# 画面の字（StackChan と同じ next/font/jp_sans.ttf。main/CMakeLists.txt がアプリと一緒に書く）
+font,     data, 0x46,    0x210000, 0x130000

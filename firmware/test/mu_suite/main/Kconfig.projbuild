@@ -1,0 +1,7 @@
+menu "mu suite"
+    config SC_BOARD_MOSAICO
+        bool
+        default y if IDF_TARGET_ESP32S31
+        help
+            face3d draws 480x480 (as on the ESP-Mosaico) when set, 320x240 (CoreS3) otherwise.
+endmenu

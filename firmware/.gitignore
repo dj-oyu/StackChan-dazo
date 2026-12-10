@@ -97,8 +97,6 @@ next/esp-video-components/
 next/microlink/
 # ESP-Mosaico の BSP（Apache-2.0。fetch_repos.py が取ってくる。ESP32-S31 の板だけが使う）
 next/esp-mosaico-bsp/
-# 画面の部品 mu（MIT。dj-oyu/esp32s31-rss-signage の components/mu*。fetch_repos.py が取ってきて patches/mu.patch を当てる）
-next/mu/
 next/build_mosaico/
 # cJSON（MIT。fetch_repos.py が取ってくる。ファームには入れず、PC のテストで jscan の答え合わせに使うだけ）
 test/cjson/
@@ -106,3 +104,8 @@ test/cjson/
 next/voice_data/
 # quint verify（Apalache）が書き出すもの
 _apalache-out/
+# mu の測りもの（test/mu_suite）のビルドと結果
+test/mu_suite/build_*/
+test/mu_suite/managed_components/
+test/mu_suite/dependencies.lock
+test/mu_suite/results/
