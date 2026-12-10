@@ -22,7 +22,7 @@
     "firmware/components/sc_core/sc_core.c": 710,
     "firmware/components/sc_core/include/sc_core.h": 240,
     "firmware/next/main/devices/cores3.cpp": 478,
-    "firmware/next/main/main.cpp": 476,
+    "firmware/next/main/main.cpp": 500,
     "firmware/next/components/face3d/face3d_data.cpp": 2020,
     "firmware/next/components/face3d/raster.cpp": 408,
     "firmware/next/components/jscan/jscan.c": 560,
@@ -112,7 +112,7 @@
       ],
       [
         "#include\\s*[<\"](lvgl|esp_lvgl_port)|\\blv_(obj|label|display|indev|timer|init|tick|qrcode|screen|draw)\\w*\\s*\\(",
-        "LVGL を使わない（画面は apps/ が帯ごとに描き、devices/ が送る）"
+        "LVGL を使わない（画面は mu が描き、devices/ が mu を用意する）"
       ]
     ]
   },
@@ -218,6 +218,7 @@
     "2026-12-10: ESP-Mosaico で読み上げを使う（ユーザー: 音声合成ができていないか、スピーカーから音が出ない）。tts.cpp を Mosaico のビルドに入れ、作業領域の関数を mosaico.cpp に置く（+6 行）。Mosaico では声のデータを flash の mmap ではなく PSRAM に写して読む（mmap だと初めての文が極端に遅く、温まった後も 2 倍遅い。+6 行）。スピーカーの音量を 60 から 100 にする（ユーザー: 音量小さすぎ）。Mosaico では読み上げのタスクを Tailscale のタスクより上の優先度にする（起動の直後は 1 文に 16 秒かかっていた。0.4 秒になった。+9 行）。ダウンロードモードへの切り替えが半分ほど失敗する（ROM が USB に出ず、電源を入れ直すまで消える）ことと、試して効かなかったやり方を mosaico_usb.c に書き残す。next/main の上限は 6568 行",
     "2026-12-10: ESP-Mosaico で文字起こしを使う（ユーザー: esp-mosaico で文字起こしはまだ動いてない／何を話しかけても「お」になってる）。stt.cpp・listen.cpp を Mosaico のビルドに入れ、マイク（ES8311 の 48 kHz ステレオを 16 kHz に FIR で間引く）を mosaico.cpp に足した。「お」の原因は esp-dl の核を全部外していたこと（MatMul は 1x1 の Conv の核で動く。ralomi.compile_req.yml）。確かめるたびにユーザーに話しかけてもらわないよう、PC の音を USB で送って文字にする stt pcm（stt.cpp）と、ダウンロードモードに入らずに USB でアプリを書き換える flash（mosaico_usb.c。ダウンロードモードへの切り替えは半分ほどしか効かず、そのたびに BOOT とリセットを頼んでいた）を足した（main.cpp +4）",
     "2026-12-10: ESP-Mosaico の USB での書き換えを直す（アプリの区画を書く途中で止まり、BOOT とリセットを 2 回頼んだ）。64 KiB ずつ消して書き、進みと止まった番地（再起動しても消えない RAM）を出す。行が落ちても PC が確かめられる crc を足し、flash・crc の読み取りは mosaico_usb_command に寄せた（main.cpp は 476 行のまま）。USB のタスクの優先度を 5 から 10 にし（聞き取り・Tailscale に負けて、stt mic の行が 7〜15 秒遅れていた。0.5 秒になった）、受け取る間はメインのループの優先度を上げる（起動の直後は 11 KB/s だった）。送り口を 4 KB にする。next/main の上限は 6816 行",
-    "2026-12-10: 文字起こしの読み出しを貪欲法からビーム探索にし、ホットワード（自分の名前「すたっくちゃん」）を選びやすくする（ユーザー: こんにちはスタックちゃんって言ってたんだけど → 実機は「つたくちゃん」などと出した）。listen.cpp の beam_* と、listen_test.cpp の test_beam。PC で作った試作と 47 個の音で同じ結果になることを確かめた。実機で、本人の録音 2 つと TTS に部屋の雑音を混ぜた 45 個で「すたっくちゃん」が 17 回中 0 回から 17 回、似た音の 30 文では 0 回のまま、かなの誤りは 32% から 22%。next/main の上限は 6940 行、test/host は 4243 行"
+    "2026-12-10: 文字起こしの読み出しを貪欲法からビーム探索にし、ホットワード（自分の名前「すたっくちゃん」）を選びやすくする（ユーザー: こんにちはスタックちゃんって言ってたんだけど → 実機は「つたくちゃん」などと出した）。listen.cpp の beam_* と、listen_test.cpp の test_beam。PC で作った試作と 47 個の音で同じ結果になることを確かめた。実機で、本人の録音 2 つと TTS に部屋の雑音を混ぜた 45 個で「すたっくちゃん」が 17 回中 0 回から 17 回、似た音の 30 文では 0 回のまま、かなの誤りは 32% から 22%。next/main の上限は 6940 行、test/host は 4243 行",
+    "2026-12-10: 画面を自作の mu（dj-oyu/esp32s31-rss-signage の components/mu*。python fetch_repos.py next/mu、数えない）で描く（ユーザーの希望: 大改造。mu に載せ替える）。段階 1: mu に、画面を自分で覚えている液晶（CO5300 の QSPI・ILI9342C の SPI・QEMU の仮想液晶）へ帯をそのまま送る出力を足し（patches/mu.patch）、顔と 2D の画面を液晶いっぱいの部品 1 つとして mu のタスクで描く。状態と画面の中身は、入力を待つ間のほかは mu の鍵を持って触る。main.cpp の上限を 500 に（描き終わりの記録を mu の知らせで受けるため）。devices/ は 3 つの板で帯と送信を消した。状態と遷移は増やしていない"
   ]
 }

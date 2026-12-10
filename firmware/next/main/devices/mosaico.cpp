@@ -17,7 +17,7 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
-#include "freertos/semphr.h"
+#include "mu.h"
 #include "riscv/rvruntime-frames.h"
 
 static const char *TAG = "dev";
@@ -58,40 +58,17 @@ extern "C" int mosaico_usb_read(uint8_t *c, int timeout_ms);
 static constexpr int kW = BSP_LCD_H_RES, kH = BSP_LCD_V_RES, kBright = 80;
 static_assert(kH % kBandRows == 0, "帯は液晶を割り切る");
 
-// ---------- 液晶（帯を 2 枚。1 枚を QSPI で送る間に、もう 1 枚を描く） ----------
-static esp_lcd_panel_handle_t s_panel;
-static SemaphoreHandle_t s_free;   // 送っていない帯の数
-static uint16_t *s_band[2];
-
-static bool IRAM_ATTR on_band_sent(esp_lcd_panel_io_handle_t, esp_lcd_panel_io_event_data_t *, void *) {
-    BaseType_t woken = pdFALSE;
-    xSemaphoreGiveFromISR(s_free, &woken);
-    return woken == pdTRUE;
-}
-uint16_t *devices_band() {
-    static int next;
-    xSemaphoreTake(s_free, portMAX_DELAY);   // 帯は送った順に空くので、交互に使えばいつも空いている方になる
-    return s_band[next ^= 1];
-}
-void devices_send_band(int y, uint16_t *px) {
-    esp_err_t err = esp_lcd_panel_draw_bitmap(s_panel, 0, y, kW, y + kBandRows, px);
-    if (err != ESP_OK) {
-        static int errors;
-        if (errors++ < 5) ESP_LOGW(TAG, "draw_bitmap y=%d: %s", y, esp_err_to_name(err));
-        xSemaphoreGive(s_free);
-    }
-}
-
+// ---------- 液晶（CO5300 は画面を自分で覚えている。mu が帯を描いて QSPI で送る） ----------
 static void lcd_init() {
-    for (uint16_t *&b : s_band) b = (uint16_t *)heap_caps_malloc(kW * kBandRows * 2, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
-    assert(s_band[0] && s_band[1]);
-    s_free = xSemaphoreCreateCounting(2, 2);
+    esp_lcd_panel_handle_t panel;
     bsp_display_config_t cfg = BSP_DISPLAY_DEFAULT_CONFIG();
-    ESP_ERROR_CHECK(bsp_display_new(&cfg, &s_panel));
-    esp_lcd_panel_io_callbacks_t cbs = {};
-    cbs.on_color_trans_done = on_band_sent;
-    ESP_ERROR_CHECK(esp_lcd_panel_io_register_event_callbacks(bsp_display_get_panel_io(), &cbs, nullptr));
+    ESP_ERROR_CHECK(bsp_display_new(&cfg, &panel));
     bsp_display_brightness_set(kBright);
+    mu_config_t mc = {};   // 0 は mu の既定（スタック 8 KB）
+    mc.panel = panel, mc.panel_kind = MU_PANEL_GRAM, mc.io = bsp_display_get_panel_io(), mc.width = kW, mc.height = kH;
+    mc.strip_rows = kBandRows, mc.align = 2;   // CO5300 は、送る範囲の端を偶数の画素にそろえる
+    mc.task_core = 0, mc.task_prio = 1;        // コア 1 は文字起こし・マイク（7〜8）。描くのは今までどおり主のタスクと同じコア
+    ESP_ERROR_CHECK(mu_init(&mc));
 }
 
 void devices_display(bool on) {

@@ -15,5 +15,5 @@ if ($LASTEXITCODE -ne 0) { Write-Host "ビルドが失敗した"; exit 1 }
 if ($NoFlash) { exit 0 }
 $fa = @("$next\mosaico_flash.py", $build, "--monitor", $Monitor)
 if ($Port) { $fa += @("--port", $Port) }
-python @args
+python @fa
 exit $LASTEXITCODE

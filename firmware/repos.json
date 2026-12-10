@@ -70,6 +70,12 @@
         "branch": "72705d960806c6c0890d465ce2e617ac9ea5beba"
     },
     {
+        "url": "https://github.com/dj-oyu/esp32s31-rss-signage.git",
+        "path": "next/mu",
+        "branch": "1237b62e6a4891df2a96618c0cceb17419d65b52",
+        "patch": "patches/mu.patch"
+    },
+    {
         "url": "https://github.com/DaveGamble/cJSON.git",
         "path": "test/cjson",
         "branch": "v1.7.19"

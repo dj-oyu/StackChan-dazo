@@ -1,4 +1,5 @@
-// 起動の順番と、イベントの口。状態を進めるのも、画面を描くのもこのタスクだけ。
+// 起動の順番と、イベントの口。状態を進めるのはこのタスクだけ。画面は mu のタスクが描くので、状態と画面の中身は mu の鍵を持って触る
+// （入力を待つ間だけ放す。その間に mu が描く）。
 //   UART / USB の口: 仕様と同じ名前のイベントを 1 行ずつ受け、遷移のたびに状態を JSON 1 行で返す（sc_console の形式）。
 //     QEMU のテスト（test/qemu）も、手で打って確かめるときも、この口を使う
 //   実機では、Wi-Fi・ブラウザのページ（net/）からのイベントもキューで受ける。セントリーモードの映像の比べもここで回す
@@ -21,6 +22,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "mode.h"
+#include "mu.h"
 #include "robot/robot.h"
 #include "sc_console.h"
 #include "sdkconfig.h"
@@ -134,26 +136,49 @@ static void sentry_tick(const sc_world_t *w) {
     s_have_prev = true;
 }
 
-// ---------- 画面: 顔か、2D の画面のどちらか ----------
+// ---------- 画面: 顔か、2D の画面のどちらか（mu の部品 1 つ。描くのは mu のタスク） ----------
 static_assert(kFaceW == kPanelW && kFaceH == kPanelH && kFaceBandRows >= kBandRows && kPanelH % kBandRows == 0, "顔は液晶と同じ大きさ");
 static bool s_face_on, s_dirty;   // 顔を出すか / 2D の画面を描き直すか
 static int64_t s_next_draw;       // 次に描いてよい時刻
 static constexpr int64_t kFaceUs = 100 * 1000;   // 顔は 10 fps まで。実機で測ってから見直す
+static mu_obj_t *s_screen;        // 液晶いっぱい。描き直すときはいつも全部なので、mu の帯はいつも液晶の幅
+static int64_t s_update_us;       // 顔の頂点の計算にかかった時間（100 枚分）
 
 // 顔は液晶の大きさで描き、2D の画面は液晶に合わせて広げる（apps/text.h の band_at）
-static void draw_screen() {
-    for (int y = 0; y < kPanelH; y += kBandRows) {
-        uint16_t *px = devices_band();
-        const Band b = band_at(px, y, kBandRows);
-        if (s_face_on) {
-            face3d_band(y, kBandRows, px);
-            ui_home(b);
-        } else {
-            if (kUiScaled) memset(px, 0, kPanelW * kBandRows * sizeof *px);   // 上下の余りで、画面が塗らないところ
-            ui_band(b);
-        }
-        devices_send_band(y, px);
+static void draw_screen(mu_obj_t *, const mu_dc_t *dc, const mu_area_t *) {
+    const int y = dc->buf_area.y1, rows = mu_h(&dc->buf_area);
+    assert(mu_w(&dc->buf_area) == kPanelW && rows <= kFaceBandRows);
+    const Band b = band_at(dc->buf, y, rows);
+    if (s_face_on) {
+        face3d_band(y, rows, dc->buf);
+        ui_home(b);
+    } else {
+        if (kUiScaled) memset(dc->buf, 0, kPanelW * rows * sizeof *dc->buf);   // 上下の余りで、画面が塗らないところ
+        ui_band(b);
     }
+}
+
+// mu が 1 枚描き終えるたびに（mu のタスクで、鍵を持って）呼ぶ
+static void drawn(const mu_frame_stats_t *f, void *) {
+    static int64_t busy;
+    static int frames;
+    if (!s_face_on) {   // ログを見ている間に出すと、その行でまた描き直すことになる
+        if (mode_world()->log == SC_LOFF && (!kDevice || mode_world()->kbd != SC_KSETTING)) ESP_LOGI("main", "ui: drawn in %d ms", (int)(f->total_us / 1000));
+        return;
+    }
+    busy += f->total_us;
+    if (++frames < 100) return;
+    ESP_LOGI("main", "face: 1 枚 %d us（ほかに頂点の計算 %d us）", (int)(busy / frames), (int)(s_update_us / frames));
+    busy = s_update_us = frames = 0;
+}
+
+static void screen_init() {
+    mu_obj_t *scr = mu_screen_create();
+    s_screen = mu_obj_create(scr, 0, 0, kPanelW, kPanelH);
+    s_screen->draw = draw_screen;
+    s_screen->flags |= MU_OPAQUE;
+    mu_screen_load(scr);
+    mu_add_frame_hook(drawn, nullptr);
 }
 
 static void show() {
@@ -164,32 +189,22 @@ static void show() {
     s_dirty = ui_show(w) || s_dirty;
 }
 
-// 描く時刻なら 1 枚描く。2D の画面は、たまったイベントを全部受けてから 1 回だけ描く
+// 描く時刻なら、mu に 1 枚描かせる。2D の画面は、たまったイベントを全部受けてから 1 回だけ描く
 static void draw_tick() {
-    static int64_t last, busy, update;
-    static int frames;
+    static int64_t last;
     int64_t t = esp_timer_get_time();
     s_dirty = ui_tick() || s_dirty;
     if (t < s_next_draw || (!s_face_on && !s_dirty)) return;
     s_dirty = false;
-    if (!s_face_on) {
-        draw_screen();
-        // ログを見ている間に出すと、その行でまた描き直すことになる
-        if (mode_world()->log == SC_LOFF && (!kDevice || mode_world()->kbd != SC_KSETTING)) ESP_LOGI("main", "ui: drawn in %d ms", (int)((esp_timer_get_time() - t) / 1000));
-        return;
-    }
+    mu_obj_invalidate(s_screen);
+    if (!s_face_on) return;
     s_next_draw = s_next_draw + kFaceUs > t ? s_next_draw + kFaceUs : t + kFaceUs;
     float dt = (float)(t - last) * 1e-6f, at;   // at: 字幕の文のどこまで声が来たか
     last = t;
     EXT_RAM_BSS_ATTR static char cap[512];   // 読み上げている文（字幕。喋っていなければ空）
     voice_caption(cap, sizeof cap, &at), ui_set_caption(cap, at, t);
     robot_face_update(dt < 0.2f ? dt : 0.2f);   // しばらく止まっていたときは、続きからゆっくり動かす
-    update += esp_timer_get_time() - t;
-    draw_screen();
-    busy += esp_timer_get_time() - t;
-    if (++frames < 100) return;
-    ESP_LOGI("main", "face: 1 枚 %d us（うち頂点の計算 %d us）", (int)(busy / frames), (int)(update / frames));
-    busy = update = frames = 0;
+    s_update_us += esp_timer_get_time() - t;
 }
 
 // 変換中なら、見せる候補を入れる。QEMU のテストでは、仕様と同じ代わりの辞書を引く。読みと候補はログに出さない
@@ -372,6 +387,8 @@ extern "C" void app_main(void) {
     start_log();
     s_events = xQueueCreate(16, sizeof(sc_event_t));
     devices_init();
+    mu_lock(-1);   // ここからは、入力を待つ間だけ放す
+    screen_init();
     face3d_init();
 #if CONFIG_SC_BOARD_QEMU
     mode_init(false, SC_BARE, SC_PTEXT);  // QEMU では未設定として起動する
@@ -459,7 +476,10 @@ extern "C" void app_main(void) {
         speak_tick();
 #endif
         uint8_t c;
-        if (read_byte(&c) != 1) continue;
+        mu_unlock();
+        const int got = read_byte(&c);
+        mu_lock(-1);
+        if (got != 1) continue;
 #if CONFIG_SC_BOARD_QEMU   // 仮想液晶は 1 枚に約 350 ms かかる。イベントを待たせないように、1 秒届かなければ描く
         s_next_draw = esp_timer_get_time() + 1000 * 1000;
 #endif

@@ -3,25 +3,23 @@
 #include "esp_lcd_panel_ops.h"
 #include "esp_lcd_qemu_rgb.h"
 #include "esp_log.h"
+#include "mu.h"
 
 static const char *TAG = "dev";
 static constexpr int kWidth = 320, kHeight = 240;  // CoreS3 の液晶と同じ大きさ
-static esp_lcd_panel_handle_t s_panel;
 
-static uint16_t s_band[kWidth * kBandRows];
-
-uint16_t *devices_band() { return s_band; }
-void devices_send_band(int y, uint16_t *px) {
-    for (int i = 0; i < kWidth * kBandRows; i++) px[i] = __builtin_bswap16(px[i]);   // 帯は実機の液晶の順。仮想液晶は逆
-    esp_lcd_panel_draw_bitmap(s_panel, 0, y, kWidth, y + kBandRows, px);
-}
-
-// QEMU の仮想液晶
+// QEMU の仮想液晶。draw_bitmap は写し終えてから戻るので、mu には送り終わりを知らせる口（io）を渡さない
 void devices_init() {
+    esp_lcd_panel_handle_t panel;
     esp_lcd_rgb_qemu_config_t cfg = {.width = kWidth, .height = kHeight, .bpp = RGB_QEMU_BPP_16};
-    ESP_ERROR_CHECK(esp_lcd_new_rgb_qemu(&cfg, &s_panel));
-    ESP_ERROR_CHECK(esp_lcd_panel_reset(s_panel));
-    ESP_ERROR_CHECK(esp_lcd_panel_init(s_panel));
+    ESP_ERROR_CHECK(esp_lcd_new_rgb_qemu(&cfg, &panel));
+    ESP_ERROR_CHECK(esp_lcd_panel_reset(panel));
+    ESP_ERROR_CHECK(esp_lcd_panel_init(panel));
+    mu_config_t mc = {};   // 0 は mu の既定（スタック 8 KB）
+    mc.panel = panel, mc.panel_kind = MU_PANEL_GRAM, mc.width = kWidth, mc.height = kHeight, mc.strip_rows = kBandRows;
+    mc.swap_bytes = true;   // 帯は実機の液晶の順（上位バイトが先）。仮想液晶は逆
+    mc.task_core = 0, mc.task_prio = 1;
+    ESP_ERROR_CHECK(mu_init(&mc));
 }
 
 void devices_display(bool on) { ESP_LOGI(TAG, "display=%d", on); }

@@ -30,6 +30,7 @@
 #include "freertos/queue.h"
 #include "freertos/semphr.h"
 #include "linux/videodev2.h"
+#include "mu.h"
 #include "nvs.h"
 
 static const char *TAG = "dev";
@@ -102,37 +103,11 @@ static void body_init() {
     wait(200);
 }
 
-// ---------- 液晶（帯は 2 枚で、交互に使う。送っている間に、もう 1 枚を描く） ----------
+// ---------- 液晶（ILI9342C。画面を自分で覚えているので、mu が帯を描いて SPI で送る） ----------
 static constexpr size_t kBandBytes = kW * kBandRows * 2;
 static esp_lcd_panel_io_handle_t s_lcd;
-static SemaphoreHandle_t s_free;   // 空いている帯の数（送り終わると増える）
-static uint16_t *s_band[2];
-
-static bool on_band_sent(esp_lcd_panel_io_handle_t, esp_lcd_panel_io_event_data_t *, void *) {
-    BaseType_t woken = pdFALSE;
-    xSemaphoreGiveFromISR(s_free, &woken);
-    if (woken) portYIELD_FROM_ISR();   // SPI 版の esp_lcd は戻り値を捨てるので、ここで切り替える
-    return false;
-}
-uint16_t *devices_band() {
-    static int next;
-    xSemaphoreTake(s_free, portMAX_DELAY);   // 帯は送った順に空くので、交互に使えばいつも空いている方になる
-    return s_band[next ^= 1];
-}
-void devices_send_band(int y, uint16_t *px) {
-    if (y == 0) {   // 範囲の指定は 1 画面に 1 回。tx_param は、前の画面を送り終わるまで待つ
-        const uint8_t cols[4] = {0, 0, (kW - 1) >> 8, (kW - 1) & 0xFF}, rows[4] = {0, 0, 0, kH - 1};
-        ESP_ERROR_CHECK(esp_lcd_panel_io_tx_param(s_lcd, 0x2A, cols, sizeof cols));
-        ESP_ERROR_CHECK(esp_lcd_panel_io_tx_param(s_lcd, 0x2B, rows, sizeof rows));
-    }
-    // 2 本目からは命令なし（-1）で、続きの画素だけを送る
-    ESP_ERROR_CHECK(esp_lcd_panel_io_tx_color(s_lcd, y == 0 ? 0x2C : -1, px, kBandBytes));
-}
 
 static void lcd_init() {
-    s_free = xSemaphoreCreateCounting(2, 2);
-    for (uint16_t *&b : s_band) b = (uint16_t *)heap_caps_malloc(kBandBytes, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
-    assert(s_band[0] && s_band[1]);
     spi_bus_config_t bus = {};
     bus.mosi_io_num = 37;
     bus.miso_io_num = -1;
@@ -149,7 +124,6 @@ static void lcd_init() {
     io.trans_queue_depth = 10;
     io.lcd_cmd_bits = 8;
     io.lcd_param_bits = 8;
-    io.on_color_trans_done = on_band_sent;
     ESP_ERROR_CHECK(esp_lcd_new_panel_io_spi(SPI3_HOST, &io, &s_lcd));
     esp_lcd_panel_handle_t panel = nullptr;
     esp_lcd_panel_dev_config_t pc = {};
@@ -162,6 +136,10 @@ static void lcd_init() {
     esp_lcd_panel_init(panel);
     esp_lcd_panel_invert_color(panel, true);
     esp_lcd_panel_disp_on_off(panel, true);
+    mu_config_t mc = {};   // 0 は mu の既定（スタック 8 KB）
+    mc.panel = panel, mc.panel_kind = MU_PANEL_GRAM, mc.io = s_lcd, mc.width = kW, mc.height = kH, mc.strip_rows = kBandRows;
+    mc.task_core = 0, mc.task_prio = 1;   // 描くのは今までどおり主のタスクと同じコア
+    ESP_ERROR_CHECK(mu_init(&mc));
 
 }
 
