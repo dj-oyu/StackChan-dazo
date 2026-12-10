@@ -71,6 +71,8 @@ void robot_tick(float dt) {
     static float since_boot, since_put;
     static int last[2];
     bool starting = since_boot < 1.5f;   // 起動したときの向きは分からないので、最初の向きまでゆっくり動かして待つ
+    static float since_seed = 1e9f;
+    if ((since_seed += dt) > 30) since_seed = 0, s_motion.rng = esp_random();   // 待機の動きの乱数列は、30 秒ごとにハードの乱数を種にし直す
     if (starting) since_boot += dt;
     else motion_step(s_motion, dt);
     since_put += dt;

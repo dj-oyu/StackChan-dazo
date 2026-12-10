@@ -54,7 +54,7 @@ int main() {
         m.clip = MOTION_IDLE;
         m.neck_on = m.face_on = true;
         float lo = 0, hi = 0, face = 0, fast = 0, prev = 0;
-        for (int i = 0; i < 4000; i++) {
+        for (int i = 0; i < 9000; i++) {   // 3 分（間は乱数で選ぶので、左右の両方を見るまで少し長く見る）
             motion_step(m, 0.02f);
             float y = m.yaw.neck;
             lo = fminf(lo, y);
@@ -85,6 +85,30 @@ int main() {
         n.clip = MOTION_IDLE;
         n.neck_on = true;
         for (int i = 0; i < 2000; i++) { motion_step(n, 0.02f); CHECK(motion_face(n).emotion == FACE_NEUTRAL); }
+    }
+    // 待機の動きは、乱数で選んだ間をつなぐ。種が違えば並びが違い、10 分見ればどの間も出て、首は範囲と速さを守る。
+    // まばたきの間も乱数（ときどき続けて 2 回）。漫符も、間に合わせていくつも出る
+    {
+        int seen[64] = {}, differ = 0, marks[MARKS] = {};
+        float gap_lo = 9, gap_hi = 0;
+        for (uint32_t seed = 1; seed <= 4; seed++) {
+            Motion m = {}, n = {};
+            m.rng = seed, n.rng = seed + 100;
+            m.clip = n.clip = MOTION_IDLE;
+            m.neck_on = m.face_on = n.neck_on = n.face_on = true;
+            float prev = m.yaw.neck, since = 0;
+            for (int i = 0; i < 30000; i++) {
+                motion_step(m, 0.02f), motion_step(n, 0.02f);
+                seen[m.beat] = 1, differ += m.beat != n.beat, marks[motion_face(m).mark] = 1;
+                CHECK(fabsf(m.yaw.neck - prev) / 0.02f < 45 && fabsf(m.yaw.neck) < 22);
+                prev = m.yaw.neck, since += 0.02f;
+                if (m.blink_t < 0.02f && i) gap_lo = fminf(gap_lo, since), gap_hi = fmaxf(gap_hi, since), since = 0;
+            }
+        }
+        int k = 0;
+        while (seen[k]) k++;
+        CHECK(k >= 17 && differ > 1000 && gap_lo < 0.6f && gap_hi > 5);
+        CHECK(marks[MARK_NONE] && marks[MARK_NOTE] && marks[MARK_SLEEP] && marks[MARK_SHY] && marks[MARK_DIZZY] && marks[MARK_HEART]);
     }
     // 途中で止めたら（文字入力など）、すぐ減速して止まる。見張りの前は、スマホで決めた向きに戻る
     {

@@ -4,7 +4,7 @@
 
 // 色。RAMPS までは明るさを色に引く表、その次の 3 つは絵か 2 次元の表、B_ からは半透明（色は 1 つで、u が濃さ）
 enum Mat { SKIN, LINING, IVORY, BRONZE, STEEL, LED, EYE, MOUTH, TONGUE, LASH, LINE, SHINE, RAMPS,
-           SHELL = RAMPS, RIM, HOOD_FACE, kBlend, B_LINE = kBlend, B_MOUTH, B_TONGUE, B_SHINE, B_BLUSH, B_GLOW, MATS };
+           SHELL = RAMPS, RIM, HOOD_FACE, kBlend, B_LINE = kBlend, B_MOUTH, B_TONGUE, B_SHINE, B_BLUSH, B_GLOW, B_SWEAT, B_RED, B_HEART, MATS };
 
 struct Stop { int at, r, g, b; };
 struct Ramp { int glow; Stop stops[6]; };   // glow は、暗くなるエモートでも光って残る色

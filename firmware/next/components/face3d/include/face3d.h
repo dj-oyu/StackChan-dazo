@@ -32,6 +32,9 @@ enum FaceEmotion { FACE_NEUTRAL, FACE_HAPPY, FACE_ANGRY, FACE_SAD, FACE_DOUBT, F
 enum FaceGesture { GESTURE_NONE, GESTURE_REST, GESTURE_WAVE, GESTURE_CHEEKS, GESTURE_BANZAI, GESTURE_FISTS,
                    GESTURE_CHIN, GESTURE_COVER_MOUTH, GESTURE_COVER_EYES, GESTURE_THUMBS_UP, GESTURES };
 
+// 漫符（marks.cpp）。頭のまわりに浮かぶか、頬に貼る
+enum FaceMark { MARK_NONE, MARK_SWEAT, MARK_ANGER, MARK_HEART, MARK_SHY, MARK_DIZZY, MARK_SLEEP, MARK_NOTE, MARKS };
+
 struct FaceInput {
     FaceEmotion emotion;
     float yaw, pitch, roll;   // 頭の向き（ラジアン）。右・下・右へ傾ける向きが正
@@ -43,6 +46,7 @@ struct FaceInput {
     bool hood;                // ハッカーの服を着る
     float blush;              // 頬の赤みを、表情の赤みに足す 0..1
     FaceGesture gesture;      // 手のしぐさ（0 = 手なし）。FISTS は構えから右手で突く
+    FaceMark mark;            // 漫符（0 = なし）。替えると、前のものが消えてから出てくる
 };
 
 void face3d_init();

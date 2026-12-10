@@ -5,20 +5,22 @@
 // ---------- 動きの定義 ----------
 // sec 秒の間、動きの中心から (yaw, pitch) だけ離れたところを、emotion の顔で見る。
 // neck は、そのうち首を使う割合（0 なら顔と目だけ、1 なら最後は首だけで向く）。shadow は暗くなるエモートの深さ（0..1）
-// roll は画面の頭の傾き（度。右へ傾けるのが正）。gesture は、このキーの間の手のしぐさ（NONE なら動きの Clip のしぐさ）
-struct Key { float sec, yaw, pitch, neck; FaceEmotion emotion; float shadow = 0, roll = 0; FaceGesture gesture = GESTURE_NONE; };   // 暗くなる・傾く動きは、最後のキーで戻す
+// roll は画面の頭の傾き（度。右へ傾けるのが正）。gesture は、このキーの間の手のしぐさ（NONE なら動きの Clip のしぐさ）。mark は漫符（同じく）
+struct Key { float sec, yaw, pitch, neck; FaceEmotion emotion; float shadow = 0, roll = 0; FaceGesture gesture = GESTURE_NONE; FaceMark mark = MARK_NONE; };   // 暗くなる・傾く動きは、最後のキーで戻す
 static const Key kStill[] = {{1, 0, 0, 0, FACE_NEUTRAL}};
-// 手はふだん引っ込めておき、ときどき出す（ユーザー: 手が出っぱなしなのは気になる）
-static const Key kIdle[] = {
-    {9, 0, 0, 0.5f, FACE_NEUTRAL},
-    {4, -26, 6, 0.5f, FACE_NEUTRAL},
-    {7, -6, 8, 0.3f, FACE_DOUBT, 0, -6, GESTURE_CHIN},   // 考えごと: あごに手を当てて、少し首をかしげる
-    {2, 16, -4, 0, FACE_NEUTRAL},      // 顔と目だけで、ちらっと見る
-    {7, 26, 12, 0.5f, FACE_NEUTRAL},
-    {2.5f, 0, 10, 0.3f, FACE_SLEEPY, 0, 0, GESTURE_COVER_MOUTH},   // あくび
-    {4, 0, 4, 0.5f, FACE_NEUTRAL},
-    {5, 0, 0, 0.5f, FACE_HAPPY, 0, 8, GESTURE_CHEEKS},   // にこっと、頬に手
-};
+// 待機の動きの「間」。数秒ずつの間を乱数で選んでつなぐ（下の kBeats）。手はふだん引っ込めておき、ときどき出す（ユーザー: 手が出っぱなしなのは気になる）
+static const Key kRest[] = {{5, 14, 2, 0.5f, FACE_NEUTRAL}};   // ぼんやり、少し横を見ている
+static const Key kLook[] = {{3.5f, -26, 6, 0.5f, FACE_NEUTRAL}, {1.5f, -4, 4, 0.5f, FACE_NEUTRAL}, {3.5f, 24, 10, 0.5f, FACE_NEUTRAL}};   // 左右を見回す
+static const Key kGlance[] = {{2, 16, -4, 0, FACE_NEUTRAL}, {1.5f, 0, 0, 0, FACE_NEUTRAL}};   // 顔と目だけで、ちらっと見る
+static const Key kGaze[] = {{4, 18, 12, 0.5f, FACE_NEUTRAL}, {1.5f, 4, 4, 0.5f, FACE_NEUTRAL}};
+static const Key kChin[] = {{7, -6, 8, 0.3f, FACE_DOUBT, 0, -6, GESTURE_CHIN}, {1, 0, 2, 0.3f, FACE_NEUTRAL}};   // 考えごと: あごに手、少し首をかしげる
+static const Key kYawn[] = {{2.5f, 0, 10, 0.3f, FACE_SLEEPY, 0, 0, GESTURE_COVER_MOUTH}, {1.5f, 0, 4, 0.5f, FACE_NEUTRAL}};   // あくび
+static const Key kSmile[] = {{5, 0, 0, 0.5f, FACE_HAPPY, 0, 8, GESTURE_CHEEKS, MARK_SHY}, {1, 0, 2, 0.5f, FACE_NEUTRAL}};   // にこっと照れて、頬に手
+static const Key kHum[] = {{1.2f, 5, 6, 0, FACE_HAPPY, 0, 4, GESTURE_NONE, MARK_NOTE}, {1.2f, -5, 6, 0, FACE_HAPPY, 0, -4, GESTURE_NONE, MARK_NOTE},
+                           {1.2f, 5, 6, 0, FACE_HAPPY, 0, 4, GESTURE_NONE, MARK_NOTE}, {1, 0, 2, 0, FACE_NEUTRAL}};   // 鼻歌で揺れる
+static const Key kDizzy[] = {{2.5f, 4, 4, 0.2f, FACE_DOUBT, 0, 10, GESTURE_NONE, MARK_DIZZY}, {1, 0, 2, 0.3f, FACE_NEUTRAL}};   // くらっとする
+static const Key kHello[] = {{2.5f, 8, 8, 0.4f, FACE_HAPPY, 0, 6, GESTURE_WAVE}, {1, 0, 2, 0.4f, FACE_NEUTRAL}};   // こちらに手を振る
+static const Key kStretch[] = {{1.8f, 0, 14, 0.4f, FACE_SLEEPY, 0, 0, GESTURE_BANZAI}, {1.2f, 0, 4, 0.4f, FACE_HAPPY}};   // のび
 static const Key kThink[] = {      // 考えている間、右上と左上をゆっくり見る
     {3, 16, 12, 0.4f, FACE_DOUBT},
     {1.5f, 6, 4, 0.4f, FACE_NEUTRAL},
@@ -43,40 +45,68 @@ static const Key kDoubt[] = {{3, 18, 10, 0.5f, FACE_DOUBT}};
 static const Key kSleepy[] = {{1.5f, 0, -10, 0, FACE_SLEEPY}, {0.4f, 0, 8, 0.4f, FACE_SLEEPY}, {1.8f, 0, -12, 0, FACE_SLEEPY}};
 static const Key kGloom[] = {{1, 0, -12, 0, FACE_SAD, 0.8f}, {1.5f, -6, -12, 0, FACE_SAD, 0.8f}, {1, 0, -6, 0, FACE_SAD}};
 static const Key kScheme[] = {{0.8f, 0, -6, 0, FACE_SMIRK_R, 0.9f}, {1.6f, 10, -8, 0.3f, FACE_SMIRK_R, 0.9f}, {1, 0, 4, 0.3f, FACE_GRIN_R}};
-static const Key kBeam[] = {{0.6f, 8, 8, 0.3f, FACE_GRIN_R, 0, 10}, {0.6f, -8, 8, 0.3f, FACE_GRIN_L, 0, -10}, {1.2f, 0, 6, 0.3f, FACE_HAPPY}};
+static const Key kBeam[] = {{0.6f, 8, 8, 0.3f, FACE_GRIN_R, 0, 10, GESTURE_NONE, MARK_HEART}, {0.6f, -8, 8, 0.3f, FACE_GRIN_L, 0, -10, GESTURE_NONE, MARK_HEART}, {1.2f, 0, 6, 0.3f, FACE_HAPPY}};
 static const Key kBounce[] = {{0.3f, 0, 14, 0.6f, FACE_HAPPY}, {0.3f, 0, 4, 0.3f, FACE_HAPPY}, {0.3f, 0, 14, 0.6f, FACE_HAPPY}, {0.3f, 0, 4, 0.3f, FACE_HAPPY}, {1, 0, 8, 0.4f, FACE_HAPPY}};
-static const Key kSigh[] = {{1.2f, -10, -10, 0, FACE_SAD, 0, -8}, {1.5f, -14, -12, 0.2f, FACE_SAD, 0, -10}, {0.8f, 0, -4, 0, FACE_SAD}};
+static const Key kSigh[] = {{1.2f, -10, -10, 0, FACE_SAD, 0, -8, GESTURE_NONE, MARK_SWEAT}, {1.5f, -14, -12, 0.2f, FACE_SAD, 0, -10, GESTURE_NONE, MARK_SWEAT}, {0.8f, 0, -4, 0, FACE_SAD}};
 static const Key kPout[] = {{0.4f, 0, 4, 0, FACE_ANGRY}, {2, -35, 6, 0.6f, FACE_POUT_L, 0, -6}, {0.8f, -10, 2, 0.3f, FACE_POUT_L}};   // ぷいっとそっぽを向く
 static const Key kGlare[] = {{0.5f, 0, 6, 0, FACE_ANGRY, 0.7f}, {1.8f, 0, 4, 0, FACE_ANGRY, 0.7f}, {0.8f, 0, 2, 0, FACE_ANGRY}};   // 暗い顔でじっとにらむ
 static const Key kTilt[] = {{2.2f, 6, 6, 0.3f, FACE_DOUBT, 0, 14}, {0.8f, 0, 2, 0, FACE_NEUTRAL}};   // 小首をかしげる
 static const Key kPonder[] = {{1.5f, -16, 14, 0.5f, FACE_DOUBT}, {1.2f, -10, 10, 0.4f, FACE_DOUBT, 0, -8}, {0.8f, 0, 2, 0.3f, FACE_NEUTRAL}};
-static const Key kDoze[] = {{1.2f, 0, -8, 0, FACE_SLEEPY, 0, 6}, {1.2f, 0, -14, 0, FACE_SLEEPY, 0, 12}, {0.3f, 0, 8, 0.4f, FACE_NEUTRAL}, {1, 0, 0, 0, FACE_SLEEPY}};   // うとうとして、はっと起きる
+static const Key kDoze[] = {{1.2f, 0, -8, 0, FACE_SLEEPY, 0, 6, GESTURE_NONE, MARK_SLEEP}, {1.2f, 0, -14, 0, FACE_SLEEPY, 0, 12, GESTURE_NONE, MARK_SLEEP}, {0.3f, 0, 8, 0.4f, FACE_NEUTRAL}, {1, 0, 0, 0, FACE_SLEEPY}};   // うとうとして、はっと起きる
 static const Key kSmirk[] = {{0.6f, -6, 2, 0, FACE_SMIRK_L, 0, -6}, {1.6f, -10, 0, 0.3f, FACE_SMIRK_L, 0, -6}, {0.8f, 0, 2, 0, FACE_NEUTRAL}};
 
 // 名前は、頼める動きだけにある。group は気持ちのグループで、エージェントはこの名前で頼む（ないものは、動きの名前で頼む）。
 // gesture は、その動きの間の手のしぐさ（手を出せる大きさの画面だけ。motion_face）。NONE なら手を引っ込める
-struct Clip { const char *name; const Key *keys; int n; const char *group = nullptr; FaceGesture gesture = GESTURE_NONE; };
+struct Clip { const char *name; const Key *keys; int n; const char *group = nullptr; FaceGesture gesture = GESTURE_NONE; FaceMark mark = MARK_NONE; };
 #define CLIP(name, keys, ...) {name, keys, sizeof keys / sizeof *keys, __VA_ARGS__}
 static const Clip kClips[] = {   // MotionClip の順
-    CLIP(nullptr, kStill), CLIP(nullptr, kIdle), CLIP(nullptr, kThink, nullptr, GESTURE_CHIN), CLIP(nullptr, kListen), CLIP(nullptr, kHear),
-    CLIP(nullptr, kSpeak), CLIP(nullptr, kReply, nullptr, GESTURE_THUMBS_UP), CLIP(nullptr, kSorry, nullptr, GESTURE_COVER_MOUTH),
+    CLIP(nullptr, kStill), CLIP(nullptr, kRest), CLIP(nullptr, kThink, nullptr, GESTURE_CHIN), CLIP(nullptr, kListen), CLIP(nullptr, kHear),
+    CLIP(nullptr, kSpeak), CLIP(nullptr, kReply, nullptr, GESTURE_THUMBS_UP), CLIP(nullptr, kSorry, nullptr, GESTURE_COVER_MOUTH, MARK_SWEAT),
     CLIP("nod", kNod), CLIP("shake", kShake, nullptr, GESTURE_WAVE), CLIP("look_left", kLeft), CLIP("look_right", kRight), CLIP("look_up", kUp),
-    CLIP("happy", kHappy, "happy", GESTURE_CHEEKS), CLIP("beam", kBeam, "happy", GESTURE_CHEEKS), CLIP("bounce", kBounce, "happy", GESTURE_BANZAI),
-    CLIP("sad", kSorry, "sad", GESTURE_COVER_EYES), CLIP("gloom", kGloom, "sad", GESTURE_COVER_EYES), CLIP("sigh", kSigh, "sad", GESTURE_CHIN),
-    CLIP("angry", kAngry, "angry", GESTURE_FISTS), CLIP("pout", kPout, "angry"), CLIP("glare", kGlare, "angry", GESTURE_FISTS),
+    CLIP("happy", kHappy, "happy", GESTURE_CHEEKS, MARK_HEART), CLIP("beam", kBeam, "happy", GESTURE_CHEEKS, MARK_HEART),
+    CLIP("bounce", kBounce, "happy", GESTURE_BANZAI, MARK_NOTE),
+    CLIP("sad", kSorry, "sad", GESTURE_COVER_EYES, MARK_SWEAT), CLIP("gloom", kGloom, "sad", GESTURE_COVER_EYES),
+    CLIP("sigh", kSigh, "sad", GESTURE_CHIN, MARK_SWEAT),
+    CLIP("angry", kAngry, "angry", GESTURE_FISTS, MARK_ANGER), CLIP("pout", kPout, "angry", GESTURE_NONE, MARK_ANGER),
+    CLIP("glare", kGlare, "angry", GESTURE_FISTS, MARK_ANGER),
     CLIP("doubt", kDoubt, "doubt", GESTURE_CHIN), CLIP("tilt", kTilt, "doubt", GESTURE_CHEEKS), CLIP("ponder", kPonder, "doubt", GESTURE_CHIN),
-    CLIP("sleepy", kSleepy, "sleepy", GESTURE_COVER_MOUTH), CLIP("doze", kDoze, "sleepy"), CLIP("scheme", kScheme, "mischief", GESTURE_CHIN),
+    CLIP("sleepy", kSleepy, "sleepy", GESTURE_COVER_MOUTH, MARK_SLEEP), CLIP("doze", kDoze, "sleepy", GESTURE_NONE, MARK_SLEEP),
+    CLIP("scheme", kScheme, "mischief", GESTURE_CHIN),
     CLIP("smirk", kSmirk, "mischief", GESTURE_COVER_MOUTH),
 };
 // 気持ちのグループに重ねる、頭の傾き（度）と頬の赤みの上限。頼まれるたびに、それぞれ半分の確率で、上限の半分から上限までを重ねる
 struct Overlay { const char *group; float roll, blush; };
 static const Overlay kOverlays[] = {{"happy", 8, 0.7f}, {"sad", 8, 0}, {"angry", 5, 0.5f}, {"doubt", 12, 0}, {"sleepy", 10, 0}, {"mischief", 8, 0.3f}};
 static constexpr int kClipCount = sizeof kClips / sizeof *kClips;
+// 待機の間と、選ばれやすさ。選ぶたびに、左右を乱数で入れ替え、角度を 0.7〜1.3 倍、長さを 0.75〜1.35 倍にする
+struct Beat { const Key *keys; int n, weight; };
+#define BEAT(keys, w) {keys, sizeof keys / sizeof *keys, w}
+static const Beat kBeats[] = {
+    BEAT(kRest, 4), BEAT(kLook, 3), BEAT(kGlance, 3), BEAT(kGaze, 2), BEAT(kHum, 2), BEAT(kTilt, 2), BEAT(kChin, 1), BEAT(kYawn, 1),
+    BEAT(kSmile, 1), BEAT(kHello, 1), BEAT(kStretch, 1), BEAT(kPonder, 1), BEAT(kDoze, 1), BEAT(kSmirk, 1), BEAT(kSigh, 1), BEAT(kBeam, 1),
+    BEAT(kDizzy, 1),
+};
 
 static bool once(const Motion &m) { return m.clip >= MOTION_REPLY; }   // 1 回だけの動きか（ほかは、最後まで行ったら最初に戻る）
+static float rnd(Motion &m);
+// 待機の次の間を選ぶ。休み（0 番）のほかは、同じ間を続けない
+static void next_beat(Motion &m) {
+    int total = 0;
+    for (const Beat &b : kBeats) total += b.weight;
+    int pick;
+    do {
+        int w = (int)(rnd(m) * total) % total;
+        for (pick = 0; w >= kBeats[pick].weight; pick++) w -= kBeats[pick].weight;
+    } while (pick && pick == m.beat);
+    m.beat = pick;
+    m.beat_flip = rnd(m) < 0.5f ? -1 : 1;
+    m.beat_size = 0.7f + 0.6f * rnd(m);
+    m.beat_time = 0.75f + 0.6f * rnd(m);
+}
 static void start(Motion &m, int clip) {
     m.clip = clip;
     m.t = 0;
+    if (clip == MOTION_IDLE) next_beat(m);
 }
 // 1 回だけの動きをしていないときの動き
 static int base(const Motion &m) {
@@ -86,7 +116,7 @@ static int base(const Motion &m) {
 }
 
 // ---------- 1 つの狙いを、目・頭・首に分ける ----------
-static constexpr float kBlinkEvery = 4, kBlinkSec = 0.3f, kShadowSec = 0.25f;   // kShadowSec は暗くなる・明るくなる速さ（時定数）
+static constexpr float kBlinkSec = 0.3f, kShadowSec = 0.25f;   // kShadowSec は暗くなる・明るくなる速さ（時定数）
 static constexpr float kHeadRate = 5, kEyeRate = 12;   // 目、頭の順に追いかける（1 秒あたり）
 
 static float clampf(float v, float lo, float hi) { return v < lo ? lo : v > hi ? hi : v; }
@@ -138,25 +168,49 @@ static void mouth(Motion &m, float dt) {
     if (want == 0 && m.mouth < 0.02f) m.mouth = 0;   // 黙ったら閉じきる
 }
 
+// 今の動きのキー。待機なら今の間のキーで、左右・角度・長さの倍率も返す（ほかは 1）
+static const Key *keys(const Motion &m, int &n, float &flip, float &size, float &time) {
+    const bool idle = m.clip == MOTION_IDLE;
+    const Beat &b = kBeats[m.beat];
+    n = idle ? b.n : kClips[m.clip].n;
+    flip = idle ? m.beat_flip : 1, size = idle ? m.beat_size : 1, time = idle ? m.beat_time : 1;
+    return idle ? b.keys : kClips[m.clip].keys;
+}
+static float length(const Motion &m) {
+    int n;
+    float flip, size, time, total = 0;
+    const Key *k = keys(m, n, flip, size, time);
+    for (int i = 0; i < n; i++) total += k[i].sec * time;
+    return total;
+}
+// 左右を入れ替えた表情（片側だけの表情は、反対側のものに）
+static FaceEmotion mirror(FaceEmotion e) { return e >= FACE_SMIRK_L && e <= FACE_GRIN_R ? (FaceEmotion)(e ^ 1) : e; }
+
 void motion_step(Motion &m, float dt) {
     mouth(m, dt);
-    float total = 0;
-    for (int i = 0; i < kClips[m.clip].n; i++) total += kClips[m.clip].keys[i].sec;
     m.t += dt;
+    const float total = length(m);
     if (m.t >= total && once(m)) start(m, base(m));
+    else if (m.t >= total && m.clip == MOTION_IDLE) m.t -= total, next_beat(m);
     else m.t = fmodf(m.t, total);
     const Clip &c = kClips[m.clip];
-    const Key *k = c.keys;
-    for (float end = k->sec; m.t >= end && k < c.keys + c.n - 1; end += k->sec) k++;
-    axis(m, m.yaw, k->yaw, k->neck, -kYawMax, kYawMax, dt);
-    axis(m, m.pitch, k->pitch, k->neck, kPitchMin, kPitchMax, dt);
-    m.emotion = m.face_on ? k->emotion : FACE_NEUTRAL;   // ほかの持ち主の感情の指定は、まだない
+    int n;
+    float flip, size, time;
+    const Key *k = keys(m, n, flip, size, time), *last = k + n - 1;
+    for (float end = k->sec * time; m.t >= end && k < last; end += k->sec * time) k++;
+    axis(m, m.yaw, k->yaw * flip * size, k->neck, -kYawMax, kYawMax, dt);
+    axis(m, m.pitch, k->pitch * size, k->neck, kPitchMin, kPitchMax, dt);
+    m.emotion = !m.face_on ? FACE_NEUTRAL : flip < 0 ? mirror(k->emotion) : k->emotion;   // ほかの持ち主の感情の指定は、まだない
     m.gesture = !m.face_on ? GESTURE_NONE : k->gesture != GESTURE_NONE ? k->gesture : c.gesture;
+    // 漫符は、待機ではその間のキーのものだけ。頼まれた動きでは、最後のキー（戻るところ）では出さない
+    const bool tail = n > 1 && k == last && once(m);
+    m.mark = !m.face_on ? MARK_NONE : k->mark != MARK_NONE ? k->mark : m.clip == MOTION_IDLE || tail ? MARK_NONE : c.mark;
     m.shadow += ((m.face_on ? k->shadow : 0) - m.shadow) * (1 - expf(-dt / kShadowSec));
     const bool over = m.face_on && motion_acting(m);   // 重ねたものは、頼まれた動きの間だけ
-    m.roll += ((m.face_on ? k->roll : 0) + (over ? m.add_roll : 0) - m.roll) * (1 - expf(-dt * kHeadRate));
+    m.roll += ((m.face_on ? k->roll * flip : 0) + (over ? m.add_roll : 0) - m.roll) * (1 - expf(-dt * kHeadRate));
     m.blush += ((over ? m.add_blush : 0) - m.blush) * (1 - expf(-dt / kShadowSec));
-    m.blink_t = fmodf(m.blink_t + dt, kBlinkEvery);
+    // まばたきの間は乱数で 2〜6 秒。ときどき続けて 2 回
+    if ((m.blink_t += dt) >= m.blink_gap) m.blink_t = 0, m.blink_gap = rnd(m) < 0.15f ? 0.45f : 2 + 4 * rnd(m);
 }
 
 void motion_idle(Motion &m, bool on) {
@@ -234,5 +288,6 @@ FaceInput motion_face(const Motion &m) {
     // 手は 480 行の画面（ESP-Mosaico）だけ。CoreS3 の 240 行では、手の多くが画面の下に切れる
     static constexpr bool kHands = kFaceH >= 480;
     if (kHands) in.gesture = m.gesture;
+    in.mark = m.mark;
     return in;
 }
