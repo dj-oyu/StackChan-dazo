@@ -287,6 +287,16 @@ typedef enum {
                    // goes to it by esp_lcd_panel_draw_bitmap, no frame buffers
 } mu_panel_kind_t;
 
+// A MIPI DCS panel (MU_PANEL_GRAM with io): mu sets the window once per area
+// (CASET, RASET) and sends its strips as one memory write (RAMWR, then
+// RAMWRC), so the bus does not wait between strips as it does around
+// draw_bitmap's window commands.
+typedef enum {
+    MU_DCS_NONE,  // each strip by esp_lcd_panel_draw_bitmap
+    MU_DCS_SPI,   // the command byte as the panel IO's command
+    MU_DCS_QSPI,  // commands with opcode 0x02, pixels with 0x32 (CO5300, SH8601)
+} mu_dcs_t;
+
 typedef struct {
     esp_lcd_panel_handle_t panel;
     mu_panel_kind_t panel_kind;
@@ -307,6 +317,7 @@ typedef struct {
                        // has sent it when it returns
     bool swap_bytes;   // send each pixel high byte first (SPI panels)
     int align;         // areas start and end on multiples of this (CO5300: 2)
+    mu_dcs_t dcs;      // with io: mu sends the panel's MIPI DCS commands itself
 } mu_config_t;
 
 #define MU_CONFIG_DEFAULT() {.strip_rows = 20, .task_core = 1, .task_prio = 5, .task_stack = 8 * 1024}

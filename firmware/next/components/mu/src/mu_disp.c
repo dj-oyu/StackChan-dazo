@@ -249,6 +249,7 @@ static bool s_gram;
 static esp_lcd_panel_io_handle_t s_io;
 static bool s_swap;
 static int s_align = 1;
+static mu_dcs_t s_dcs;
 static volatile int s_inflight;  // strips handed to the panel and not sent yet
 static int s_sent = -1;          // the strip handed over last
 
@@ -323,6 +324,7 @@ static esp_err_t gram_init(const mu_config_t *cfg)
     s_io = cfg->io;
     s_swap = cfg->swap_bytes;
     s_align = cfg->align > 1 ? cfg->align : 1;
+    s_dcs = cfg->io ? cfg->dcs : MU_DCS_NONE;
     s_strip_px = s_w * (cfg->strip_rows > 0 ? cfg->strip_rows : 20);
     for (int i = 0; i < 2; i++) {
         s_strip[i] = heap_caps_aligned_alloc(64, (size_t)s_strip_px * 2, MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
@@ -333,8 +335,8 @@ static esp_err_t gram_init(const mu_config_t *cfg)
         esp_err_t err = esp_lcd_panel_io_register_event_callbacks(s_io, &cbs, NULL);
         if (err != ESP_OK) return err;
     }
-    ESP_LOGI(TAG, "%dx%d, the panel keeps the picture, strips of %d px%s", s_w, s_h, s_strip_px,
-             s_swap ? ", bytes swapped" : "");
+    ESP_LOGI(TAG, "%dx%d, the panel keeps the picture, strips of %d px%s%s", s_w, s_h, s_strip_px,
+             s_swap ? ", bytes swapped" : "", s_dcs ? ", one memory write per area" : "");
     return ESP_OK;
 }
 
@@ -347,6 +349,25 @@ static void align_area(mu_area_t *a)
     a->y2 += s_align - 1 - a->y2 % s_align;
     if (a->x2 >= s_w) a->x2 = s_w - 1;
     if (a->y2 >= s_h) a->y2 = s_h - 1;
+}
+
+static int dcs_cmd(int c, bool pixels)
+{
+    return s_dcs == MU_DCS_QSPI ? (pixels ? 0x32 : 0x02) << 24 | c << 8 : c;
+}
+
+// The strip at row y of area a (w x h pixels) to the panel.
+static esp_err_t gram_put(const mu_area_t *a, int y, int w, int h, const uint16_t *px)
+{
+    if (!s_dcs) return esp_lcd_panel_draw_bitmap(s_panel, a->x1, y, a->x1 + w, y + h, px);
+    if (y == a->y1) {  // the window, once: tx_param waits until the strips before have gone
+        uint8_t c[4] = {a->x1 >> 8, a->x1 & 0xFF, a->x2 >> 8, a->x2 & 0xFF};
+        uint8_t r[4] = {a->y1 >> 8, a->y1 & 0xFF, a->y2 >> 8, a->y2 & 0xFF};
+        esp_err_t err = esp_lcd_panel_io_tx_param(s_io, dcs_cmd(0x2A, false), c, 4);
+        if (err == ESP_OK) err = esp_lcd_panel_io_tx_param(s_io, dcs_cmd(0x2B, false), r, 4);
+        if (err != ESP_OK) return err;
+    }
+    return esp_lcd_panel_io_tx_color(s_io, dcs_cmd(y == a->y1 ? 0x2C : 0x3C, true), px, (size_t)w * h * 2);
 }
 
 static void gram_frame(const mu_area_t *areas, int n, void (*render)(const mu_dc_t *dc), mu_frame_stats_t *st)
@@ -371,7 +392,7 @@ static void gram_frame(const mu_area_t *areas, int n, void (*render)(const mu_dc
             if (s_swap) swap_bytes(s_strip[k], w * h);
             if (s_io) __atomic_fetch_add(&s_inflight, 1, __ATOMIC_RELAXED);
             s_sent = k;
-            esp_err_t err = esp_lcd_panel_draw_bitmap(s_panel, a.x1, y, a.x1 + w, y + h, s_strip[k]);
+            esp_err_t err = gram_put(&a, y, w, h, s_strip[k]);
             if (err != ESP_OK) {
                 if (s_io) __atomic_fetch_sub(&s_inflight, 1, __ATOMIC_RELAXED);
                 if (errors++ < 5) ESP_LOGW(TAG, "draw_bitmap %d,%d %dx%d: %s", a.x1, y, w, h, esp_err_to_name(err));

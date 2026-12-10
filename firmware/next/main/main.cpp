@@ -160,16 +160,17 @@ static void draw_screen(mu_obj_t *, const mu_dc_t *dc, const mu_area_t *) {
 
 // mu が 1 枚描き終えるたびに（mu のタスクで、鍵を持って）呼ぶ
 static void drawn(const mu_frame_stats_t *f, void *) {
-    static int64_t busy;
+    static int64_t busy, render;
     static int frames;
     if (!s_face_on) {   // ログを見ている間に出すと、その行でまた描き直すことになる
         if (mode_world()->log == SC_LOFF && (!kDevice || mode_world()->kbd != SC_KSETTING)) ESP_LOGI("main", "ui: drawn in %d ms", (int)(f->total_us / 1000));
         return;
     }
-    busy += f->total_us;
+    busy += f->total_us, render += f->render_us;
     if (++frames < 100) return;
-    ESP_LOGI("main", "face: 1 枚 %d us（ほかに頂点の計算 %d us）", (int)(busy / frames), (int)(s_update_us / frames));
-    busy = s_update_us = frames = 0;
+    ESP_LOGI("main", "face: 1 枚 %d us（描く %d us、送り待ち %d us。ほかに頂点の計算 %d us）", (int)(busy / frames), (int)(render / frames),
+             (int)((busy - render) / frames), (int)(s_update_us / frames));
+    busy = render = s_update_us = frames = 0;
 }
 
 static void screen_init() {
@@ -324,6 +325,7 @@ static void console_line(char *line) {
     if (mosaico_usb_command(line)) return;
     if (strncmp(line, "stt ", 4) == 0) return voice_stt_test(line + 4);
 #endif
+    if (strncmp(line, "muprio ", 7) == 0) { vTaskPrioritySet(xTaskGetHandle("mu"), atoi(line + 7)); printf("{\"muprio\":%d}\n", (int)uxTaskPriorityGet(xTaskGetHandle("mu"))); return; }   // 描く優先度を試す
     if (strncmp(line, "muswap", 6) == 0) { if (line[6]) g_mu_swap = atoi(line + 7); printf("{\"muswap\":%d}\n", g_mu_swap); return; }   // 液晶へ送る前のバイトの入れ替え（mu_debug.h）
     if (strcmp(line, "reboot") == 0) esp_restart();   // provision.ps1 が設定を書いたあと（esptool の reset では、ESP-Mosaico はダウンロードモードに入ったまま）
 #if defined(__XTENSA__)   // PIE は ESP32-S3 だけ（ESP-Mosaico の ESP32-S31 は RISC-V）

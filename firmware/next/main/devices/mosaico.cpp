@@ -66,7 +66,7 @@ static void lcd_init() {
     bsp_display_brightness_set(kBright);
     mu_config_t mc = {};   // 0 は mu の既定（スタック 8 KB）
     mc.panel = panel, mc.panel_kind = MU_PANEL_GRAM, mc.io = bsp_display_get_panel_io(), mc.width = kW, mc.height = kH;
-    mc.strip_rows = kBandRows, mc.align = 2, mc.swap_bytes = true;   // CO5300 は上位バイトが先   // CO5300 は、送る範囲の端を偶数の画素にそろえる
+    mc.strip_rows = kBandRows, mc.align = 2, mc.swap_bytes = true, mc.dcs = MU_DCS_QSPI;   // CO5300: 上位バイトが先、範囲の端は偶数の画素、帯は 1 つの書き込みで続けて送る
     mc.task_core = 0, mc.task_prio = 1;        // コア 1 は文字起こし・マイク（7〜8）。描くのは今までどおり主のタスクと同じコア
     ESP_ERROR_CHECK(mu_init(&mc));
 }
