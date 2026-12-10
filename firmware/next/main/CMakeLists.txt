@@ -45,5 +45,11 @@ if("microlink" IN_LIST build_components)
     idf_component_get_property(ml_lib microlink COMPONENT_LIB)
     target_compile_options(${ml_lib} PRIVATE "-Wno-error=stringop-truncation")
 endif()
+# ESP-Mosaico の液晶（CO5300）の QSPI の速さ。BSP は 40 MHz（patches/esp-mosaico-bsp.patch の BSP_LCD_PCLK_HZ）。idf.py -DSC_LCD_MHZ=40 で戻せる
+set(SC_LCD_MHZ 80 CACHE STRING "ESP-Mosaico LCD QSPI clock (MHz)")
+if("esp-mosaico-bsp" IN_LIST build_components)
+    idf_component_get_property(bsp_lib esp-mosaico-bsp COMPONENT_LIB)
+    target_compile_definitions(${bsp_lib} PRIVATE BSP_LCD_PCLK_HZ=${SC_LCD_MHZ}000000)
+endif()
 # 画面の字のフォント（区画 font）も、idf.py flash でアプリと一緒に書く。QEMU のテストの flash イメージ（flash_args から作る）にも入る
 esptool_py_flash_to_partition(flash "font" "${CMAKE_CURRENT_SOURCE_DIR}/../font/jp_sans.ttf")

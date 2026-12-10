@@ -67,7 +67,8 @@
     {
         "url": "https://github.com/esp-mosaico/esp-mosaico-bsp.git",
         "path": "next/esp-mosaico-bsp",
-        "branch": "72705d960806c6c0890d465ce2e617ac9ea5beba"
+        "branch": "72705d960806c6c0890d465ce2e617ac9ea5beba",
+        "patch": "patches/esp-mosaico-bsp.patch"
     },
     {
         "url": "https://github.com/DaveGamble/cJSON.git",
