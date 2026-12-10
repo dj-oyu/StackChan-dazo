@@ -1,4 +1,5 @@
 #include "raster.h"
+#include "rain.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -429,10 +430,11 @@ void face3d_band(int y0, int rows, uint16_t *px) {
     for (int y = y0; y < y1; y++) {
         uint16_t *row = px + (y - y0) * kFaceW;
         uint16_t c[4];   // 240 行ぶんのグラデーションを画面の高さに伸ばす。4 画素の繰り返しなので、2 画素ずつ 32 bit で書く
-        for (int x = 0; x < 4; x++) c[x] = s_bg[clampi(y * 240 / kFaceH + (kBayer[y & 3][x] >> 1), 255)];
+        for (int x = 0; x < 4; x++) c[x] = s_bg[clampi(y * 240 / kFaceH + (kBayer[y & 3][x] >> 1), 255)], c[x] = g_rain_on ? rain_bg(c[x]) : c[x];
         typedef uint32_t __attribute__((may_alias)) Pair;
         Pair *const out = (Pair *)row, w0 = c[0] | (uint32_t)c[1] << 16, w1 = c[2] | (uint32_t)c[3] << 16;
         for (int x = 0; x < kFaceW / 2; x += 2) out[x] = w0, out[x + 1] = w1;
+        if (g_rain_on) rain_row(y, row);   // 考え中の文字の雨。肩と胸、頭と手より奥
         if (!s_body || y < kBodyTop || y >= kBodyTop + kBodyRows) continue;
         const Span span = kBodySpans[y - kBodyTop];   // 頭はいつも肩と胸より手前
         const uint8_t *src = kBodyPixels + span.at;
@@ -454,7 +456,8 @@ void face3d_band(int y0, int rows, uint16_t *px) {
 
 void face3d_changed_rows(int *y0, int *y1) {
     const int top = s_top < s_prev_top ? s_top : s_prev_top, bottom = s_bottom > s_prev_bottom ? s_bottom : s_prev_bottom;
-    *y0 = s_all ? 0 : top, *y1 = s_all ? kFaceH : bottom + 1 > top ? bottom + 1 : top;   // 背景はいつも同じ
+    *y0 = s_all ? 0 : top, *y1 = s_all ? kFaceH : bottom + 1 > top ? bottom + 1 : top;   // 背景は、雨が動いたときだけ変わる
+    rain_changed(y0, y1);
     s_all = false;
 }
 

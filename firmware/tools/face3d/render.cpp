@@ -1,5 +1,5 @@
 // PC で顔を描いて PPM に書く。実機と同じ next/components/face3d を、同じ行数ずつの帯で描く。
-//   zig c++ -std=c++17 -O2 -I../../next/components/face3d/include render.cpp ../../next/components/face3d/*.cpp -o render.exe
+//   zig c++ -std=c++17 -O2 -I../../next/components/face3d/include -I../../next/components/jscan/include render.cpp ../../next/components/face3d/*.cpp -o render.exe
 //   render <出力フォルダー> sheet   表情 12 種（普段の姿とフード姿）と、向き・口・まばたき・電池・暗くなるエモートの見本
 //   render <出力フォルダー> morph   表情から表情への移り変わり（全部の組み合わせ）と、まばたき・口・暗くなるエモートに飛びがないかの検査
 //   render <出力フォルダー> hands   手のしぐさ 9 種と、構え（FISTS）からの突きの 4 こま

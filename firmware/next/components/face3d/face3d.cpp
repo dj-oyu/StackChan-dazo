@@ -1,6 +1,7 @@
 #include "raster.h"
 #include "hands.h"
 #include "marks.h"
+#include "rain.h"
 #include <math.h>
 
 // 頭: |x/a|^3 + |y/b|^3 + (z/c)^2 = 1。正面の z が平方根 1 回で出るので、目や口を表面に貼るのが軽い。
@@ -218,6 +219,7 @@ void face3d_init() {
     raster_init();
     hands_reset();
     marks_reset();
+    rain_reset();
 }
 
 // 表情のモーフ: 全部の値を、行きすぎないばね（臨界減衰）で目標に寄せる。位置も速さも続いているので、
@@ -238,6 +240,7 @@ void face3d_update(const FaceInput &in, float dt) {
     s_time = fmodf(s_time + dt, 2 * kPi / kBreath);
     morph(kPoses[in.emotion], dt);
     s_open += (clamp(in.mouth, 0, 1) - s_open) * (1 - expf(-dt * 28));
+    rain_update(clamp(in.think, 0, 1), in.hood, dt);
 
     const float roll = in.roll + s_pose.tilt, sy = sinf(in.yaw), cy = cosf(in.yaw);
     const float sp = sinf(in.pitch), cp = cosf(in.pitch), sr = sinf(roll), cr = cosf(roll);

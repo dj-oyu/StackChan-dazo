@@ -334,6 +334,7 @@ static void console_line(char *line) {
     if (strncmp(line, "muswap", 6) == 0) { if (line[6]) g_mu_swap = atoi(line + 7); printf("{\"muswap\":%d}\n", g_mu_swap); return; }   // 液晶へ送る前のバイトの入れ替え（mu_debug.h）
     if (strcmp(line, "reboot") == 0) esp_restart();   // provision.ps1 が設定を書いたあと（esptool の reset では、ESP-Mosaico はダウンロードモードに入ったまま）
 #if defined(__XTENSA__)   // PIE は ESP32-S3 だけ（ESP-Mosaico の ESP32-S31 は RISC-V）
+    if (strncmp(line, "rain", 4) == 0) { extern int g_rain_test; g_rain_test = atoi(line + 4); printf("{\"rain\":%d}\n", g_rain_test); return; }   // 試験用: 考え中の文字の雨（0 消す・1 地の文・2 コード入り）
     if (strcmp(line, "jscan") == 0) { jscan_probe_start(); return; }   // PIE の分類を試す（docs/jscan-spec.md の 8 章）
 #endif
 #if !CONFIG_SC_BOARD_QEMU

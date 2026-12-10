@@ -54,6 +54,11 @@ pids+=("$!:chat")
  zig c++ -std=c++17 -O1 -g -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-trap=undefined -I"$jscan/include" -I"$cjson"    "$here/jscan_test.cpp" "$out/j_jscan.o" "$out/j_jscan_cls.o" "$out/j_cjson.o" -o "$out/jscan_test.exe" && "$out/jscan_test.exe") >"$log/jscan.txt" 2>&1 &
 pids+=("$!:jscan")
 
+# 文字の雨（face3d の考え中の背景）に流す字を、文から飛び飛びに読む jsample（jscan の 1 段目と Bitap を使う）
+(for c in jsample jscan_cls; do zig cc -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-trap=undefined -I"$jscan/include" -c "$jscan/$c.c" -o "$out/s_$c.o" || exit 1; done &&
+ zig c++ -std=c++17 -O1 -g -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-trap=undefined -I"$jscan/include" "$here/jsample_test.cpp" "$out/s_jsample.o" "$out/s_jscan_cls.o" -o "$out/jsample_test.exe" && "$out/jsample_test.exe") >"$log/jsample.txt" 2>&1 &
+pids+=("$!:jsample")
+
 # Telegram の JSON（zclaw の telegram.c から呼ぶ tg_json）。cJSON を答え合わせの相手にする
 zc="$next/components/zclaw"
 (zig cc -O1 -I"$cjson" -c "$cjson/cJSON.c" -o "$out/t_cjson.o" &&

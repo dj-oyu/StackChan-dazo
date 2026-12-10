@@ -10,6 +10,7 @@
 #include "esp_cpu.h"
 #include "esp_heap_caps.h"
 #include "face3d.h"
+#include "jsample.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #if CONFIG_IDF_TARGET_ESP32S3
@@ -108,14 +109,32 @@ static void insn_table() {
 static uint16_t *s_px;   // 帯（実機の mu と同じ、内部 RAM の DMA に使える所）
 static FaceInput s_face;
 static uint32_t s_upd, s_draw;   // 最後の 1 枚のクロック
+static bool s_rain;   // 考え中の文字の雨を出す場面（コード入りの返事を、届いたように少しずつ渡す）
+static void rain_feed() {
+    static const char kText[] = "明日の東京の天気を調べています。晴れ時々くもり、最高気温は18度の見込みです。\\n"
+        "```python\\ndef forecast(city, day):\\n    data = api.get_weather(city)\\n    return data.temp[day]\\n\\n"
+        "print(forecast(\\\"tokyo\\\", 1))\\n```\\n傘はいらなさそうですね。ほかに知りたいことはありますか？";
+    static jsample_state st;
+    static int at;
+    jsg_t g[48];
+    const int span = (int)sizeof kText - 1;
+    if (at >= span) at = 0, st = {};
+    const int n = jsample(&st, kText + at, at + 24 < span ? 24 : span - at, 6, g, 48);
+    at += 24;
+    face3d_think_feed(g, n);
+}
+static void face_frame(int i);
 static void face_setup(bool hood) {
     face3d_init();
     s_face = {};
     s_face.battery = 1, s_face.hood = hood, s_face.gesture = hood ? GESTURE_WAVE : GESTURE_NONE;
+    s_face.think = s_rain ? 1 : 0;
+    if (s_rain) for (int i = 0; i < 40; i++) face_frame(i);   // 雨が出きるまで（約 0.8 秒）回してから測る
 }
 static void face_frame(int i) {
     s_face.emotion = (FaceEmotion)(i / 10 % FACE_EMOTIONS), s_face.yaw = 0.3f * ((i % 20) / 10.0f - 1);
     uint32_t t0 = cyc();
+    if (s_rain) rain_feed();
     face3d_update(s_face, 1 / 30.0f);
     uint32_t t1 = cyc();
     for (int y = 0; y < kFaceH; y += kBand) face3d_band(y, kBand, s_px);
@@ -161,6 +180,7 @@ static void face_clock(const char *scene, bool hood) {
         uint64_t c0 = 0, c1 = 0;
         for (int i = 1; i < kFrames; i++) {
             s_face.emotion = (FaceEmotion)(i / 10 % FACE_EMOTIONS), s_face.yaw = 0.3f * ((i % 20) / 10.0f - 1);
+            if (s_rain) rain_feed();
             face3d_update(s_face, 1 / 30.0f);
             xtensa_perfmon_stop();
             xtensa_perfmon_init(0, XTPERF_CNT_CYCLES, XTPERF_MASK_CYCLES, 0, -1);
@@ -180,6 +200,7 @@ static void face_clock(const char *scene, bool hood) {
     uint64_t c = 0, r = 0;
     for (int i = 1; i < kFrames; i++) {
         s_face.emotion = (FaceEmotion)(i / 10 % FACE_EMOTIONS), s_face.yaw = 0.3f * ((i % 20) / 10.0f - 1);
+        if (s_rain) rain_feed();
         face3d_update(s_face, 1 / 30.0f);
         uint32_t c0 = cyc(), r0;
         asm volatile("csrr %0, minstret" : "=r"(r0));
@@ -245,6 +266,10 @@ static void bench(void *) {
     insn_table();
     face_clock("face", false);
     face_clock("face_hood_hands", true);
+    s_rain = true;
+    face_clock("rain", false);
+    face_clock("rain_hood_hands", true);
+    s_rain = false;
     // 割り込みは、描いているタスクと同じコアで受ける（このタスクで作る）。間隔は 37.3 us（フレームの刻みと揃わない半端な値）
     if (!tm) {
     gptimer_config_t tc = {};
@@ -260,6 +285,10 @@ static void bench(void *) {
     }
     sample("face", false, tm);
     sample("face_hood_hands", true, tm);
+    s_rain = true;
+    sample("rain", false, tm);
+    sample("rain_hood_hands", true, tm);
+    s_rain = false;
     printf("CLK end\n");
     fflush(stdout);
     vTaskDelay(pdMS_TO_TICKS(2000));

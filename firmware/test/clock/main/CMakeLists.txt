@@ -1,4 +1,4 @@
-set(req face3d esp_driver_gptimer esp_timer)
+set(req face3d jscan esp_driver_gptimer esp_timer)
 if(IDF_TARGET STREQUAL "esp32s3")
     list(APPEND req perfmon)
 endif()

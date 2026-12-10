@@ -21,9 +21,10 @@
     "firmware/components/sc_core/sc_core.c": 560,
     "firmware/components/sc_core/include/sc_core.h": 225,
     "firmware/next/main/devices/cores3.cpp": 478,
-    "firmware/next/main/main.cpp": 505,
+    "firmware/next/main/main.cpp": 506,
     "firmware/next/components/face3d/face3d_data.cpp": 2020,
-    "firmware/next/components/face3d/raster.cpp": 461,
+    "firmware/next/components/face3d/raster.cpp": 464,
+    "firmware/next/components/face3d/rain.cpp": 564,
     "firmware/next/components/jscan/jscan.c": 560,
     "firmware/test/host/jscan_test.cpp": 580,
     "firmware/next/components/mu/src/mu_core.c": 956,
@@ -40,8 +41,8 @@
       "max_files": 5
     },
     "firmware/test/host": {
-      "max_lines": 4267,
-      "max_files": 18
+      "max_lines": 4417,
+      "max_files": 19
     },
     "firmware/tools/harness": {
       "max_lines": 400,
@@ -52,7 +53,7 @@
       "max_files": 2
     },
     "firmware/next/main": {
-      "max_lines": 6910,
+      "max_lines": 6927,
       "max_files": 51
     },
     "firmware/next/components/zclaw": {
@@ -60,8 +61,8 @@
       "max_files": 4
     },
     "firmware/next/components/face3d": {
-      "max_lines": 3104,
-      "max_files": 11
+      "max_lines": 3700,
+      "max_files": 13
     },
     "firmware/next/components/tts_dict": {
       "max_lines": 315,
@@ -76,8 +77,8 @@
       "max_files": 3
     },
     "firmware/next/components/jscan": {
-      "max_lines": 1070,
-      "max_files": 6
+      "max_lines": 1403,
+      "max_files": 8
     },
     "firmware/test/qemu": {
       "max_lines": 300,
@@ -251,6 +252,9 @@
     "2026-12-10: 顔は変わった行だけ描き直す（ユーザーの希望: 変わった所だけ描くのやって）。face3d が三角形のかかる行をこのフレームと前のフレームで覚え、face3d_changed_rows で返す（raster.cpp +13 行。暗くなるエモートと肩・胸の出し入れのときは画面全体）。main.cpp は、待機で画面の表示が変わらず字幕もないときだけ、その行を mu に描かせる（+5 行で 505 行）。顔のログに描いた画素の割合を足した。PC の render.cpp partial で、900 こまが毎回全部描いた絵と 1 画素も違わないことを確かめた。状態と遷移は増やしていない",
     "2026-12-10: 顔の塗りの命令を実機のクロックで削った（ユーザーの希望: 遅い命令を除く、クロックで分析、S3 版も）。test/clock の性能カウンターと命令ごとの時間で見て、表の両端に端の色を足して切りそろえの min/max を外す、網目を 32 bit に詰めて表を引かない、z を 16 bit に直さない、16 個ずつの組で帯にかからない三角形を飛ばす、背景を 32 bit で書く。raster.cpp +40 行。CoreS3 の実機で顔 1 枚の描画 3.69M → 3.05M クロック（-17%）、手とフードありで -12%。PC の 104 枚と部分描き直し 900 こまは 1 画素も違わない。状態と遷移は増やしていない。hands.cpp +6 行: 手首の輪の角度の cos/sin を初めの 1 回だけ求める（ESP32-S31 は π/4 を超える角の sinf が ROM の double 計算になり、手のある場面の頂点の計算が 1.23M → 0.73M クロック）",
     "2026-12-10: 待機の動きを乱数にし、漫符を足した（ユーザーの希望: 待機モーションがランダムでない、ハードの乱数をときどき種にして乱数列を作る、表情や動きや漫符をもっと見せる）。motion.cpp: 決まった 8 コマのくり返しをやめ、数秒ずつの間 17 種を重みつきの乱数でつなぎ、左右・角度・長さも乱数で変える。まばたきは 2〜6 秒の乱数（ときどき 2 回）。robot.cpp は 30 秒ごとに esp_random を種にする。face3d に marks.cpp・marks.h（+2 ファイル、+184 行）: 汗・怒りマーク・ハート・照れ線・ぐるぐる・Zzz・音符を、頭と一緒に回る平らな形で半透明の色 3 つ（B_SWEAT・B_RED・B_HEART）で塗る。FaceInput に mark、動きのキーと Clip に漫符。漫符なしの絵は PC の 104 枚と部分描き直しで 1 画素も変わらない。test/host +24 行（motion_test.cpp: 種で並びが変わる、10 分でどの間も出る、首の範囲、まばたきの間、漫符）。状態と遷移は増やしていない",
-    "2026-12-10: 仕様のダイエット。本体が起こさない出来事を仕様・C・テストから消した（Realtime のツール呼び出し、Sound・Memory、起動の見張り・OTA・初期化、電池と電源、初期設定の送信、internetDown、LED、Arena 型、TFail・TTimeout、EndFail、VRes）。Screen 7→4、ToolKind 7→5、ToolOutcome 7→5、Channel 3→2、遷移 78→64。stackchan.qnt・sc_core・sc_console・next/main の上限も、減った分だけ下げた"
+    "2026-12-10: 仕様のダイエット。本体が起こさない出来事を仕様・C・テストから消した（Realtime のツール呼び出し、Sound・Memory、起動の見張り・OTA・初期化、電池と電源、初期設定の送信、internetDown、LED、Arena 型、TFail・TTimeout、EndFail、VRes）。Screen 7→4、ToolKind 7→5、ToolOutcome 7→5、Channel 3→2、遷移 78→64。stackchan.qnt・sc_core・sc_console・next/main の上限も、減った分だけ下げた",
+    "2026-12-10: 思考中の背景の文字の雨と jsample。考え中（FaceInput.think）の間、顔の後ろに電脳空間の文字の雨を降らせる（ユーザーの希望）。face3d に rain.cpp・rain.h（+2 ファイル・490 行。字の形は 16 個の線の部品を足し引きして作り、字の表は持たない。列は字の種だけを持ち、描くときに行ごとの点を作る。コードはエディターのミニマップのような語の棒の板にして落とす。入れ物は決まった大きさの静的なもので CoreS3 4.4 KB・Mosaico 8.7 KB）と raster.cpp +3 行（背景を暗くする・雨の行を塗る・変わった行を足す）。jscan に jsample.c・jsample.h（+2 ファイル・335 行。文を stride バイトおきに読み、1 つの見本が読むのは前 5 バイトから後ろ 24 バイトまでの窓だけ。字の系統・役物・字下げから字の並びを見積もり、コードかどうかは窓の記号の多さで決め、コードの形は行の種類の連鎖と型の表から作る。コードが混ざっていそうかの印 hint を呼んだ側に返す。表は const で役物の Bitap 591 B・コードの形 143 B）。test/host に jsample_test.cpp（+1 ファイル・147 行）と run.sh +5 行。雨を出さない絵は PC の 146 枚と部分描き直し 900 こまで 1 画素も変わらない。状態と遷移は増やしていない",
+    "2026-12-11: 文字の雨を 2 枚の層にし、コードの板をばらまく（ユーザー: 字の種類の見分けがつかない／板が決まった左右に出て、くり返しの絵に見える）。奥は今の 5x5 の字を暗く遅く、手前は点を 2x2 にした 10x10 の字を 12 画素おきに明るく速く、列は 5〜7 本だけ（手前の字と板は下の奥の点を隠す）。板は場所・幅・行の数・出る高さ・間・層を板ごとにでたらめにし、ほかの板が見えていれば逆の層に出す。出る・消えるの全部の描き直しは 4 回にした。rain.cpp +91 行で 564 行、face3d は 3700 行",
+    "2026-12-11: 実機で文字の雨を出し続ける試験用の切り替え（コンソールの rain 0/1/2。robot.cpp が地の文かコード入りの返事を jsample で流す）。考え中にならなくても雨の重さを測れるようにした（ユーザー: CoreS3 で測って）。main.cpp 505 → 506、next/main 6910 → 6927"
   ]
 }

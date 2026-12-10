@@ -28,7 +28,7 @@ Git Bash で、このフォルダーから実行します（C++ コンパイラ�
 
 ```bash
 mkdir -p build/out
-zig c++ -std=c++17 -O2 -I../../next/components/face3d/include render.cpp ../../next/components/face3d/*.cpp -o build/render.exe
+zig c++ -std=c++17 -O2 -I../../next/components/face3d/include -I../../next/components/jscan/include render.cpp ../../next/components/face3d/*.cpp -o build/render.exe
 build/render.exe build/out sheet
 build/render.exe build/out morph
 build/render.exe build/out hands

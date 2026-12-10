@@ -47,6 +47,7 @@ struct FaceInput {
     float blush;              // 頬の赤みを、表情の赤みに足す 0..1
     FaceGesture gesture;      // 手のしぐさ（0 = 手なし）。FISTS は構えから右手で突く
     FaceMark mark;            // 漫符（0 = なし）。替えると、前のものが消えてから出てくる
+    float think;              // 考え中の背景（電脳空間の文字の雨）0..1。0 の間は何も変わらない。替えると約 0.8 秒で出る・消える
 };
 
 void face3d_init();
@@ -57,6 +58,14 @@ void face3d_band(int y0, int rows, uint16_t *px);
 
 // 前の face3d_update から絵が変わりうる行 [*y0, *y1)。ほかの行は前のフレームと同じ（*y0 == *y1 なら変わらない）
 void face3d_changed_rows(int *y0, int *y1);
+
+// 考え中の背景に流す字（rain.cpp）。字の並びは jscan の jsample で文から作る（jsample.h の jsg_t）。
+// face3d_update と同じタスクから呼ぶ。雨が出ていない間（think が 0 で、消えきったあと）の feed は捨てる
+struct jsg;
+void face3d_think_feed(const struct jsg *g, int n);     // 届いた文の字。数に応じて列が生まれ、たくさん届くほど速く降る
+void face3d_think_source(const struct jsg *g, int n);   // 何も届かない間にくり返し流す字（質問の文など。256 字まで写す）
+struct FaceThink { int pixels, rows; };                  // 前のフレームで雨が塗った画素の数と、前に雨が動いたときに見え方の変わった行の数
+FaceThink face3d_think_stats();                          // （PC の測定用）
 
 struct FaceStats { int vertices, triangles; bool full; };   // triangles は見える分だけ。full は入れ物が足りず絵が欠けた印
 FaceStats face3d_stats();
