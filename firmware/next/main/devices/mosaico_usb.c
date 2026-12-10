@@ -4,9 +4,11 @@
 
 #include <stdint.h>
 #include <stdio.h>
+#include <string.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/stream_buffer.h"
 #include "freertos/task.h"
+#include "esp_attr.h"
 #include "esp_check.h"
 #include "esp_flash.h"
 #include "esp_heap_caps.h"
@@ -145,77 +147,132 @@ static void rx_cb(int itf, cdcacm_event_t *e)
     pump(NULL);
 }
 
-// 読んで空きができたら、TinyUSB に残っている分を USB のタスクに移してもらう
-static void refill(void)
+// USB のタスクに pump を頼む。空読みでも受け口を開け直すので、開け損ねて止まっていても動き出す
+static void kick(void)
 {
-    if (!s_pump_pending && tud_cdc_n_available(TINYUSB_CDC_ACM_0) && xStreamBufferSpacesAvailable(s_rx) >= 4096) {
+    if (!s_pump_pending) {
         s_pump_pending = true;
         usbd_defer_func(pump, NULL, false);
     }
 }
 
+// 読んで空きができたら、TinyUSB に残っている分を移してもらう
+static void refill(void)
+{
+    if (tud_cdc_n_available(TINYUSB_CDC_ACM_0) && xStreamBufferSpacesAvailable(s_rx) >= 4096) kick();
+}
+
 int mosaico_usb_read(uint8_t *c, int timeout_ms)
 {
+    static int idle;
     if (!s_rx) {
         vTaskDelay(pdMS_TO_TICKS(timeout_ms));
         return 0;
     }
     int got = xStreamBufferReceive(s_rx, c, 1, pdMS_TO_TICKS(timeout_ms)) == 1;
     refill();
+    if (!got && ++idle % 25 == 0) kick();   // 何も届かない間も、ときどき受け口を開け直す
     return got;
 }
 
 /* ---------- raw bytes from the PC (next/mosaico_usb_send.py): flash writes and test audio ---------- */
 
-// n バイトをそのまま受け取る（1 行のコマンドのあとに呼ぶ）。届かない間が idle_ms 続けば、そこまでで返す（返すのは受け取ったバイト数）
+// n バイトをそのまま受け取る（1 行のコマンドのあとに呼ぶ）。届かない間が idle_ms 続けば、そこまでで返す（返すのは受け取ったバイト数）。
+// 呼ぶのはメインのループ（優先度 1）なので、受け取る間だけ優先度を上げる（起動して 1 分ほどは Wi-Fi や TLS に負けて、11 KB/s しか受け取れなかった）
 size_t mosaico_usb_recv(uint8_t *buf, size_t n, int idle_ms)
 {
+    UBaseType_t prio = uxTaskPriorityGet(NULL);
+    if (prio < 10) vTaskPrioritySet(NULL, 10);
     size_t got = 0;
-    while (got < n) {
+    for (int idle = 0; got < n && idle < idle_ms;) {
         refill();
-        size_t k = xStreamBufferReceive(s_rx, buf + got, n - got, pdMS_TO_TICKS(idle_ms));
-        if (!k) break;
+        size_t k = xStreamBufferReceive(s_rx, buf + got, n - got, pdMS_TO_TICKS(100));
         got += k;
+        idle = k ? 0 : idle + 100;
+        if (!k) kick();
     }
     refill();
+    vTaskPrioritySet(NULL, prio);
     return got;
 }
 
-// USB から flash に書く（flash <番地> <バイト数>）。ダウンロードモードに入らずに、アプリもデータも書き換える。
+// USB から flash に書く（flash <番地> <バイト数> <CRC32>）。ダウンロードモードに入らずに、アプリもデータも書き換える。
 // アプリは PSRAM から動いている（CONFIG_SPIRAM_XIP_FROM_PSRAM）ので、動いているアプリの区画も書ける
-// （sdkconfig.defaults.mosaico の SPI_FLASH_DANGEROUS_WRITE_ALLOWED）。書いたあとに読み直した CRC32 を返し、PC が比べる。
-// 書き終わったら reboot で新しいアプリが動く。ブートローダーと区画表（0x20000 より前）は書かない
-void mosaico_usb_flash(uint32_t addr, uint32_t size)
+// （sdkconfig.defaults.mosaico の SPI_FLASH_DANGEROUS_WRITE_ALLOWED）。
+// 先に全部を PSRAM に受け取り、CRC32 が合ってから消して書く（途中で受け取りが止まると、消したアプリの区画が壊れて起動しなくなった）。
+// 書いたあとに読み直した CRC32 を返し、PC が比べる。書き終わったら reboot で新しいアプリが動く。0x20000 より前は書かない。
+// 64 KiB ずつ消して書き、256 KiB ごとに進みを出す。書いている番地は再起動しても消えない RAM に残し、次の flash で
+// 「どこで止まったか・なぜ再起動したか」を出す（アプリの区画を書く途中で止まって USB から消え、手がかりがなかった）
+static __NOINIT_ATTR uint32_t s_trace[2];   // { kTraceMagic, 書いていた番地 }
+enum { kTraceMagic = 0x464c5348 };
+
+static void mosaico_usb_flash(uint32_t addr, uint32_t size, uint32_t want)
 {
-    enum { kBlock = 4096 };
+    enum { kBlock = 4096, kStep = 65536 };
+    if (s_trace[0] == kTraceMagic) printf("flash: last write stopped at %08lx (reset %d)\n", (unsigned long)s_trace[1], (int)esp_reset_reason());
+    s_trace[0] = 0;
     uint32_t chip = 0;
     esp_flash_get_size(NULL, &chip);
     uint8_t *blk = heap_caps_malloc(kBlock, MALLOC_CAP_INTERNAL);
-    if (addr < 0x20000 || addr % kBlock || !size || addr + size > chip || !blk) {
-        printf("flash: bad %08lx %lu\n", (unsigned long)addr, (unsigned long)size);
-        free(blk);
-        return;
-    }
+    uint8_t *img = size ? heap_caps_malloc(size, MALLOC_CAP_SPIRAM) : NULL;
     int64_t t0 = esp_timer_get_time();
-    esp_err_t err = esp_flash_erase_region(NULL, addr, (size + kBlock - 1) / kBlock * kBlock);
-    printf("flash: ready (erase %d ms)\n", (int)((esp_timer_get_time() - t0) / 1000));
-    fflush(stdout);
-    uint32_t done = 0, crc = 0;
-    while (!err && done < size) {
-        size_t want = size - done < kBlock ? size - done : kBlock;
-        if (mosaico_usb_recv(blk, want, 5000) != want) {
-            err = ESP_ERR_TIMEOUT;
-            break;
-        }
-        err = esp_flash_write(NULL, blk, addr + done, want);
-        if (!err) err = esp_flash_read(NULL, blk, addr + done, want);
-        crc = esp_rom_crc32_le(crc, blk, want);
-        done += want;
+    size_t got = 0;
+    uint32_t crc = 0;
+    if (addr < 0x20000 || addr % kBlock || addr + size > chip || !blk || !img) {
+        printf("flash: bad %08lx %lu\n", (unsigned long)addr, (unsigned long)size);
+    } else {
+        printf("flash: ready (last reset %d)\n", (int)esp_reset_reason()), fflush(stdout);
+        got = mosaico_usb_recv(img, size, 5000);
+        crc = esp_rom_crc32_le(0, img, got);
+        printf("flash: received %u of %lu crc %08lx in %d ms\n", (unsigned)got, (unsigned long)size, (unsigned long)crc, (int)((esp_timer_get_time() - t0) / 1000));
     }
-    free(blk);
-    printf("flash: %s %lu crc %08lx in %d ms\n", err ? esp_err_to_name(err) : "done", (unsigned long)done, (unsigned long)crc,
-           (int)((esp_timer_get_time() - t0) / 1000));
+    if (size && got == size && crc == want) {
+        esp_err_t err = ESP_OK;
+        uint32_t done = 0;
+        for (crc = 0; !err && done < size;) {
+            s_trace[1] = addr + done, s_trace[0] = kTraceMagic;
+            uint32_t step = size - done < kStep ? size - done : kStep;
+            err = esp_flash_erase_region(NULL, addr + done, (step + kBlock - 1) / kBlock * kBlock);
+            for (uint32_t end = done + step; !err && done < end; done += kBlock) {
+                size_t k = end - done < kBlock ? end - done : kBlock;
+                memcpy(blk, img + done, k);
+                err = esp_flash_write(NULL, blk, addr + done, k);
+                if (!err) err = esp_flash_read(NULL, blk, addr + done, k);
+                crc = esp_rom_crc32_le(crc, blk, k);
+            }
+            if (done % (4 * kStep) == 0 || done >= size) printf("flash: at %lu KiB in %d ms\n", (unsigned long)(done >> 10), (int)((esp_timer_get_time() - t0) / 1000)), fflush(stdout);
+            vTaskDelay(1);
+        }
+        s_trace[0] = 0;
+        printf("flash: %s crc %08lx in %d ms\n", err ? esp_err_to_name(err) : "done", (unsigned long)crc, (int)((esp_timer_get_time() - t0) / 1000));
+    }
     fflush(stdout);
+    free(blk);
+    free(img);
+}
+
+// flash の CRC32 を出す（crc <番地> <バイト数>）。USB の出力は詰まると行が落ちるので、PC は flash: done が届かなければこれで確かめる
+static void mosaico_usb_crc(uint32_t addr, uint32_t size)
+{
+    uint8_t *blk = heap_caps_malloc(4096, MALLOC_CAP_INTERNAL);
+    uint32_t crc = 0;
+    esp_err_t err = blk ? ESP_OK : ESP_ERR_NO_MEM;
+    for (uint32_t done = 0; !err && done < size; done += 4096) {
+        size_t k = size - done < 4096 ? size - done : 4096;
+        err = esp_flash_read(NULL, blk, addr + done, k);
+        crc = esp_rom_crc32_le(crc, blk, k);
+    }
+    printf("crc: %08lx %lu %s %08lx\n", (unsigned long)addr, (unsigned long)size, err ? esp_err_to_name(err) : "ok", (unsigned long)crc);
+    fflush(stdout);
+    free(blk);
+}
+
+bool mosaico_usb_command(const char *line)
+{
+    unsigned long a, n, c;
+    if (sscanf(line, "flash %lx %lu %lx", &a, &n, &c) == 3) return mosaico_usb_flash(a, n, c), true;
+    if (sscanf(line, "crc %lx %lu", &a, &n) == 2) return mosaico_usb_crc(a, n), true;
+    return false;
 }
 
 esp_err_t mosaico_usb_init(void)
@@ -229,6 +286,9 @@ esp_err_t mosaico_usb_init(void)
     ESP_RETURN_ON_ERROR(esp_timer_create(&targs, &s_timer), TAG, "timer");
 
     tinyusb_config_t cfg = TINYUSB_DEFAULT_CONFIG();
+    // USB のタスクは core 1 で、既定の優先度 5 では聞き取り（8）・マイク（7）・Tailscale（5・7）に負け、送り受けが数秒止まった
+    // （stt mic の行が 7〜15 秒遅れて届いた）。仕事は小さくイベントで動くので、それらより上にする
+    cfg.task.priority = 10;
     cfg.descriptor.device = &k_device;
     cfg.descriptor.string = s_strings;
     cfg.descriptor.string_count = sizeof(s_strings) / sizeof(s_strings[0]);

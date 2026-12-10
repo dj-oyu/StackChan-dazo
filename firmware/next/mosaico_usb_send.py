@@ -3,6 +3,7 @@
 
   python mosaico_usb_send.py flash [0x20000=build_mosaico/stackchan-next.bin ...]   # default: the app; then reboots
   python mosaico_usb_send.py stt a.wav [b.wav ...]                                 # 16 kHz mono 16-bit wavs
+  python mosaico_usb_send.py mic [times]                                           # listen with the board's mic
 
 The app must already have the `flash` / `stt pcm` console commands (devices/mosaico_usb.c, voice/stt.cpp).
 Every step prints its state and the elapsed time.
@@ -44,36 +45,66 @@ class Console:
         """Return the first line containing prefix, from prefix on (None on timeout).
         Other tasks' logs can land in the middle of a line, so the prefix need not start it."""
         end = time.time() + timeout
-        while time.time() < end:
-            self.buf += self.s.read(4096).decode("utf-8", "replace")
-            *lines, self.buf = self.buf.split("\n")
-            for ln in lines:
+        while True:
+            # lines after the match stay in self.buf for the next wait (two lines often come in one read)
+            while "\n" in self.buf:
+                ln, self.buf = self.buf.split("\n", 1)
                 at = ln.find(prefix)
                 if at >= 0 and ok(ln[at:]):
                     return ln[at:].strip()
-        return None
+            if time.time() >= end:
+                return None
+            self.buf += self.s.read(4096).decode("utf-8", "replace")
+
+
+def verify(c, addr, size, tries=5):
+    """Ask the board for the crc32 of flash[addr:addr+size]; None if it never answers."""
+    for _ in range(tries):
+        c.send(f"crc {addr:x} {size}")
+        r = c.wait("crc: ", 10, lambda l: l.startswith(f"crc: {addr:08x} {size} "))
+        if r:
+            return r.split()[-1] if " ok " in r else r
+    return None
 
 
 def flash(pairs):
     c = Console()
     for addr, path in pairs:
         data = open(path, "rb").read()
-        say(f"{path}: {len(data)} bytes -> 0x{addr:x}, erasing")
-        c.send(f"flash {addr:x} {len(data)}")
-        r = c.wait("flash: ", 120)
+        want = f"{zlib.crc32(data):08x}"
+        say(f"{path}: {len(data)} bytes -> 0x{addr:x}, crc {want}")
+        c.send(f"flash {addr:x} {len(data)} {want}")
+        r = c.wait("flash: ", 10)
+        while r and r.startswith("flash: last write"):
+            say(f"board: {r}")
+            r = c.wait("flash: ", 10)
         if not r or not r.startswith("flash: ready"):
             say(f"board did not get ready: {r}"); sys.exit(1)
-        say(f"board: {r}; sending")
+        say(f"board: {r}; sending (the board keeps it in PSRAM and touches flash only if the crc matches)")
         for i in range(0, len(data), 64 * 1024):
             c.s.write(data[i:i + 64 * 1024])
             if (i // (64 * 1024)) % 8 == 7:
                 say(f"sent {i + 64 * 1024 >> 10} / {len(data) >> 10} KiB")
         c.s.flush()
-        r = c.wait("flash: ", 60)
-        want = f"{zlib.crc32(data):08x}"
-        if not r or "done" not in r or f"crc {want}" not in r:
-            say(f"FAILED: board said {r}, expected crc {want}"); sys.exit(1)
-        say(f"board: {r} (crc matches)")
+        # Lines from the board can be lost when its USB output is busy, so every flash: line is read as the
+        # board's state, and when none comes for 30 s the board is asked for the crc of what is in flash now.
+        while True:
+            r = c.wait("flash: ", 30)
+            if r is None:
+                say("no word from the board for 30 s; asking for the crc of the region")
+                got = verify(c, addr, len(data))
+                if got == want:
+                    say(f"flash holds the new data (crc {got})"); break
+                say(f"FAILED: flash crc is {got}, expected {want}; do not reboot, run this again"); sys.exit(1)
+            say(f"board: {r}")
+            if r.startswith("flash: received") and f"crc {want}" not in r:
+                say("FAILED before writing: flash is unchanged"); sys.exit(1)
+            if r.startswith("flash: received"):
+                say("erasing and writing (the board reports every 256 KiB)")
+            elif r.startswith("flash: done") and f"crc {want}" in r:
+                say("read back, crc matches"); break
+            elif not r.startswith("flash: at "):
+                say(f"FAILED while writing (expected crc {want}); do not reboot, run this again"); sys.exit(1)
     c.send("reboot")
     c.s.close()
     say("rebooting")
@@ -106,11 +137,32 @@ def stt(paths):
         say(f"{path}: {r}")
 
 
+def mic(times):
+    c = Console()
+    if sys.stdin.isatty():
+        input(f"{times} tries: after the countdown, speak one short sentence (Japanese). Press Enter to start ")
+    for k in range(1, times + 1):
+        for n in (3, 2, 1):
+            say(f"try {k}/{times}: get ready, listening starts in {n}")
+            time.sleep(1)
+        c.send("stt mic")
+        if not c.wait("stt: listening", 10):
+            say(f"try {k}/{times}: board did not start listening"); continue
+        say(f"try {k}/{times}: LISTENING - speak now (it waits 5 s for a voice, and stops 0.8 s after you stop)")
+        r = c.wait("stt: ", 30, lambda l: l.startswith("stt: voice started") or " | " in l)
+        if r and r.startswith("stt: voice started"):
+            say(f"try {k}/{times}: voice heard, waiting for you to stop")
+            r = c.wait("stt: ", 30, lambda l: " | " in l)
+        say(f"try {k}/{times}: {r}")
+
+
 if __name__ == "__main__":
-    if len(sys.argv) < 2 or sys.argv[1] not in ("flash", "stt"):
+    if len(sys.argv) < 2 or sys.argv[1] not in ("flash", "stt", "mic"):
         print(__doc__); sys.exit(2)
     if sys.argv[1] == "flash":
         args = sys.argv[2:] or [f"0x20000={os.path.join(HERE, 'build_mosaico', 'stackchan-next.bin')}"]
         flash([(int(a.split("=", 1)[0], 16), a.split("=", 1)[1]) for a in args])
+    elif sys.argv[1] == "mic":
+        mic(int(sys.argv[2]) if len(sys.argv) > 2 else 1)
     else:
         stt(sys.argv[2:])

@@ -35,7 +35,8 @@ static volatile bool s_on, s_busy;
 static volatile int s_result = -1;   // 1: 聞き取った、0: 何も聞き取れなかった、-1: まだ
 static volatile int s_stage;         // voice_listen_stage の値
 static TaskHandle_t s_task;
-static const int16_t *s_src;   // 試しの音（voice_stt_pcm）。あればマイクの代わりに読む
+static const int16_t *s_src;   // 試しの音（voice_stt_test の pcm）。あればマイクの代わりに読む
+static bool s_test;            // 試し（voice_stt_test）。段と結果を「stt: 」の行で出す
 static int s_src_n;
 
 // 試しの音から kRead サンプルを読む。読み終わったら無音を返し、話し終わりを決めさせる
@@ -101,6 +102,7 @@ static void listen_once() {
             bool spoke = ep.spoke;
             r = ep_step(ep, db[f]);
             s_stage = !ep.spoke ? 0 : r == EP_END || ep.quiet >= kEndFrames * 3 / 4 ? 2 : 1;   // 黙り始めたら、文字にしていると見せる
+            if (ep.spoke && !spoke && s_test) printf("stt: voice started\n"), fflush(stdout);
             if (ep.spoke && !spoke) ESP_LOGI(TAG, "話し始めた: %d フレーム目（%.0f dBFS、周り %.0f dBFS）", frames, db[f], ep.floor);
             if (++have == s_chunk) feed(have, ep_offset(ep)), have = 0;
         }
@@ -116,7 +118,7 @@ static void listen_once() {
     ESP_LOGI(TAG, "%s: %d フレーム、推論 %d ms（RTF %.2f）、lag %d ms、tail %d ms、音量 %+.0f dB、%u バイト", r == EP_END ? "話し終わった" : "何も言わなかった",
              frames, (int)(s_run_us / 1000), s_run_us / (frames * 10000.0), lag, tail, ep_offset(ep) * 10 / logf(10.0f), (unsigned)strlen(s_text));
     ESP_LOGI(TAG, "かな: %s", s_text);
-    if (s_src) printf("stt: %s | %d frames, infer %d ms, gain %+.0f dB\n", s_text, frames, (int)(s_run_us / 1000), ep_offset(ep) * 10 / logf(10.0f)), fflush(stdout);
+    if (s_test) printf("stt: %s | %d frames, infer %d ms, gain %+.0f dB\n", s_text, frames, (int)(s_run_us / 1000), ep_offset(ep) * 10 / logf(10.0f)), fflush(stdout);
     s_result = r == EP_END && s_text[0] ? 1 : 0;
 }
 
@@ -192,23 +194,28 @@ void voice_stt(bool on) {
 int voice_listen_stage() { return s_stage; }
 
 #if CONFIG_SC_BOARD_MOSAICO
-void voice_stt_pcm(int n) {
+// 1 回聞いて結果を出す（pcm があればマイクの代わりに読む）。試しの結果は会話に渡さない
+static void test_once(const int16_t *pcm, int n) {
+    voice_stt(false);
+    s_src = pcm, s_src_n = n, s_test = true;
+    voice_stt(true);
+    if (!pcm) printf("stt: listening\n"), fflush(stdout);
+    while (s_busy) vTaskDelay(pdMS_TO_TICKS(20));
+    s_src = nullptr, s_test = false, s_result = -1;
+}
+
+void voice_stt_test(const char *arg) {
+    if (strcmp(arg, "mic") == 0) return test_once(nullptr, 0);
+    int n = strncmp(arg, "pcm ", 4) == 0 ? atoi(arg + 4) : 0;
     int16_t *pcm = n > 0 && n <= 15 * kRate ? (int16_t *)heap_caps_malloc(n * sizeof *pcm, MALLOC_CAP_SPIRAM) : nullptr;
     if (!pcm || !s_task) {
-        printf("stt: bad %d\n", n), fflush(stdout);
+        printf("stt: bad %s\n", arg), fflush(stdout);
         return free(pcm);
     }
     printf("stt: ready\n"), fflush(stdout);
     size_t got = mosaico_usb_recv((uint8_t *)pcm, n * sizeof *pcm, 3000);
-    if (got == n * sizeof *pcm) {
-        voice_stt(false);
-        s_src = pcm, s_src_n = n;
-        voice_stt(true);
-        while (s_busy) vTaskDelay(pdMS_TO_TICKS(20));
-        s_src = nullptr, s_result = -1;   // 試しの結果は会話に渡さない
-    } else {
-        printf("stt: got %u of %u bytes\n", (unsigned)got, (unsigned)(n * sizeof *pcm)), fflush(stdout);
-    }
+    if (got == n * sizeof *pcm) test_once(pcm, n);
+    else printf("stt: got %u of %u bytes\n", (unsigned)got, (unsigned)(n * sizeof *pcm)), fflush(stdout);
     free(pcm);
 }
 #endif

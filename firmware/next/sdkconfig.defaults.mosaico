@@ -40,3 +40,5 @@ CONFIG_ESP_TLS_CLIENT_SESSION_TICKETS=y
 CONFIG_LWIP_TCP_MSS=1360
 # USB から flash を書く（devices/mosaico_usb.c の mosaico_usb_flash）。アプリは PSRAM から動くので、動いているアプリの区画も書ける
 CONFIG_SPI_FLASH_DANGEROUS_WRITE_ALLOWED=y
+# USB のコンソールの送り口。512 B だとログが詰まったときに行が落ちた（vfs_tinyusb は待たずに捨てる）
+CONFIG_TINYUSB_CDC_TX_BUFSIZE=4096
