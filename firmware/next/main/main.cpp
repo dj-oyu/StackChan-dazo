@@ -203,13 +203,13 @@ static void draw_tick() {
     float dt = (float)(t - last) * 1e-6f, at;   // at: 字幕の文のどこまで声が来たか
     last = t;
     EXT_RAM_BSS_ATTR static char cap[512];   // 読み上げている文（字幕。喋っていなければ空）
-    voice_caption(cap, sizeof cap, &at), ui_set_caption(cap, at, t);
+    const bool flow = (voice_caption(cap, sizeof cap, &at), ui_set_caption(cap, at, t));   // 字幕が流れている（流れ切った次の 1 枚も）
     robot_face_update(dt < 0.2f ? dt : 0.2f);   // しばらく止まっていたときは、続きからゆっくり動かす
     s_update_us += esp_timer_get_time() - t;
     int y0, y1;   // 待機で画面の表示が変わらなければ、顔の変わった行だけ描き直す（字幕は流れるので全部）
     face3d_changed_rows(&y0, &y1);
     const mu_area_t rows = {0, (int16_t)y0, kPanelW - 1, (int16_t)(y1 - 1)};
-    if (all || cap[0] || mode_world()->mode != SC_IDLE) mu_obj_invalidate(s_screen);
+    if (all || flow || mode_world()->mode != SC_IDLE) mu_obj_invalidate(s_screen);
     else if (y1 > y0) mu_obj_invalidate_area(&rows);
 }
 

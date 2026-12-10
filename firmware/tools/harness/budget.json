@@ -53,7 +53,7 @@
       "max_files": 2
     },
     "firmware/next/main": {
-      "max_lines": 6620,
+      "max_lines": 6626,
       "max_files": 49
     },
     "firmware/next/components/zclaw": {
@@ -257,6 +257,7 @@
     "2026-12-11: 文字の雨を 2 枚の層にし、コードの板をばらまく（ユーザー: 字の種類の見分けがつかない／板が決まった左右に出て、くり返しの絵に見える）。奥は今の 5x5 の字を暗く遅く、手前は点を 2x2 にした 10x10 の字を 12 画素おきに明るく速く、列は 5〜7 本だけ（手前の字と板は下の奥の点を隠す）。板は場所・幅・行の数・出る高さ・間・層を板ごとにでたらめにし、ほかの板が見えていれば逆の層に出す。出る・消えるの全部の描き直しは 4 回にした。rain.cpp +91 行で 564 行、face3d は 3700 行",
     "2026-12-11: 実機で文字の雨を出し続ける試験用の切り替え（コンソールの rain 0/1/2。robot.cpp が地の文かコード入りの返事を jsample で流す）。考え中にならなくても雨の重さを測れるようにした（ユーザー: CoreS3 で測って）。main.cpp 505 → 506、next/main 6910 → 6927",
     "2026-12-11: zclaw の組み込みの段 1（docs/zclaw-boundary.md の 8 章）。会話の組み立て brain/chat.cpp・chat.h を、動きを変えずに C に直して next/components/zclaw/zc_json.c・include/zc_json.h へ移した（段 3 で zclaw の agent.c から呼ぶため。Chat & は Chat * に）。数える場所が移っただけ: next/main 6927 → 6620 行・51 → 49 ファイル、next/components/zclaw 210 → 525 行・4 → 6 ファイル。test/host +2 行（run.sh で zc_json.c を C でビルドする）",
-    "2026-12-11: zclaw の組み込みの段 2（docs/zclaw-boundary.md の 8 章）。にせの cJSON（cJSON.h 57 行・zc_cjson.c 224 行。節と文字列は 32 KB の決まった置き場から切り出し、malloc・free を使わない）と、自前の道具の表 zc_tools.c 95 行（上流の tools.c・builtin_tools.def の代わり。記憶 4・定期実行 3・時刻 3・まだつないでいないロボット 2 の 12 個）を足し、上流の cron.c・tools_cron.c・tools_memory.c などをビルドに入れた（まだ呼ばない）。設定と記憶の読み書き（memory_get・memory_set と、足した memory_delete）は、PC でテストできるように zclaw.c から zc_tools.c へ移した（zclaw.c 107 → 78 行）。next/components/zclaw 525 → 872 行・6 → 9 ファイル（設計の見積もりは、にせもの約 250・表 約 80）。test/host は 4419 → 5022 行・19 → 25 ファイル: cjson_test.c 258 行（同じテストを本物の cJSON とにせものでビルドし、書き出した 312,670 行を比べる）、tools_test.c 264 行（道具ごとに正しい引数と違う引数。NVS の代わりの表を含む）、shim に ESP-IDF のヘッダーの代わり 4 つ（nvs.h・nvs_flash.h・freertos/semphr.h・esp_netif_sntp.h。合わせて 57 行。上流のソースをそのままビルドするため。ほかは next/zclaw/test/host のものを借りる）、run.sh +24 行"
+    "2026-12-11: zclaw の組み込みの段 2（docs/zclaw-boundary.md の 8 章）。にせの cJSON（cJSON.h 57 行・zc_cjson.c 224 行。節と文字列は 32 KB の決まった置き場から切り出し、malloc・free を使わない）と、自前の道具の表 zc_tools.c 95 行（上流の tools.c・builtin_tools.def の代わり。記憶 4・定期実行 3・時刻 3・まだつないでいないロボット 2 の 12 個）を足し、上流の cron.c・tools_cron.c・tools_memory.c などをビルドに入れた（まだ呼ばない）。設定と記憶の読み書き（memory_get・memory_set と、足した memory_delete）は、PC でテストできるように zclaw.c から zc_tools.c へ移した（zclaw.c 107 → 78 行）。next/components/zclaw 525 → 872 行・6 → 9 ファイル（設計の見積もりは、にせもの約 250・表 約 80）。test/host は 4419 → 5022 行・19 → 25 ファイル: cjson_test.c 258 行（同じテストを本物の cJSON とにせものでビルドし、書き出した 312,670 行を比べる）、tools_test.c 264 行（道具ごとに正しい引数と違う引数。NVS の代わりの表を含む）、shim に ESP-IDF のヘッダーの代わり 4 つ（nvs.h・nvs_flash.h・freertos/semphr.h・esp_netif_sntp.h。合わせて 57 行。上流のソースをそのままビルドするため。ほかは next/zclaw/test/host のものを借りる）、run.sh +24 行",
+    "2026-12-11: 喋り終えたあとも流れている字幕（コメント）の跡が残っていた。待機では顔の変わった行だけを描き直すので、顔の外を流れる字幕の行が描き直されなかった。ui_set_caption が、字幕が流れている間と流れ切った次の 1 枚に true を返し、その間は画面全部を描き直す。next/main 6620 → 6626"
   ]
 }
