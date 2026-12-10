@@ -629,6 +629,13 @@ module stackchan_test {
       .then(touch).expect(w.bubble == 0 and not(w.field))
       .then(touch).expect(w.field)
 
+  // 吹き出しは、見えるようになってから 30 秒さわらなければ消える（時間は本体が数える）。入力欄は出さない
+  run bubbleExpireTest =
+    homeOnline.expect(not(canBubbleExpire(w)))
+      .then(touch).then(bubbleShow(3)).then(touch).expect(w.bubble == 2)
+      .then(bubbleExpire).expect(w.bubble == 0 and not(w.field) and not(canBubbleExpire(w)))
+      .then(touch).expect(w.field)
+
   // 見えないうちに届いた返事は、ホームに戻るまで残る。点けるためのタッチでは進まない。新しい返事は前のものと入れ替わる
   run bubbleWaitsTest =
     homeOnline.then(touch).then(kbdAsk).then(tap(0)).then(bubbleShow(3)).expect(w.kbd == KAsk and w.bubble == 3)

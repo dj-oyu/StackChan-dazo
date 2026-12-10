@@ -38,7 +38,7 @@ static const char *EVENT[] = {
     "wake", "heard", "heardNothing", "chatReply", "speakEnd", "talkConnected", "talkConnectFail", "userSpoke", "responseDone",
     "bargeIn", "talkEnd", "talkDrop",
     "noticeIn", "drainQueue", "announceEnd", "personFound", "personLost",
-    "beatOn", "beatOff", "toolLeaseExpire",
+    "beatOn", "beatOff", "toolLeaseExpire", "bubbleExpire",
     "tgArrive", "cronFire", "agentStart", "llm", "backoffElapsed",
     "runTool", "finish",
 };

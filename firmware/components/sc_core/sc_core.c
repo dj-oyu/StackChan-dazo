@@ -335,6 +335,7 @@ bool sc_can(const sc_world_t *w, const sc_event_t *e) {
         return w->log != SC_LOFF && (e->arg == 1 || e->arg == -1) && w->log_back + e->arg >= 0 &&
                w->log_back + e->arg <= SC_LOG_BACK_MAX;
     case SC_EV_BUBBLE_SHOW: return agent_active(w) && e->arg >= 1 && e->arg <= SC_BUBBLE_MAX;
+    case SC_EV_BUBBLE_EXPIRE: return w->bubble > 0;
     case SC_EV_KBD_SETTING:
         return e->arg >= 0 && e->arg < SC_SETTING_ITEMS && w->kbd == SC_KOFF && w->screen == SC_SETTINGS;
     case SC_EV_KBD_ASK: return w->field;
@@ -423,6 +424,7 @@ sc_err_t sc_apply(sc_world_t *w, const sc_event_t *e) {
     case SC_EV_LOG_SCROLL: w->log_back += e->arg; break;
     case SC_EV_LOG_CLOSE: w->log = SC_LOFF; w->log_back = 0; break;
     case SC_EV_BUBBLE_SHOW: w->bubble = e->arg; w->field = false; break;
+    case SC_EV_BUBBLE_EXPIRE: w->bubble = 0; break;
     case SC_EV_KBD_SETTING: w->kbd = SC_KSETTING; w->kbd_item = e->arg; sc_kb_start(&w->kb, SC_MALPHA); break;   // 鍵や token は英字から
     case SC_EV_KBD_ASK:   // 下書きの続きから
         go_k(w, SC_AVATAR, SC_IDLE, false, SC_KASK);

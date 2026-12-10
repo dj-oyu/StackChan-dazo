@@ -277,6 +277,19 @@ static void show_reply(const char *text) {   // 本体への返事を、吹き�
     if (e.arg > 0) apply(&e);
 }
 
+// 吹き出しが見えている間を数え、30 秒さわらなければ閉じる（ユーザーの希望）。ページが替わったら数え直す
+static void bubble_tick(const sc_world_t *w) {
+    static int64_t since;
+    static int32_t page;
+    const int64_t now = esp_timer_get_time();
+    const bool seen = s_face_on && w->bubble > 0 && (w->mode == SC_IDLE || (w->mode == SC_VCHAT && w->voice.phase != SC_VSPEAKING));
+    if (!seen || w->bubble != page) since = now, page = w->bubble;
+    if (!seen || now - since < 30 * 1000 * 1000) return;
+    sc_event_t e = {};
+    e.kind = SC_EV_BUBBLE_EXPIRE;
+    apply(&e);
+}
+
 // 声の会話: 聞き終わったら頼みごととして渡し（渡せなければ終わる）、返事を喋り終えたら知らせる
 static void chat_tick(const sc_world_t *w) {
     sc_event_t e = {};
@@ -457,6 +470,7 @@ extern "C" void app_main(void) {
             apply(&t);
         }
         brain_tick(w);
+        bubble_tick(w);
         bool tool_holds = false;
         for (int ch = 0; ch < SC_CH_COUNT; ch++) tool_holds |= (w->req >> (ch * SC_SRC_COUNT + SC_SRC_TOOL)) & 1;
         if (tool_holds && !robot_acting()) {   // 頼まれた動きが終わった

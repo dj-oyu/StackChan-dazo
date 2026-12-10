@@ -288,7 +288,7 @@ module stackchan {
       ("talkConnected", canTalkConnected(w)), ("talkConnectFail", canTalkConnectFail(w)), ("userSpoke", canUserSpoke(w)),
       ("responseDone", canResponseDone(w)), ("bargeIn", canBargeIn(w)), ("talkEnd", canTalkEnd(w)), ("talkDrop", canTalkDrop(w)),
       ("noticeIn", true), ("drainQueue", canDrainQueue(w)), ("announceEnd", canAnnounceEnd(w)), ("personFound", canPersonFound(w)), ("personLost", canPersonLost(w)),
-      ("beatOn", canBeatOn(w)), ("beatOff", canBeatOff(w)), ("toolLeaseExpire", canToolLeaseExpire(w)), ("cronFire", canCronFire(w)),
+      ("beatOn", canBeatOn(w)), ("beatOff", canBeatOff(w)), ("toolLeaseExpire", canToolLeaseExpire(w)), ("bubbleExpire", canBubbleExpire(w)), ("cronFire", canCronFire(w)),
       ("agentStart", canAgentStart(w)), ("backoffElapsed", canBackoffElapsed(w)), ("finish", canFinish(w)), ("sentryFrame", canSentryFrame(w)),
     ).filter(p => p._2).map(p => (p._1, 0))
     def args(name: str, xs: Set[int], ok: int => bool): Set[(str, int)] = xs.filter(ok).map(x => (name, x))
@@ -431,6 +431,9 @@ module stackchan {
   // 本体への返事が届いた。ホームに戻るまで残る
   pure def canBubbleShow(w: World, n: int): bool = agentActive(w) and n >= 1 and n <= BUBBLE_MAX
   pure def fBubbleShow(w: World, n: int): World = { ...w, bubble: n, field: false }
+  // 見えるようになってから 30 秒さわらなければ消える（時間は本体が数える）
+  pure def canBubbleExpire(w: World): bool = w.bubble > 0
+  pure def fBubbleExpire(w: World): World = { ...w, bubble: 0 }
 
   // 本体のキーボード。設定の項目は設定画面で、頼みごとはホームの入力欄から打つ。
   // 打っている途中の字を消さないように、打っている間は通知・消灯・画面の切り替えを待たせる
@@ -788,6 +791,7 @@ module stackchan {
   action logScroll(d: int): bool = all { canLogScroll(w, d), moveTo(fLogScroll(w, d), { ...EV0, name: "logScroll", arg: d }) }
   action logClose = all { canLogClose(w), moveTo(fLogClose(w), { ...EV0, name: "logClose" }) }
   action bubbleShow(n: int): bool = all { canBubbleShow(w, n), moveTo(fBubbleShow(w, n), { ...EV0, name: "bubbleShow", arg: n }) }
+  action bubbleExpire = all { canBubbleExpire(w), moveTo(fBubbleExpire(w), { ...EV0, name: "bubbleExpire" }) }
   action sleep = all { canSleep(w), moveTo(fSleep(w), { ...EV0, name: "sleep" }) }
   action touch = all { canTouch(w), moveTo(fTouch(w), { ...EV0, name: "touch" }) }
   action kbdSetting(idx: int): bool = all { canKbdSetting(w, idx), moveTo(fKbdSetting(w, idx), { ...EV0, name: "kbdSetting", arg: idx }) }
@@ -882,7 +886,7 @@ module stackchan {
     wifiUp, wifiDown, internetUp, tailnetUp, tailnetDown,
     remoteConnect, remoteDisconnect, remoteCmd, remoteRelease, ntpSync, sentryStart, sentryStop,
     wake, talkConnected, talkConnectFail, userSpoke, responseDone, bargeIn, talkEnd, talkDrop, heard, heardNothing,
-    personFound, personLost, beatOn, beatOff, toolLeaseExpire, noticeIn,
+    personFound, personLost, beatOn, beatOff, toolLeaseExpire, bubbleExpire, noticeIn,
     cronFire, agentStart, backoffElapsed, finish,
     logOpen, logSwitch, logClose, stepKb, stepItem, stepLog, stepBubble, stepParam,
   }
