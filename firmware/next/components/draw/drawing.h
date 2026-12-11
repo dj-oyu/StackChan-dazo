@@ -24,6 +24,23 @@ struct Drawing {
 
 // font は <text> の字形（なければ nullptr で、文字は出ない）。text（kSvgMax バイト）は SVG を展開する場所。だめなら false で、why に理由（Claude に返す文）。true のときは why に、出ないものの注意（なければ ""）
 bool drawing_read(Drawing &d, js_val input, svg_ttf_font_t *font, uint8_t *ir, size_t ir_cap, char *text, char *why, size_t n);
+// スライド（robot_slides の引数）。全部のページを先に変換しておき、話す文に合わせてめくる
+struct DrawPage {
+    const uint8_t *ir;
+    size_t ir_len;
+    DrawMove move[kMoves];
+    int moves;
+};
+constexpr int kPages = 6;
+constexpr size_t kIrMaxDeck = 256 * 1024, kSayMax = 8 * 1024;
+struct Deck {
+    DrawPage page[kPages];
+    int pages;
+    char say[kSayMax];   // 全部のページの話す文。ページの頭に印「\f<mark>」を付けてつなぐ（読み上げが、これで今のページを知る）
+};
+DrawPage drawing_page(const Drawing &d);
+// ir は全部のページの IR を詰める所、work は変換に使う。だめなら false で、pages は 0
+bool deck_read(Deck &k, char mark, js_val input, Drawing &work, svg_ttf_font_t *font, uint8_t *ir, size_t ir_cap, char *text, char *why, size_t n);
 ir_matrix2d_t drawing_at(const DrawMove &m, float t);   // 始めてから t 秒の行列
 
 // 画面の写真（JPEG を base64 にした文字）。相手は少しずつ送るので、続きを順に集める

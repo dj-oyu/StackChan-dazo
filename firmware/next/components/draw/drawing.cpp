@@ -76,15 +76,29 @@ static bool read_move(Drawing &d, js_val v, char *why, size_t n) {
     return true;
 }
 
+static void swap_signs(char *s) {   // 画面のフォントにない記号を、形の近い字に替える（長くならない）
+    static const struct { const char *from, *to; } SIGNS[] = {{"−", "-"}, {"–", "-"}, {"—", "-"}, {"•", "・"}, {"～", "〜"}, {"≤", "≦"}, {"≥", "≧"}};
+    char *o = s;
+    while (*s) {
+        const char *to = nullptr;
+        for (const auto &x : SIGNS) if (strncmp(s, x.from, 3) == 0) to = x.to;
+        if (!to) { *o++ = *s++; continue; }
+        s += 3;
+        while (*to) *o++ = *to++;
+    }
+    *o = '\0';
+}
+
 bool drawing_read(Drawing &d, js_val input, svg_ttf_font_t *font, uint8_t *ir, size_t ir_cap, char *text, char *why, size_t n) {
     why[0] = '\0';
     d.moves = 0;
     const int32_t len = js_str(js_get(input, "svg"), text, kSvgMax);
     if (len <= 0) return snprintf(why, n, "svg がない。"), false;
     if ((size_t)len >= kSvgMax) return snprintf(why, n, "svg が長すぎる。もっと簡単な絵にする。"), false;
+    swap_signs(text);
     svg_interpreter_init(&d.svg, ir, ir_cap);
     if (font) svg_interpreter_set_glyph_provider(&d.svg, svg_ttf_glyph_provider, font);
-    if (!strstr(text, "<svg") || !svg_interpreter_compile_svg(&d.svg, text, (size_t)len))
+    if (!strstr(text, "<svg") || !svg_interpreter_compile_svg(&d.svg, text, strlen(text)))
         return snprintf(why, n, d.svg.last_error == SVG_ERR_IR_OVERFLOW ? "絵が複雑すぎる。文字か図形を減らす。" : "svg を読めない。"), false;
     js_iter it = js_iter_begin(js_get(input, "moves"));
     js_val v;
@@ -93,6 +107,40 @@ bool drawing_read(Drawing &d, js_val input, svg_ttf_font_t *font, uint8_t *ir, s
         if (!read_move(d, v, why, n)) return false;
     }
     if (!font && strstr(text, "<text")) snprintf(why, n, "text の文字は出ていない。");
+    return true;
+}
+
+DrawPage drawing_page(const Drawing &d) {
+    DrawPage p;
+    p.ir = d.svg.out_buf, p.ir_len = d.svg.out_len, p.moves = d.moves;
+    memcpy(p.move, d.move, sizeof p.move);
+    return p;
+}
+
+bool deck_read(Deck &k, char mark, js_val input, Drawing &work, svg_ttf_font_t *font, uint8_t *ir, size_t ir_cap, char *text, char *why, size_t n) {
+    size_t used = 0, said = 0;
+    int pages = 0;
+    k.pages = 0;
+    js_iter it = js_iter_begin(js_get(input, "pages"));
+    for (js_val v; js_next(&it, nullptr, &v); pages++) {
+        if (pages == kPages) return snprintf(why, n, "pages は %d ページまで。", kPages), false;
+        const size_t left = ir_cap - used;
+        char reason[128];
+        if (!drawing_read(work, v, font, ir + used, left < IR_MAX_BUFFER_BYTES ? left : IR_MAX_BUFFER_BYTES, text, reason, sizeof reason))
+            return snprintf(why, n, "%d ページ目: %s", pages + 1, reason), false;
+        k.page[pages] = drawing_page(work);
+        used += (work.svg.out_len + 15) & ~(size_t)15;
+        if (used > ir_cap) used = ir_cap;
+        char *say = k.say + said + 2;
+        const int32_t len = said + 3 < kSayMax ? js_str(js_get(v, "say"), say, kSayMax - said - 2) : (int32_t)kSayMax;
+        if (len < 0 || strspn(say, " \n\t\f") == (size_t)len) return snprintf(why, n, "%d ページ目: 話す文 say がない。", pages + 1), false;
+        if (said + 2 + (size_t)len >= kSayMax) return snprintf(why, n, "話す文 say が長すぎる。"), false;
+        for (char *c = say; *c; c++) if (*c == '\f') *c = ' ';   // 印と間違えない
+        say[-2] = '\f', say[-1] = mark;
+        said += 2 + (size_t)len;
+    }
+    if (!pages) return snprintf(why, n, "pages がない。"), false;
+    k.pages = pages;
     return true;
 }
 

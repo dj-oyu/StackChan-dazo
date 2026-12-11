@@ -1,4 +1,4 @@
-// 絵の道具（robot_draw）。SVG を変換して隣の画面に送り、動きの表があれば、部品の位置を送り続ける。
+// 絵の道具（robot_draw と robot_slides）。SVG を変換して隣の画面に送り、動きの表があれば、部品の位置を送り続ける。
 //   今の送り先は USB の口。1 行に 1 パケット: {"svg":"<IR のパケットを base64 にしたもの>"}
 //   相手（next/svg_bridge.py）は 1 秒ごとに「svglink <映している絵の番号> <横> <縦>」を送る。大きさは相手の画面の画素の数で、こちらには書かない。番号は SCENE_FULL のパケットの crc32（まだなければ 0）。
 //   番号が今の絵と違えば、絵を初めから送り直す（あとからつないだとき、途中で欠けたとき）。3 秒来なければ、つながっていないとみなす。
@@ -9,12 +9,17 @@
 #include "jscan.h"
 
 enum DrawResult { DRAW_OK, DRAW_BAD, DRAW_NO_SCREEN };   // 出し始めた / 引数がおかしい / 画面がつながっていない
-// input は robot_draw の引数。why に、Claude に返す文を書く
+// input は robot_draw か robot_slides の引数。why に、Claude に返す文を書く
 DrawResult draw_show(js_val input, char *why, size_t n);
+// 最後の draw_show が新しいスライドなら、その話す文（ページの頭に印がある。drawing.h の Deck）。違えば ""
+const char *draw_script();
+// 読み上げがスライド deck（印の番号）の page ページ目に来た。違うページを映していれば、めくる
+void draw_turn(int deck, int page);
 // 最後に出した絵が画面に映ったところの写真。WAIT の間は、毎回呼んで待つ（呼ぶと進む）。OK なら jpeg に base64 の文字（次の draw_show まで読める）。主のタスクから呼ぶ
 enum DrawShot { SHOT_WAIT, SHOT_OK, SHOT_NONE };   // 待っている / 撮れた / 撮れなかった
 DrawShot draw_shot(const char **jpeg, size_t *n);
 // つながっている画面の大きさ。つながっていなければ 0
 void draw_screen(int *w, int *h);
 // USB の口の 1 行が、ここの命令なら true: svglink・svgshot（上のとおり）/ draw <robot_draw の引数の JSON>・drawshot（手で試す）。主のタスクから呼ぶ
+constexpr size_t kDrawLine = 16 * 1024;   // 1 行の長さの上限
 bool draw_command(const char *line);

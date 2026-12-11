@@ -8,7 +8,7 @@
 #endif
 
 enum { kMaxTokens = 8192 };   // 考える分も含む
-static const char *MOTION = "robot_motion", *OUTFIT = "robot_outfit", *DRAW = "robot_draw";
+static const char *MOTION = "robot_motion", *OUTFIT = "robot_outfit", *DRAW = "robot_draw", *SLIDES = "robot_slides";
 
 static const char *outfit_name(int i) {   // sc_outfit_t の順
     static const char *NAMES[] = {"normal", "hacker"};
@@ -44,15 +44,15 @@ static const char *SYSTEM =
     "動いた、着替えた、絵を出したと言ってよいのは、結果でそう分かったときだけです。";
 // 画面がつながっているときだけ足す。大きさは画面が名乗ったもの
 static const char *SCREEN =
-    "あなたには、横 %d、縦 %d ピクセルの画面が線でつながっています。robot_draw に SVG を渡すと、その画面に出ます。\n"
+    "あなたには、横 %d、縦 %d ピクセルの画面が線でつながっています。robot_draw に SVG を渡すと、その画面に出ます。robot_slides なら、何ページかを、話に合わせてめくりながら見せられます。\n"
     "描いてと頼まれたときのほか、次のようなときは、頼まれなくても絵を出すことを勧めます。\n"
     "- 図説: 物のしくみ、中の作り、部品のつなぎ方、ピンの並び、場所の関係を説明するとき\n"
-    "- スライド: まとまった話を、見出しと要点の 1 枚にして見せながら話すとき\n"
+    "- スライド: まとまった話を、何ページかに分けて見せながら話すとき\n"
     "- 手順: 作業を 1 段階ずつ進めるとき\n"
     "- グラフや表: 数を比べるとき、変わり方を見せるとき\n"
     "- 動く図: 電流、歯車、波のように、動きで分かるものを説明するとき\n"
     "- イラスト: 物や生き物、場面の話をするとき、遊びやお祝いで場を楽しくするとき\n"
-    "返事は読み上げられるので、SVG は返事に書かず、robot_draw にだけ渡してください。";
+    "返事は読み上げられるので、SVG は返事に書かず、道具にだけ渡してください。";
 
 // 返事の一番外と、content の中の 1 つから引くキー（Bitap の表。最初に 1 回だけ作る）
 EXT_RAM_BSS_ATTR static js_keys s_top, s_block;
@@ -96,19 +96,27 @@ static void tool_def(jw *w, const char *tool_name, const char *description, cons
     jw_obj_end(w);
 }
 
-// robot_draw のスキーマ。読むのは components/draw（drawing.cpp）。moves の move の名前は、あちらの表と同じにする
-static const char DRAW_SCHEMA[] =
-    "{\"type\":\"object\",\"properties\":{"
-    "\"svg\":{\"type\":\"string\",\"description\":\"<svg viewBox=...> から </svg> まで\"},"
-    "\"moves\":{\"type\":\"array\",\"description\":\"動かす部品。なければ止まった絵\",\"items\":{\"type\":\"object\",\"properties\":{"
-    "\"id\":{\"type\":\"string\",\"description\":\"svg の中の g か図形の id。1 つの id に動きは 1 つ\"},"
-    "\"move\":{\"type\":\"string\",\"enum\":[\"spin\",\"swing\",\"slide\",\"flow\",\"blink\"]},"
-    "\"seconds\":{\"type\":\"number\",\"description\":\"1 周期の秒数。0.2 以上\"},"
-    "\"cx\":{\"type\":\"number\"},\"cy\":{\"type\":\"number\"},\"degrees\":{\"type\":\"number\"},"
-    "\"dx\":{\"type\":\"number\"},\"dy\":{\"type\":\"number\"}},"
+// robot_draw と robot_slides のスキーマ。読むのは components/draw（drawing.cpp）。moves の move の名前は、あちらの表と同じにする
+#define PICTURE_SCHEMA \
+    "\"svg\":{\"type\":\"string\",\"description\":\"<svg viewBox=...> から </svg> まで\"}," \
+    "\"moves\":{\"type\":\"array\",\"description\":\"動かす部品。なければ止まった絵\",\"items\":{\"type\":\"object\",\"properties\":{" \
+    "\"id\":{\"type\":\"string\",\"description\":\"svg の中の g か図形の id。1 つの id に動きは 1 つ\"}," \
+    "\"move\":{\"type\":\"string\",\"enum\":[\"spin\",\"swing\",\"slide\",\"flow\",\"blink\"]}," \
+    "\"seconds\":{\"type\":\"number\",\"description\":\"1 周期の秒数。0.2 以上\"}," \
+    "\"cx\":{\"type\":\"number\"},\"cy\":{\"type\":\"number\"},\"degrees\":{\"type\":\"number\"}," \
+    "\"dx\":{\"type\":\"number\"},\"dy\":{\"type\":\"number\"}}," \
     "\"required\":[\"id\",\"move\",\"seconds\"],\"additionalProperties\":false}},"
+static const char DRAW_SCHEMA[] =
+    "{\"type\":\"object\",\"properties\":{" PICTURE_SCHEMA
     "\"look\":{\"type\":\"boolean\",\"description\":\"true なら、画面に出た絵の写真が結果に付く\"}},"
     "\"required\":[\"svg\"],\"additionalProperties\":false}";
+static const char SLIDES_SCHEMA[] =
+    "{\"type\":\"object\",\"properties\":{"
+    "\"pages\":{\"type\":\"array\",\"description\":\"新しいスライドの全部のページ。順番どおりに\",\"items\":{\"type\":\"object\",\"properties\":{" PICTURE_SCHEMA
+    "\"say\":{\"type\":\"string\",\"description\":\"このページを見せながら話す文\"}},"
+    "\"required\":[\"svg\",\"say\"],\"additionalProperties\":false}},"
+    "\"page\":{\"type\":\"integer\",\"description\":\"pages の代わりに渡すと、前に作ったスライドのこのページ（1 から）を、もう一度出す\"}},"
+    "\"additionalProperties\":false}";
 
 // Anthropic の側で動くツール（Web の検索・ページの取得）。結果は返事の content に入って返る。
 // 回数を絞る。コードが読み終えた結果（動的な絞り込み）は返事に入れさせず、返事と履歴を小さく保つ
@@ -169,13 +177,21 @@ static void write_head(Chat *c) {
             "使える属性は、fill、stroke、stroke-width、stroke-linecap、stroke-linejoin、stroke-dasharray、opacity、fill-opacity、stroke-opacity、fill-rule、transform、clip-path、font-size、text-anchor と、同じことを書く style 属性。"
             "グラデーションが効くのは図形の fill だけで、線と文字では 1 色になる。"
             "使えないのは、style タグと class、symbol、marker、mask、pattern、filter、textPath、image、animate、太字。"
-            "text は全部で 100 字まで、1 つの path は 1000 点まで、SVG の全体は 6000 字まで。"
+            "text は、普通の文なら全部で 250 字くらいまで（違う漢字が多いほど少ない）。①のような丸数字と ✓ は出ない。1 つの path は 1000 点まで、SVG の全体は 6000 字まで。"
             "部品を動かすときは、その部品に id を付けて moves に書く。"
             "spin は cx, cy を中心に 1 周期で degrees 度回る（省くと 360。負なら左回り）。swing は cx, cy を中心に左右に degrees 度ずつ揺れる。"
             "slide は dx, dy だけ離れた所との間を往復する。flow は dx, dy まで進んで元の所に戻るのをくり返す。blink は点滅する。"
             "cx, cy, dx, dy は viewBox の座標。id の付いた g の中の部品では、その g の中の座標。"
             "look を true にすると、画面に出た絵の写真が結果に付くので、出来を確かめて描き直せる。写真には 2 秒ほどかかる。1 回の頼みで道具を使えるのは 4 回まで。");
         jw_key(w, "input_schema"); jw_raw(w, DRAW_SCHEMA, sizeof DRAW_SCHEMA - 1);
+        jw_obj_end(w);
+        jw_obj(w);
+        jw_key(w, "name"); jw_str(w, SLIDES);
+        jw_key(w, "description"); jw_str(w,
+            "スライドを見せながら話す。1 ページは、絵（svg と moves。書き方は robot_draw と同じ）と、そのページで話す文 say の組。6 ページまで、svg は全部のページを合わせて 10000 字まで。"
+            "呼ぶとすぐ 1 ページ目が出る。say は、そのあとの返事と一緒に 1 ページ目から順に読み上げられ、話が次の say に入るとページがめくられる。"
+            "返事の文は最後のページのまま読み上げられるので、say と同じことは書かず、締めのひとことだけにする。");
+        jw_key(w, "input_schema"); jw_raw(w, SLIDES_SCHEMA, sizeof SLIDES_SCHEMA - 1);
         jw_obj_end(w);
     }
     server_tool(w, "web_search_20260318", "web_search", 3, 0);
@@ -241,7 +257,7 @@ static bool read_calls(Chat *c, js_val content) {
         int32_t n = js_str(f[B_ID], k->id, sizeof k->id);
         if (n <= 0 || n >= (int32_t)sizeof k->id) return false;
         k->tool = js_str_eq(f[B_NAME], MOTION) ? CHAT_MOTION : js_str_eq(f[B_NAME], OUTFIT) ? CHAT_OUTFIT
-                : js_str_eq(f[B_NAME], DRAW) ? CHAT_DRAW : CHAT_UNKNOWN;
+                : js_str_eq(f[B_NAME], DRAW) || js_str_eq(f[B_NAME], SLIDES) ? CHAT_DRAW : CHAT_UNKNOWN;
         k->value = -1;   // 絵の引数は、使う側が chat_call で引く
         const char *(*name)(int) = k->tool == CHAT_OUTFIT ? outfit_name : c->motion_name;
         js_val want = js_get(f[B_INPUT], k->tool == CHAT_OUTFIT ? "outfit" : "motion");

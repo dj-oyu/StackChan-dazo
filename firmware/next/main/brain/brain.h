@@ -10,6 +10,7 @@ struct BrainPorts {
     const char *(*motion_name)(int i);      // 頼める動きの名前。なければ nullptr
     void (*play)(int i);                    // その動きをする
     DrawResult (*draw)(js_val input, char *why, size_t n);   // 絵を隣の画面に出す（components/draw）
+    const char *(*script)();                                 // 出したのがスライドなら、その話す文（同上。印がある）
     DrawShot (*shot)(const char **jpeg, size_t *n);          // 出した絵の、画面の写真（同上）
     void (*screen)(int *w, int *h);                          // つながっている画面の大きさ。なければ 0（同上）
     void (*show)(const char *text);         // 本体への返事を画面に出す

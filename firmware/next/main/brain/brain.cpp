@@ -17,6 +17,8 @@ static constexpr size_t kReplyMax = 128 * 1024, kTelegramMax = 4095, kUserMax = 
 static constexpr size_t kChatMax = 256 * 1024, kTextMax = 16 * 1024, kChatSpare = 64 * 1024;   // 会話の置き場（頭・履歴・尻）と、返事の文。Web の結果も履歴に入る
 static BrainPorts s_ports;
 static const sc_world_t *s_w;
+static constexpr size_t kSpeechMax = 24 * 1024, kScriptMax = 8 * 1024;
+static char *s_speech, *s_script;   // 読み上げる文（スライドの話す文と返事をつないだもの）/ このターンで出したスライドの話す文。なければ ""
 static Chat s_chat;
 
 static void *psram_alloc(size_t n) { return heap_caps_malloc_prefer(n, 2, MALLOC_CAP_SPIRAM, MALLOC_CAP_DEFAULT); }
@@ -164,6 +166,7 @@ static void start_turn() {
     post(SC_EV_AGENT_START);
     s_turn = s_w->ag.phase == SC_AWAIT_LLM;
     s_asked = s_looking = false;
+    if (s_script) *s_script = '\0';
     if (!s_turn) return;
     ESP_LOGI(NOTE, "頼みごとを受けた（%s）", s_w->ag.source == SC_FROM_DEVICE ? "本体" : s_w->ag.source == SC_FROM_VOICE ? "声" : "Telegram");
     int w, h;
@@ -240,7 +243,7 @@ static void run_tool() {
         js_val name, input;
         const DrawResult r = chat_call(&s_chat, i, &name, &input) ? s_ports.draw(input, drawn, sizeof drawn) : DRAW_BAD;
         e.ran = r == DRAW_OK ? SC_TOK : r == DRAW_BAD ? SC_TBADARGS : SC_TUNKNOWN;
-        if (r == DRAW_OK) snprintf(drawn + strlen(drawn), sizeof drawn - strlen(drawn), "絵を隣の画面に出した。");
+        if (r == DRAW_OK && *s_ports.script() && s_script) strlcpy(s_script, s_ports.script(), kScriptMax);
         s_looking = r == DRAW_OK && js_is_true(js_get(input, "look"));
         if (s_looking) return;
     }
@@ -265,9 +268,23 @@ static void run_tool() {
     chat_result_jpeg(&s_chat, i, o, text, jpeg, jpeg_len);
 }
 
+// 返事。スライドを出したターンでは、その話す文を前に付ける。印（\f と番号 1 字）は読み上げにだけ渡し、見せる文では改行にする
+static const char *reply(bool marks) {
+    const char *text = s_chat.text ? s_chat.text : "";
+    if (!s_script || !*s_script || !s_speech) return text;
+    char *o = s_speech, *end = s_speech + kSpeechMax - 2;
+    for (const char *p = s_script; *p && o < end; p++) {
+        if (*p == '\f' && !marks) { if (o > s_speech) *o++ = '\n'; p++; continue; }
+        *o++ = *p;
+    }
+    *o++ = '\n';
+    strlcpy(o, text, s_speech + kSpeechMax - o);
+    return s_speech;
+}
+
 static void finish_turn() {
     const sc_result_t &r = s_w->ag.result;
-    const char *text = s_chat.text ? s_chat.text : "";
+    const char *text = reply(false);
     if (r.kind == SC_FAILED) {
         chat_rollback(&s_chat);
         text = failure(r.reason);   // 決まった文だけで、会話の文は入らない
@@ -276,11 +293,11 @@ static void finish_turn() {
     deliver(s_w->ag.source, text);
     sc_event_t e = {};
     e.kind = SC_EV_CHAT_REPLY;   // 声の会話の返事は、読み上げに渡してから片づける（渡せなければ吹き出しだけ）
-    if (sc_can(s_w, &e)) e.ok = s_ports.say(text), s_ports.post(&e);
+    if (sc_can(s_w, &e)) e.ok = s_ports.say(r.kind == SC_FAILED ? text : reply(true)), s_ports.post(&e);
     s_turn = false;
     int queued = (int)s_w->queue;
     post(SC_EV_FINISH);   // 返事は、仕様が読み上げに積んだ（queue が増えた）ときだけ、文を渡す
-    if ((int)s_w->queue > queued && !s_ports.say(s_chat.text)) ESP_LOGW(TAG, "返事を読み上げに渡せなかった");
+    if ((int)s_w->queue > queued && !s_ports.say(reply(true))) ESP_LOGW(TAG, "返事を読み上げに渡せなかった");
 }
 
 void brain_tick(const sc_world_t *w) {
@@ -313,6 +330,8 @@ void brain_init(const BrainPorts &ports) {
     s_body = aligned_alloc16(kReplyMax);
     s_text = (char (*)[ZCLAW_TEXT_MAX])psram_alloc(SC_MAX_INBOX * ZCLAW_TEXT_MAX);
     s_user = (char *)psram_alloc(kUserMax);
+    s_speech = (char *)psram_alloc(kSpeechMax);
+    s_script = (char *)psram_alloc(kScriptMax);
     s_jobs = xQueueCreate(8, sizeof(Job));
     // NVS に書く（回数制限）のでスタックは内蔵に置く。TLS（約 2 秒の計算）で顔を止めないよう、core 1 で声（5）より下で動かす
     xTaskCreatePinnedToCore(worker, "brain", 8192, nullptr, 4, nullptr, 1);

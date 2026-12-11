@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "drawing.h"
+#include "esp_attr.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_partition.h"
@@ -22,19 +23,22 @@ static constexpr int kTickMs = 33;
 
 // 置き場は全部 PSRAM に、画面が初めてつながったときに 1 回だけ取る
 struct Store {
-    Drawing now, next;                // 今の絵と、読んでいる途中の絵（だめなら今の絵を残す）
-    uint8_t ir[2][kIrMax], pkt[kPktMax];
+    DrawPage now;                     // 今の絵。IR は ir にある
+    Drawing work;                     // 変換している途中の絵（だめなら今の絵を残す）
+    Deck deck;                        // 最後のスライド。IR は slides にある
+    uint8_t ir[kIrMax], work_ir[kIrMax], slides[kIrMaxDeck], pkt[kPktMax];
     char b64[kB64Max], text[kSvgMax], pic[kPicMax];
     svg_ttf_font_t font;
 };
 static Store *s;
 static bool s_font;                   // 画面の字と同じ区画 font を、<text> にも使う
-static SemaphoreHandle_t s_lock;      // s->now と s_have
-static struct { js_val input; char *why; size_t n; bool ok; } s_job;   // draw_show から絵のタスクへ渡す仕事
+static struct { js_val input; char *why; size_t n; bool ok, deck; } s_job;   // draw_show から絵のタスクへ渡す仕事
 static TaskHandle_t s_task;
 static SemaphoreHandle_t s_done;      // s_job が終わった
+static std::atomic<int> s_deck, s_turn;   // 最後のスライドの印の番号（'0'〜'9'。なければ 0）/ めくってほしいページ（なければ 0）
+static int s_page;                    // 映しているスライドのページ。スライドでなければ 0
 static int s_have;                    // 今の絵の番目（1, 2, …）。なければ 0
-static int64_t s_start;               // 動きの始まり
+static std::atomic<int64_t> s_start;  // 動きの始まり
 static std::atomic<uint32_t> s_id;    // 今の絵の番号。まだ送っていなければ 0
 static std::atomic<uint32_t> s_shown; // 相手が映している絵
 static std::atomic<int> s_width, s_height;   // 相手の画面の大きさ
@@ -66,32 +70,66 @@ static void send_moves(float t) {
     }
 }
 
+static void put(const DrawPage &p, int page) {   // この絵を出す。送るのは task
+    s->now = p;
+    memcpy(s->ir, p.ir, p.ir_len);
+    s->now.ir = s->ir;
+    s_page = page;
+    s_have++;
+    s_id = 0;
+    s_start = esp_timer_get_time();
+}
+
+static bool read_job() {   // s_job の引数を読み、絵を出す
+    const js_val pages = js_get(s_job.input, "pages");
+    svg_ttf_font_t *font = s_font ? &s->font : nullptr;
+    int64_t page = 0;
+    s_job.deck = js_type(pages) == JS_ARR;
+    if (s_job.deck) {
+        const int mark = s_deck == '9' || !s_deck ? '0' : s_deck + 1;   // 前のスライドの話がまだ残っていても、取り違えない
+        s_deck = mark;
+        if (!deck_read(s->deck, (char)mark, s_job.input, s->work, font, s->slides, kIrMaxDeck, s->text, s_job.why, s_job.n)) return false;
+        snprintf(s_job.why, s_job.n, "スライド %d ページを用意し、1 ページ目を出した。say は、返事と一緒に読み上げる。", s->deck.pages);
+        page = 1;
+    } else if (js_int(js_get(s_job.input, "page"), &page)) {
+        if (page < 1 || page > s->deck.pages) return snprintf(s_job.why, s_job.n, "そのページはない。今あるスライドは %d ページ。", s->deck.pages), false;
+        snprintf(s_job.why, s_job.n, "スライドの %d ページ目を出した。", (int)page);
+    }
+    if (page) return put(s->deck.page[page - 1], (int)page), true;
+    if (!drawing_read(s->work, s_job.input, font, s->work_ir, kIrMax, s->text, s_job.why, s_job.n)) return false;
+    put(drawing_page(s->work), 0);
+    snprintf(s_job.why + strlen(s_job.why), s_job.n - strlen(s_job.why), "絵を画面に出した。");
+    return true;
+}
+
 static void task(void *) {
     int sent = 0;
     uint32_t id = 0;
     int64_t sent_at = 0;
     for (;;) {
         if (ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(kTickMs))) {
-            uint8_t *free_ir = s->now.svg.out_buf == s->ir[0] ? s->ir[1] : s->ir[0];
-            s_job.ok = drawing_read(s->next, s_job.input, s_font ? &s->font : nullptr, free_ir, kIrMax, s->text, s_job.why, s_job.n);
+            s_job.ok = read_job();
             xSemaphoreGive(s_done);
         }
+        const int turn = s_turn.exchange(0);
+        if (turn && turn != s_page && turn <= s->deck.pages) {
+            put(s->deck.page[turn - 1], turn);
+            ESP_LOGI(TAG, "スライドの %d ページ目", turn);
+        }
         if (!linked()) { sent = 0; continue; }
-        xSemaphoreTake(s_lock, portMAX_DELAY);
         const int64_t now = esp_timer_get_time();
         const float t = (float)((now - s_start) % (3600LL * 1000000)) * 1e-6f;   // 1 時間で折り返す（float の細かさを保つ）
         if (s_have && (sent != s_have || (s_shown != id && now - sent_at > kResendUs))) {
-            id = send(IR_PKT_SCENE_FULL, s->now.svg.out_buf, s->now.svg.out_len);
+            id = send(IR_PKT_SCENE_FULL, s->now.ir, s->now.ir_len);
             send_moves(t);
             send(IR_PKT_FRAME_COMMIT, nullptr, 0);
             fflush(stdout);
             sent = s_have, sent_at = esp_timer_get_time(), s_id = id;
-            ESP_LOGI(TAG, "絵を送った（IR %u B、動き %d 個、%d ms）", (unsigned)s->now.svg.out_len, s->now.moves, (int)((sent_at - now) / 1000));
+            ESP_LOGI(TAG, "絵を送った（IR %u B、動き %d 個、%d ms）", (unsigned)s->now.ir_len, s->now.moves, (int)((sent_at - now) / 1000));
         } else if (s_have && s->now.moves) {
             send_moves(t);
             fflush(stdout);
         }
-        xSemaphoreGive(s_lock);
     }
 }
 
@@ -100,12 +138,11 @@ static void link_up(const char *line) {
     int w, h;
     if (sscanf(line, "svglink %u %d %d", &shown, &w, &h) != 3 || w <= 0 || h <= 0) return;   // 大きさを名乗らない相手には出さない
     if (!s) {
-        if (!s_lock) s_lock = xSemaphoreCreateMutex();
         if (!s_done) s_done = xSemaphoreCreateBinary();
         s = (Store *)heap_caps_calloc(1, sizeof *s, MALLOC_CAP_SPIRAM);
         // flash に書かないので、スタックは PSRAM でよい。声（コア 1）を待たせないよう、低い優先度で動かす
         // SVG の変換もここでする。use の入れ子がいちばん深いと、スタックを 22 KB 使う（主のタスクは 12 KB）
-        if (!s || !s_lock || !s_done || xTaskCreatePinnedToCoreWithCaps(task, "draw", 32768, nullptr, 2, &s_task, 0, MALLOC_CAP_SPIRAM) != pdPASS) {
+        if (!s || !s_done || xTaskCreatePinnedToCoreWithCaps(task, "draw", 32768, nullptr, 2, &s_task, 0, MALLOC_CAP_SPIRAM) != pdPASS) {
             ESP_LOGE(TAG, "絵の置き場を取れない");
             heap_caps_free(s);
             s = nullptr;
@@ -115,7 +152,7 @@ static void link_up(const char *line) {
         const void *ttf;
         esp_partition_mmap_handle_t handle;
         s_font = p && esp_partition_mmap(p, 0, p->size, ESP_PARTITION_MMAP_DATA, &ttf, &handle) == ESP_OK && svg_ttf_open(&s->font, (const uint8_t *)ttf, p->size);
-        ESP_LOGI(TAG, "絵の画面がつながった（%d×%d、PSRAM %u KB）", w, h, (unsigned)(sizeof *s / 1024));
+        ESP_LOGI(TAG, "絵の画面がつながった（%d×%d、PSRAM %u KB、残り %u KB）", w, h, (unsigned)(sizeof *s / 1024), (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024));
     }
     s_width = w, s_height = h;
     s_shown = shown;
@@ -131,22 +168,20 @@ void draw_screen(int *w, int *h) {
 DrawResult draw_show(js_val input, char *why, size_t n) {
     if (!linked()) return snprintf(why, n, "絵の画面がつながっていないので、絵は出せない。"), DRAW_NO_SCREEN;
     const int64_t t0 = esp_timer_get_time();
-    s_job = {input, why, n, false};
+    s_job = {input, why, n, false, false};
     xTaskNotifyGive(s_task);
     xSemaphoreTake(s_done, portMAX_DELAY);
     if (!s_job.ok) return DRAW_BAD;
-    ESP_LOGI(TAG, "SVG %u 字 → IR %u B（%d ms）", (unsigned)strlen(s->text), (unsigned)s->next.svg.out_len, (int)((esp_timer_get_time() - t0) / 1000));
-    xSemaphoreTake(s_lock, portMAX_DELAY);
-    s->now = s->next;
-    s_have++;
-    s_id = 0;
-    s_start = esp_timer_get_time();
-    xSemaphoreGive(s_lock);
+    ESP_LOGI(TAG, "%s: 読むのに %d ms", s_job.deck ? "スライド" : "絵", (int)((esp_timer_get_time() - t0) / 1000));
     s_pic = {s->pic, kPicMax, 0, 0, 0};
     s_shot = SHOT_WAIT;
     s_asked = 0;
     return DRAW_OK;
 }
+
+const char *draw_script() { return s && s_job.ok && s_job.deck ? s->deck.say : ""; }
+
+void draw_turn(int deck, int page) { if (deck && deck == s_deck) s_turn = page; }
 
 static void ask() {   // 写真の続きを頼む
     printf("{\"shot\":%u}\n", (unsigned)s_pic.len);
@@ -185,7 +220,7 @@ bool draw_command(const char *line) {
         return printf("{\"drawshot\":%d,\"len\":%u}\n", (int)shot, (unsigned)len), true;
     }
     if (strncmp(line, "draw ", 5) != 0) return false;
-    alignas(16) static char json[512];   // jscan の 4.7
+    EXT_RAM_BSS_ATTR alignas(16) static char json[kDrawLine];   // jscan の 4.7
     char why[160];
     snprintf(json, sizeof json, "%s", line + 5);
     const DrawResult r = draw_show(js_parse(json, strlen(json)), why, sizeof why);

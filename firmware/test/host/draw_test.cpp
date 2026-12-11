@@ -106,6 +106,33 @@ int main(int, char **argv) {
     show();
     CHECK(red(0, 500, 240) && red(1, 400, 240) && reds() == 1600);
 
+    // フォントにない記号は、形の近い字で出す
+    CHECK(read(R"({"svg":"<svg viewBox=\"0 0 800 480\"><text y=\"99\" font-size=\"40\">5−2≤3•</text></svg>"})") && strstr(s_text, ">5-2≦3・<"));
+
+    // スライド: ページごとに絵と話す文。話す文は、ページの頭に印（\f と資料の番号）を付けて 1 本につなぐ
+    static Deck k;
+    static uint8_t pool[kIrMaxDeck];
+    alignas(16) static char js[4096];
+    auto deck = [&](const std::string &json) {
+        memcpy(js, json.c_str(), json.size() + 1);
+        return deck_read(k, '3', js_parse(js, json.size()), d, s_has_font ? &s_font : nullptr, pool, sizeof pool, s_text, s_why, sizeof s_why);
+    };
+    const std::string one = R"({"svg":"<svg viewBox=\"0 0 800 480\"><rect width=\"40\" height=\"40\" fill=\"red\"/></svg>","say":"はじめ。"})";
+    const std::string two = R"({"svg":"<svg viewBox=\"0 0 800 480\"><rect id=\"b\" width=\"20\" height=\"20\" fill=\"red\"/></svg>","moves":[{"id":"b","move":"flow","seconds":2,"dx":200}],"say":"つぎ\f。"})";
+    CHECK(deck("{\"pages\":[" + one + "," + two + "]}") && k.pages == 2 && strcmp(k.say, "\f3はじめ。\f3つぎ 。") == 0);
+    for (int i = 0; i < 2; i++) {   // どのページの IR も残っている
+        d.svg.out_buf = (uint8_t *)k.page[i].ir, d.svg.out_len = k.page[i].ir_len, d.moves = k.page[i].moves;
+        memcpy(d.move, k.page[i].move, sizeof d.move);
+        show();
+        CHECK(red(1, i * 100 + 5, 5) && reds() == (i ? 400 : 1600));
+    }
+    CHECK(!deck(R"({"pages":[]})") && k.pages == 0 && s_why[0]);
+    CHECK(!deck("{\"pages\":[" + one + R"(,{"svg":"<svg></svg>","say":" "}]})") && strstr(s_why, "2 ページ目") && k.pages == 0);
+    CHECK(!deck("{\"pages\":[" + one + R"(,{"svg":"x","say":"あ"}]})") && strstr(s_why, "2 ページ目"));
+    many = one;
+    for (int i = 0; i < kPages; i++) many += "," + one;
+    CHECK(!deck("{\"pages\":[" + many + "]}") && strstr(s_why, "ページまで"));
+
     std::string lots;
     for (int i = 0; i < 1200; i++) {   // 同じ字は使い回されて小さくなるので、全部違う漢字にする
         const int c = 0x4E00 + i * 8;

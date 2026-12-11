@@ -152,22 +152,34 @@ static void player(void *) {
 }
 
 // 原文の文の音が、輪のどこから始まるかを残す（合成し始める前に呼ぶ）
-static void mark(const char *s, size_t n) {
+static void mark(const char *s, size_t n, int deck, int page) {
     const char *t = caption_trim(s, &n);
     if (!n) return;
     portENTER_CRITICAL(&s_mux);
-    s_mark[s_marks % kMarks] = {s_head, t, (uint16_t)n};
+    s_mark[s_marks % kMarks] = {s_head, t, (uint16_t)n, deck, page};
     s_marks++;
     portEXIT_CRITICAL(&s_mux);
 }
 
-bool voice_caption(char *out, size_t cap, float *frac) {
-    static constexpr int64_t kLead = SAAN_SR / 2;   // 声より 0.5 秒先に出す（ユーザー: 字幕が先に見えるほうが聞き取りやすい）
-    *frac = 0;
-    portENTER_CRITICAL(&s_mux);
+static int heard_mark(uint32_t lead, float *frac) {   // 聞こえている文の印。s_mux の中で呼ぶ
     int64_t played = (esp_timer_get_time() - s_from_at) * SAAN_SR / 1000000, sent = (int32_t)(s_sent - s_from);
     uint32_t heard = s_from + (uint32_t)(played < sent ? played : sent);   // 鳴らし始める前は、送ったところ（次の文の頭）
-    int i = caption_pick(s_mark, s_marks, kMarks, heard, (uint32_t)kLead, s_head, frac);
+    return caption_pick(s_mark, s_marks, kMarks, heard, lead, s_head, frac);
+}
+
+bool voice_page(int *deck, int *page) {
+    float frac;
+    portENTER_CRITICAL(&s_mux);
+    const int i = heard_mark(SAAN_SR / 5, &frac);   // 絵が届いて描かれる分だけ先にめくる
+    *deck = i < 0 ? 0 : s_mark[i].deck, *page = i < 0 ? 0 : s_mark[i].page;
+    portEXIT_CRITICAL(&s_mux);
+    return *page > 0;
+}
+
+bool voice_caption(char *out, size_t cap, float *frac) {
+    *frac = 0;
+    portENTER_CRITICAL(&s_mux);
+    int i = heard_mark(SAAN_SR / 2, frac);   // 声より 0.5 秒先に出す（ユーザー: 字幕が先に見えるほうが聞き取りやすい）
     size_t n = i < 0 ? 0 : s_mark[i].len < cap - 1 ? s_mark[i].len : cap - 1;
     if (n) memcpy(out, s_mark[i].text, n);   // 原文は、喋り終えて印を消すまで放さない
     out[n] = '\0';
@@ -280,9 +292,11 @@ static size_t cut_raw(const char *s, size_t n, size_t max) {
 }
 
 static void speak(const char *text) {
+    int deck = 0, page = 0;
     for (const char *r = text, *rend = text + strlen(text); r < rend && !s_stop;) {
+        if (caption_break(&r, rend, &deck, &page)) continue;
         size_t rn = cut_raw(r, caption_sentence(r, rend - r), kPiece - 1);   // 原文を文で切ってから前処理する（字幕の位置を原文で持つ）
-        mark(r, rn);
+        mark(r, rn, deck, page);
         memcpy(s_raw, r, rn), s_raw[rn] = '\0';
         r += rn;
         if (tts_text_prep(&s_ek, s_raw, s_tmp, kTmp, s_full, kFull) != 0) {

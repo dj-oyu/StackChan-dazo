@@ -7,7 +7,8 @@
 
   uv run svg_bridge.py COM9                       # 窓に出す
   uv run svg_bridge.py COM9 --to COM5             # Guition（COM5）へ中継し、窓にも出す
-  uv run svg_bridge.py COM9 --draw x.json         # つながったら robot_draw の引数を送って試す（1 行にして 500 バイトまで）
+  uv run svg_bridge.py COM9 --draw x.json         # つながったら robot_draw の引数を送って試す（1 行にして 16000 バイトまで）
+  uv run svg_bridge.py COM9 --draw slides_example.json   # 同じく robot_slides の引数。読み上げに合わせてめくる
   uv run svg_bridge.py COM9 --draw x.json --look y.jpg   # 本体に画面の写真も取らせ、通った写真を保存する
   uv run svg_bridge.py COM9 --shot x.png --seconds 8   # 窓を出さず、8 秒後の絵を保存して終わる
 
@@ -58,8 +59,8 @@ class Bridge:
         self.chan = open_port(args.port)
         self.gui = open_port(args.to) if args.to else None
         self.draw = json.dumps(json.loads(pathlib.Path(args.draw).read_text(encoding="utf-8")), ensure_ascii=False, separators=(",", ":")) if args.draw else None
-        if self.draw and len(self.draw.encode()) > 500:
-            sys.exit("--draw の中身が長すぎる（500 バイトまで）")
+        if self.draw and len(self.draw.encode()) > 16000:
+            sys.exit("--draw の中身が長すぎる（16000 バイトまで）")
         self.scene = self.shown = 0
         self.size = (W, H)   # 画面の大きさ。中継のときは Guition が名乗ったもの
         self.linked = False
@@ -179,10 +180,12 @@ class Bridge:
 
     def send_draw(self):
         data, self.draw = f"draw {self.draw}\n".encode(), None
-        with self.sending:   # 本体が受けた字をためる所は 256 バイトなので、小分けにして送る
-            for i in range(0, len(data), 64):
-                self.chan.write(data[i:i + 64])
+        with self.sending:   # 本体が受けた字をためる所は 1024 バイトなので、小分けにして送る
+            for i in range(0, len(data), 512):
+                self.chan.write(data[i:i + 512])
                 time.sleep(0.1)
+        if b'"pages"' in data:   # スライドなら、話す文を読み上げさせて、めくるところを見る
+            threading.Timer(2, lambda: self.chan.write(b"say slides\n")).start()
         threading.Timer(0.5, self.poll_look).start()
 
     def image(self):

@@ -134,7 +134,7 @@ int main() {
             chat_screen(&c, 1024, 600);   // 途中で画面がつながったら、画面のことを書いた新しい会話にする
             chat_begin(&c, "y", false);
             std::string r = request(c);
-            CHECK(has(r, "\"name\":\"robot_draw\"") && has(r, "横 1024、縦 600 ピクセル") && !has(r, "800") && count(r, "\"role\"") == 1);
+            CHECK(has(r, "\"name\":\"robot_slides\"") && has(r, "\"name\":\"robot_draw\"") && has(r, "横 1024、縦 600 ピクセル") && !has(r, "800") && count(r, "\"role\"") == 1);
             chat_screen(&c, 0, 0);        // 外れても、つなぎ直しても、会話は続く
             chat_begin(&c, "z", false);
             chat_screen(&c, 1024, 600);

@@ -399,7 +399,7 @@ static void console_line(char *line) {
         e.kind = SC_EV_NOTICE;
         int32_t queued = mode_world()->queue;
         apply(&e);
-        printf("{\"say\":\"%s\"}\n", mode_world()->queue > queued && voice_push(line + 4) ? "ok" : "busy"), fflush(stdout);
+        printf("{\"say\":\"%s\"}\n", mode_world()->queue > queued && voice_push(strcmp(line + 4, "slides") ? line + 4 : draw_script()) ? "ok" : "busy"), fflush(stdout);
         return;
     }
 #endif
@@ -478,7 +478,7 @@ extern "C" void app_main(void) {
     uc.rx_buffer_size = 1024;   // 絵の写真の 1 行（500 字まで）が、読む前にあふれないように
     usb_serial_jtag_driver_install(&uc);
 #endif
-    brain_init({apply, motion_name, robot_play, draw_show, draw_shot, draw_screen, show_reply, voice_push});
+    brain_init({apply, motion_name, robot_play, draw_show, draw_script, draw_shot, draw_screen, show_reply, voice_push});
     if (configured) {
         net_tg_start();
         net_start(&cfg, post_async);
@@ -490,7 +490,7 @@ extern "C" void app_main(void) {
     printf("SC_READY\n");
     fflush(stdout);
 
-    static char line[512];
+    EXT_RAM_BSS_ATTR static char line[16 * 1024];   // 絵を手で試す行（draw …）が入る長さ
     size_t n = 0;
     int64_t last_tick = esp_timer_get_time();
     for (;;) {
@@ -535,6 +535,8 @@ extern "C" void app_main(void) {
         draw_tick();
 #if !CONFIG_SC_BOARD_QEMU
         speak_tick();
+        int deck, page;
+        if (voice_page(&deck, &page)) draw_turn(deck, page);   // スライドは、話に合わせてめくる
 #endif
         for (size_t got = 0; got < sizeof line; got++) {   // 1 周は顔の 1 枚より長くかかるので、届いている分は続けて読む
             uint8_t c;
@@ -546,7 +548,7 @@ extern "C" void app_main(void) {
             s_next_draw = esp_timer_get_time() + 1000 * 1000;
 #endif
             bool secret = n >= 4 && memcmp(line, "cfg ", 4) == 0 && c != '\n' && c != '\r';   // 設定の値は見せない
-            const bool link = n >= 3 && memcmp(line, "svg", 3) == 0 && c != '\n';   // 隣の画面からの行は長いので、見せ返さない
+            const bool link = n >= 3 && (memcmp(line, "svg", 3) == 0 || memcmp(line, "dra", 3) == 0) && c != '\n';   // 絵の行は長いので、見せ返さない
             if (!secret && !link) putchar(c == '\r' ? '\n' : (char)c);   // 打った字を見せる
             if (c == '\n' || c == '\r') {
                 line[n] = '\0';

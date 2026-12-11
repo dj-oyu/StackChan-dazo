@@ -15,7 +15,7 @@
 extern "C" {
 #endif
 
-typedef enum { CHAT_UNKNOWN, CHAT_MOTION, CHAT_OUTFIT, CHAT_DRAW } ChatTool;   // 知らない名前 / robot_motion / robot_outfit / robot_draw
+typedef enum { CHAT_UNKNOWN, CHAT_MOTION, CHAT_OUTFIT, CHAT_DRAW } ChatTool;   // 知らない名前 / robot_motion / robot_outfit / robot_draw か robot_slides（引数で分かる）
 typedef struct {
     char id[64];
     ChatTool tool;
@@ -44,7 +44,7 @@ typedef struct {   // chat_init が全部を埋める
 // 置き場（buf, cap）と、返事の文の置き場（text, text_cap）は呼ぶ側が持つ。
 // buf は 16 バイトに揃え、cap は 16 の倍数にする（jscan の 4.7）
 void chat_init(Chat *c, const char *(*motion_name)(int), const char *model, char *buf, size_t cap, char *text, size_t text_cap);
-// 絵を出す画面の大きさ（なければ 0）。chat_begin の前に呼ぶ。つながっている画面があるときだけ、頭に画面の話と robot_draw を書く
+// 絵を出す画面の大きさ（なければ 0）。chat_begin の前に呼ぶ。つながっている画面があるときだけ、頭に画面の話と、絵の道具 2 つを書く
 void chat_screen(Chat *c, int w, int h);
 // ターンを始める。fresh か、履歴が（頭を除いた）置き場の半分を超えたか、頭に書いていない画面がつながっていたら、前の会話を全部忘れる
 void chat_begin(Chat *c, const char *user, bool fresh);
