@@ -50,6 +50,16 @@ jscan="$next/components/jscan"
    "$here/chat_test.cpp" "$out/zc_json.o" "$out/cjson.o" "$out/c_jscan.o" "$out/c_jscan_cls.o" -o "$out/chat_test.exe" && "$out/chat_test.exe") >"$log/chat.txt" 2>&1 &
 pids+=("$!:chat")
 
+# 絵の道具（components/draw）: SVG と動きの表を読み、next/svg の描く側で本当に描いて、画素で確かめる
+svg="$next/svg"; draw="$next/components/draw"
+[ -f "$svg/interpreter/interpreter.c" ] || { echo "SVG の変換がない。firmware で python fetch_repos.py next/svg を実行する"; exit 1; }
+vinc="-I$svg/interpreter -I$svg/protocol -I$svg/renderer"
+(for c in interpreter/interpreter interpreter/svg_ttf_provider protocol/ir_framing renderer/renderer renderer/renderer_pie; do zig cc -std=c11 -O1 $vinc -c "$svg/$c.c" -o "$out/v_$(basename "$c").o" || exit 1; done &&
+ for c in jscan jscan_cls; do zig cc -std=c11 -O1 -I"$jscan/include" -c "$jscan/$c.c" -o "$out/v_$c.o" || exit 1; done &&
+ zig c++ -std=c++17 -O1 -g -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-trap=undefined $vinc -I"$draw" -I"$jscan/include" \
+   "$draw/drawing.cpp" "$here/draw_test.cpp" "$out"/v_*.o -o "$out/draw_test.exe" && "$out/draw_test.exe" "$next/font/jp_sans.ttf") >"$log/draw.txt" 2>&1 &
+pids+=("$!:draw")
+
 # JSON の読み書き（jscan）。素直な構文解析と cJSON を答え合わせの相手にする（docs/jscan-spec.md の 8 章）
 (zig cc -O1 -I"$cjson" -c "$cjson/cJSON.c" -o "$out/j_cjson.o" &&
  for c in jscan jscan_cls; do zig cc -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-trap=undefined -I"$jscan/include" -c "$jscan/$c.c" -o "$out/j_$c.o" || exit 1; done &&

@@ -37,6 +37,7 @@
 #else
 #include "brain/brain.h"
 #include "dict.h"
+#include "draw.h"
 #include "net/net.h"
 #if !CONFIG_SC_BOARD_MOSAICO
 #include "driver/usb_serial_jtag.h"
@@ -385,6 +386,7 @@ static void console_line(char *line) {
     if (strcmp(line, "jscan") == 0) { jscan_probe_start(); return; }   // PIE の分類を試す（docs/jscan-spec.md の 8 章）
 #endif
 #if !CONFIG_SC_BOARD_QEMU
+    if (draw_command(line)) return;
     if (strncmp(line, "cfg ", 4) == 0) {   // 設定を書く: cfg <key> <value>（next/provision.ps1 が送る）
         char *key = line + 4, *value = strchr(key, ' ');
         if (value) *value++ = '\0';
@@ -473,9 +475,10 @@ extern "C" void app_main(void) {
 #else
 #if !CONFIG_SC_BOARD_MOSAICO   // ESP-Mosaico のコンソールは devices_init が用意する（USB の CDC）
     usb_serial_jtag_driver_config_t uc = USB_SERIAL_JTAG_DRIVER_CONFIG_DEFAULT();
+    uc.rx_buffer_size = 1024;   // 絵の写真の 1 行（500 字まで）が、読む前にあふれないように
     usb_serial_jtag_driver_install(&uc);
 #endif
-    brain_init({apply, motion_name, robot_play, show_reply, voice_push});
+    brain_init({apply, motion_name, robot_play, draw_show, draw_shot, show_reply, voice_push});
     if (configured) {
         net_tg_start();
         net_start(&cfg, post_async);
@@ -533,22 +536,25 @@ extern "C" void app_main(void) {
 #if !CONFIG_SC_BOARD_QEMU
         speak_tick();
 #endif
-        uint8_t c;
-        mu_unlock();
-        const int got = read_byte(&c);
-        mu_lock(-1);
-        if (got != 1) continue;
+        for (size_t got = 0; got < sizeof line; got++) {   // 1 周は顔の 1 枚より長くかかるので、届いている分は続けて読む
+            uint8_t c;
+            mu_unlock();
+            const int ok = read_byte(&c);
+            mu_lock(-1);
+            if (ok != 1) break;
 #if CONFIG_SC_BOARD_QEMU   // 仮想液晶は 1 枚に約 350 ms かかる。イベントを待たせないように、1 秒届かなければ描く
-        s_next_draw = esp_timer_get_time() + 1000 * 1000;
+            s_next_draw = esp_timer_get_time() + 1000 * 1000;
 #endif
-        bool secret = n >= 4 && memcmp(line, "cfg ", 4) == 0 && c != '\n' && c != '\r';   // 設定の値は見せない
-        if (!secret) putchar(c == '\r' ? '\n' : (char)c);   // 打った字を見せる
-        if (c == '\n' || c == '\r') {
-            line[n] = '\0';
-            console_line(line);
-            n = 0;
-        } else if (n + 1 < sizeof line) {
-            line[n++] = (char)c;
+            bool secret = n >= 4 && memcmp(line, "cfg ", 4) == 0 && c != '\n' && c != '\r';   // 設定の値は見せない
+            const bool link = n >= 3 && memcmp(line, "svg", 3) == 0 && c != '\n';   // 隣の画面からの行は長いので、見せ返さない
+            if (!secret && !link) putchar(c == '\r' ? '\n' : (char)c);   // 打った字を見せる
+            if (c == '\n' || c == '\r') {
+                line[n] = '\0';
+                console_line(line);
+                n = 0;
+            } else if (n + 1 < sizeof line) {
+                line[n++] = (char)c;
+            }
         }
     }
 }

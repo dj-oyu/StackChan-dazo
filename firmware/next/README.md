@@ -22,6 +22,7 @@ QEMU（ESP32-S3）と実機（M5Stack CoreS3 + StackChan の胴体）で動き�
 | `main/net/` | 実機の通信。Wi-Fi と設定（`net.cpp`）、ブラウザのページと映像（`web.cpp`）、Telegram の写真（`tg.cpp`）、Tailscale（`tailnet.cpp`） |
 | `main/brain/` | エージェント。`brain.cpp` が今の状態を見て通信とツールを進める。Claude とやりとりする JSON を作って読むのは `components/zclaw/zc_json.c`（PC で試せる） |
 | `components/zclaw/` | zclaw（`next/zclaw/`。下の「実機で動かす」で取る）の通信・Telegram・回数制限を使う口と、会話の組み立て（`zc_json.c`）。記憶と定期実行の道具もビルドに入っているが、まだ呼ばない（[docs/zclaw-boundary.md](../docs/zclaw-boundary.md) の段 2） |
+| `components/draw/` | 絵の道具 `robot_draw`。SVG と動きの表を読む `drawing.cpp`（PC で試せる）と、隣の画面に送る `draw.cpp`。下の「絵を出す」 |
 | `main/voice/` | 声。読み上げ `tts.cpp`、文字起こし `stt.cpp` `listen.cpp`、Realtime `realtime.cpp` `rt.cpp`（CoreS3 だけ）。ウェイクワード（`voice_wakenet`）は空の実装で、`voice.cpp` が `dev: wakenet=<値>` をログに出すだけ。QEMU は `voice.cpp` の空の実装 |
 | `main/robot/` | `motion.cpp` が顔と首の動きを決め、`robot.cpp` が持ち主に合わせて両方に伝える（下の「動きを足す」）。人の追跡とビートは、まだ `dev: tracker=<値>` `dev: beat=<値>` をログに出すだけ。LED にはドライバーがなく、持ち主だけが決まる |
 
@@ -47,7 +48,7 @@ QEMU（ESP32-S3）と実機（M5Stack CoreS3 + StackChan の胴体）で動き�
 ## 実機で動かす
 
 ```powershell
-python firmware/fetch_repos.py next/zclaw next/skk next/skk_prep
+python firmware/fetch_repos.py next/zclaw next/skk next/skk_prep next/svg
 ```
 
 ```powershell
@@ -58,7 +59,7 @@ pwsh -File firmware/next/flash.ps1 -Port COM9
 pwsh -File firmware/next/provision.ps1 -Port COM9
 ```
 
-1 つ目で、zclaw（`patches/zclaw.patch` を当てる）、辞書引きのコード、辞書を作る道具を取ります（最初の 1 回だけ）。辞書は別に入れます（下の「かな漢字変換」）。2 つ目でビルドして書き込み、3 つ目で設定（Wi-Fi・Telegram・Claude の API キー・Tailscale）を入れます。設定を入れ終わると再起動します。設定は自分で打ちます。空のまま Enter を押した項目は変わりません。Wi-Fi は、元のファームの設定が残っていればそれを使います。
+1 つ目で、zclaw（`patches/zclaw.patch` を当てる）、辞書引きのコード、辞書を作る道具、SVG の変換（`next/svg`）を取ります（最初の 1 回だけ）。辞書は別に入れます（下の「かな漢字変換」）。2 つ目でビルドして書き込み、3 つ目で設定（Wi-Fi・Telegram・Claude の API キー・Tailscale）を入れます。設定を入れ終わると再起動します。設定は自分で打ちます。空のまま Enter を押した項目は変わりません。Wi-Fi は、元のファームの設定が残っていればそれを使います。
 値は本体の NVS に暗号化せずに入ります。
 
 ブラウザで `http://<本体の IP>/` を開くと、映像を見たり、首を動かしたり、見張り（セントリーモード）を始めたりできます。見張りの間は、本体の画面にこの URL の QR コードが出ます。
@@ -73,9 +74,22 @@ pwsh -File firmware/next/provision.ps1 -Port COM9
 - **代わりのモデルを使う設定（`fallbacks: "default"`、ベータ版）を入れている。** Claude が安全上の理由で断ったときは、API が別のモデルに答えさせることがある
 - 料金（100 万トークンあたり）は、入力 $4、出力 $20（2026-12 に確かめた値）。考えた分も出力に数える。代わりのモデルの料金は違うことがある。前の会話も毎回送るので、会話が長くなるほど入力が増える。会話の記録が 24 件以上たまったら、次に話しかけたときに全部忘れる（仕様の `MAX_HISTORY`。1 往復で 2 件、ツールを 1 回使うとさらに 2 件）
 - 送る回数の上限は、1 時間に 100 回、1 日に 1,000 回（`next/zclaw/main/config.h` の `RATELIMIT_*`）。ツールを使うと、1 回の頼みごとで 2 回以上送る。**これは料金の上限ではない。** 料金の上限は Claude Console で決める
-- 使えるツールは `robot_motion`（動き）と `robot_outfit`（着替え）だけ。写真・記憶・予定のツールは、まだつないでいない
+- 使えるツールは `robot_motion`（動き）、`robot_outfit`（着替え）、`robot_draw`（隣の画面に絵を出す。下の「絵を出す」）だけ。写真・記憶・予定のツールは、まだつないでいない
 - 本体で頼むときは、ホームで顔をタップして入力欄を出し、入力欄をタップするとキーボードが開く（下の「入力欄とキーボード」）。「確定」で送る（API キーが入っていれば料金がかかる）。返事と、失敗したときの理由は、下の吹き出しに出る（下の「返事の吹き出し」）。UART にも `{"reply":"…"}` と出す。漢字にするには、辞書を入れる（下の「かな漢字変換」）
 - 通信が失敗したときは、2 秒後と 4 秒後に送り直す。Telegram を受けている間も返事を送れるように、zclaw の `http_gate`（通信を 1 つずつにする鍵）は使わない
+
+### 絵を出す
+
+Claude が書いた SVG を、本体で中間の形（IR）に変えて、隣の画面に送る。動く部品（回る・揺れる・往復・流れる・点滅）の位置は本体が計算して送り続ける。変換と描く側は [esp32-dual-svg-renderer](https://github.com/dj-oyu/esp32-dual-svg-renderer)。
+いまの送り先は USB の口で、PC が中継する。**`svg_bridge.py` が動いていないときは、Claude に「画面がつながっていない」と返し、絵は出ない。**
+
+```powershell
+uv run firmware/next/svg_bridge.py COM9
+```
+
+PC の窓に絵が出る。`--to <Guition の COM>` で Guition へも送る。Claude を使わずに試すときは `--draw <robot_draw の引数の JSON>`。
+
+細かい絵では、Claude が `look` を付けて、画面に出た絵の写真を自分で見て直す。写真は隣の画面が撮った JPEG（Guition の P4 の回路で作る）で、StackChan が `{"shot":…}` で少しずつ取り寄せ、ツールの結果に付ける。会話の履歴に残るので、写真のある会話は早めに忘れる。手で試すときは `--draw` に `--look <保存先.jpg>` を足す。
 
 ### Tailscale
 

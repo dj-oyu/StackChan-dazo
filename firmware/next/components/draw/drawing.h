@@ -1,0 +1,37 @@
+// robot_draw の引数 → IR と動きの表。ESP-IDF に依存しない（PC のテスト test/host/draw_test.cpp）
+#pragma once
+#include <stddef.h>
+#include <stdint.h>
+#include "interpreter.h"
+#include "jscan.h"
+#include "svg_ttf_provider.h"
+
+enum MoveKind { MOVE_SPIN, MOVE_SWING, MOVE_SLIDE, MOVE_FLOW, MOVE_BLINK, MOVE_KINDS };   // 名前は zc_json.c の DRAW_SCHEMA と同じ
+struct DrawMove {
+    MoveKind kind;
+    uint16_t node;
+    float seconds, cx, cy, degrees, dx, dy;
+    float base[6];   // 動かす前の行列（a b c d tx ty）。上書きの行列はこれに取って代わるので、掛けてから送る
+};
+constexpr int kMoves = 16;
+constexpr size_t kSvgMax = 32 * 1024;
+
+struct Drawing {
+    svg_interpreter_ctx_t svg;   // out_buf, out_len が IR
+    DrawMove move[kMoves];
+    int moves;
+};
+
+// font は <text> の字形（なければ nullptr で、文字は出ない）。text（kSvgMax バイト）は SVG を展開する場所。だめなら false で、why に理由（Claude に返す文）。true のときは why に、出ないものの注意（なければ ""）
+bool drawing_read(Drawing &d, js_val input, svg_ttf_font_t *font, uint8_t *ir, size_t ir_cap, char *text, char *why, size_t n);
+ir_matrix2d_t drawing_at(const DrawMove &m, float t);   // 始めてから t 秒の行列
+
+// 画面の写真（JPEG を base64 にした文字）。相手は少しずつ送るので、続きを順に集める
+struct DrawPicture {
+    char *text;        // 置き場（cap バイト。最後の 1 バイトは NUL）
+    size_t cap, len;   // len は、集まった字数
+    size_t total;
+    uint32_t crc;      // 全部の crc32
+};
+enum PictureStep { PICTURE_SKIP, PICTURE_MORE, PICTURE_DONE, PICTURE_NONE };   // 使えない行（len の所から、また頼む）/ 続きを頼む / そろった / 撮れないか、大きすぎる
+PictureStep picture_take(DrawPicture &p, const char *line);   // line は「svgshot <何文字目から> <全部の長さ> <全部の crc32> <文字>」

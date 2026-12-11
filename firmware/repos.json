@@ -71,6 +71,11 @@
         "patch": "patches/esp-mosaico-bsp.patch"
     },
     {
+        "url": "https://github.com/dj-oyu/esp32-dual-svg-renderer.git",
+        "path": "next/svg",
+        "branch": "fc4cfd48f0da6d463bbc11b38dffc6cf82ca0751"
+    },
+    {
         "url": "https://github.com/DaveGamble/cJSON.git",
         "path": "test/cjson",
         "branch": "v1.7.19"

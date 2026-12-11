@@ -2,12 +2,15 @@
 // 状態を進めるのは仕様（sc_core）。ここは、今の状態で次に起きることを調べ、イベントにして渡すだけ。
 // 通信は別のタスクでし、ほかは主のタスクだけが呼ぶ
 #pragma once
+#include "draw.h"
 #include "sc_core.h"
 
 struct BrainPorts {
     void (*post)(const sc_event_t *e);      // イベントをすぐ反映する（戻ったときには状態が進んでいる）
     const char *(*motion_name)(int i);      // 頼める動きの名前。なければ nullptr
     void (*play)(int i);                    // その動きをする
+    DrawResult (*draw)(js_val input, char *why, size_t n);   // 絵を隣の画面に出す（components/draw）
+    DrawShot (*shot)(const char **jpeg, size_t *n);          // 出した絵の、画面の写真（同上）
     void (*show)(const char *text);         // 本体への返事を画面に出す
     bool (*say)(const char *text);          // 読み上げる文を積む（返事を、仕様の queue が 1 つ増えたときだけ渡す）
 };

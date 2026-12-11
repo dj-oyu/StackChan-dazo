@@ -77,7 +77,7 @@ typedef enum { SC_SRC_REMOTE, SC_SRC_TOOL, SC_SRC_STATUS, SC_SRC_TRACKER, SC_SRC
 
 typedef enum { SC_FROM_TELEGRAM, SC_FROM_CRON, SC_FROM_VOICE, SC_FROM_DEVICE } sc_source_t;
 typedef enum { SC_MSG_CHAT, SC_MSG_STOP, SC_MSG_RESUME } sc_tg_msg_t;
-typedef enum { SC_K_MOTION, SC_K_PHOTO, SC_K_CRONSET, SC_K_WEAR_BARE, SC_K_WEAR_HACKER } sc_tool_kind_t;
+typedef enum { SC_K_MOTION, SC_K_PHOTO, SC_K_CRONSET, SC_K_WEAR_BARE, SC_K_WEAR_HACKER, SC_K_DRAW } sc_tool_kind_t;
 // SC_TOK は「受け付けて始めた」。効いたかどうかは確かめない。ほかは、実行していない
 typedef enum { SC_TOK, SC_TBADARGS, SC_TUNKNOWN, SC_TDENIED, SC_TBUSY } sc_tool_outcome_t;
 typedef enum { SC_R_TEXT, SC_R_TOOLS, SC_R_TRUNCATED, SC_R_ERR_RETRYABLE, SC_R_ERR_FATAL, SC_R_ERR_PARSE, SC_R_RATE_LIMITED, SC_R_PAUSED } sc_llm_kind_t;

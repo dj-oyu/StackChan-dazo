@@ -1,0 +1,221 @@
+#!/usr/bin/env python3
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["pyserial>=3.5", "pillow>=10", "numpy>=1.26"]
+# ///
+"""StackChan が送る絵（components/draw）を、PC の窓に出す。UART のケーブルの代わりに、Guition へ中継もする。
+
+  uv run svg_bridge.py COM9                       # 窓に出す
+  uv run svg_bridge.py COM9 --to COM5             # Guition（COM5）へ中継し、窓にも出す
+  uv run svg_bridge.py COM9 --draw x.json         # つながったら robot_draw の引数を送って試す（1 行にして 500 バイトまで）
+  uv run svg_bridge.py COM9 --draw x.json --look y.jpg   # 本体に画面の写真も取らせ、通った写真を保存する
+  uv run svg_bridge.py COM9 --shot x.png --seconds 8   # 窓を出さず、8 秒後の絵を保存して終わる
+
+描くのは next/svg の renderer（Guition と同じコード）を zig でビルドしたもの。1 行 1 パケットの形は components/draw/include/draw.h。
+"""
+import argparse, base64, ctypes, io, json, pathlib, re, struct, subprocess, sys, threading, time, zlib
+import numpy as np
+import serial
+from PIL import Image
+
+HERE = pathlib.Path(__file__).resolve().parent
+W, H = 800, 480
+SCENE, XFORM, COMMIT = 1, 2, 4
+SHIM = """
+#include "renderer.h"
+static svg_renderer_ctx_t r; static uint16_t fb[800 * 480]; static uint8_t a[IR_MAX_BUFFER_BYTES], b[IR_MAX_BUFFER_BYTES];
+__declspec(dllexport) void start(void) { svg_renderer_init(&r, fb, 800, 480); svg_renderer_attach_ir_buffers(&r, a, b, sizeof a); svg_renderer_set_antialias(&r, true); }
+__declspec(dllexport) int apply(const uint8_t *p, size_t n) { return svg_renderer_apply_packet(&r, p, n); }
+__declspec(dllexport) const uint16_t *draw(void) { svg_renderer_render_active(&r, 0); return fb; }
+"""
+
+
+def renderer():
+    out = HERE / "svg" / "build"
+    out.mkdir(exist_ok=True)
+    (out / "shim.c").write_text(SHIM)
+    v = HERE / "svg"
+    dll = out / "svg_view.dll"
+    subprocess.run(["zig", "cc", "-shared", "-O2", f"-I{v/'renderer'}", f"-I{v/'protocol'}", str(out / "shim.c"),
+                    str(v / "renderer/renderer.c"), str(v / "renderer/renderer_pie.c"), str(v / "protocol/ir_framing.c"), "-o", str(dll)], check=True)
+    lib = ctypes.CDLL(str(dll))
+    lib.apply.argtypes = [ctypes.c_char_p, ctypes.c_size_t]
+    lib.draw.restype = ctypes.POINTER(ctypes.c_uint16)
+    lib.start()
+    return lib
+
+
+def open_port(name):   # DTR と RTS を動かすと ESP32 が再起動するので、下げたまま開く
+    s = serial.Serial(None, 115200, timeout=0.2, write_timeout=2)
+    s.port, s.dtr, s.rts = name, False, False
+    s.open()
+    return s
+
+
+class Bridge:
+    def __init__(self, args):
+        self.lib, self.lock, self.sending = renderer(), threading.Lock(), threading.Lock()
+        self.chan = open_port(args.port)
+        self.gui = open_port(args.to) if args.to else None
+        self.draw = json.dumps(json.loads(pathlib.Path(args.draw).read_text(encoding="utf-8")), ensure_ascii=False, separators=(",", ":")) if args.draw else None
+        if self.draw and len(self.draw.encode()) > 500:
+            sys.exit("--draw の中身が長すぎる（500 バイトまで）")
+        self.scene = self.shown = 0
+        self.linked = False
+        self.look, self.photo, self.parts = args.look, "", {}
+        self.good = self.bad = self.moves = 0
+        self.t0 = time.time()
+        threading.Thread(target=self.from_chan, daemon=True).start()
+        if self.gui:
+            threading.Thread(target=self.from_gui, daemon=True).start()
+        else:
+            threading.Thread(target=self.beat, daemon=True).start()
+
+    def say(self, *a):
+        print(f"[{time.time() - self.t0:6.1f} 秒]", *a, flush=True)
+
+    def link(self, shown):
+        with self.sending:
+            self.chan.write(f"svglink {shown}\n".encode())
+        if self.draw and not self.linked:
+            threading.Timer(1, self.send_draw).start()   # 本体が「つながった」と分かってから送る
+        self.linked = True
+
+    def poll_look(self):   # 本体は、聞かれるたびに少しずつ進む
+        if not self.look:
+            return
+        with self.sending:
+            self.chan.write(b"drawshot\n")
+        threading.Timer(0.5, self.poll_look).start()
+
+    def part(self, line):   # 画面の写真の一部を StackChan へ
+        with self.sending:
+            self.chan.write(f"{line}\n".encode())
+        _, at, total, crc, text = line.split(" ")
+        self.parts[int(at)] = text
+        whole = "".join(self.parts[k] for k in sorted(self.parts)) if int(at) + len(text) == int(total) else ""
+        if whole and zlib.crc32(whole.encode()) == int(crc):
+            self.say(f"画面の写真が通った（{total} 字）")
+            if self.look:
+                pathlib.Path(self.look).write_bytes(base64.b64decode(whole))
+                self.look = None
+
+    def shot(self, at):   # 中継しないときの写真は、PC の窓の絵
+        if at == 0:
+            jpeg = io.BytesIO()
+            self.image().save(jpeg, "JPEG", quality=60)
+            self.photo = base64.b64encode(jpeg.getvalue()).decode()
+        self.part(f"svgshot {at} {len(self.photo)} {zlib.crc32(self.photo.encode())} {self.photo[at:at + 440]}")
+
+    def beat(self):   # 中継しないときは、PC の窓が相手の代わり
+        while True:
+            self.link(self.shown)
+            time.sleep(1)
+
+    def from_gui(self):   # Guition が映している絵の番号を、StackChan へ返す
+        was = None
+        for line in self.lines(self.gui):
+            if m := re.search(r"svglink (\d+)", line):
+                self.link(int(m[1]))
+                if m[1] != was:
+                    self.say(f"Guition が映している絵: {m[1]}")
+                was = m[1]
+            elif m := re.search(r"svgshot \d+ \d+ \d+ \S*$", line):
+                self.part(m[0])
+            elif "svg" in line:
+                self.say("Guition:", line)
+
+    @staticmethod
+    def lines(port):
+        buf = b""
+        while True:
+            buf += port.read(max(1, port.in_waiting))
+            *whole, buf = buf.split(b"\n")
+            for ln in whole:
+                yield ln.decode("utf-8", "replace").strip()
+
+    def from_chan(self):
+        for line in self.lines(self.chan):
+            m = re.search(r'\{"svg":"([A-Za-z0-9+/=]*)"\}', line)
+            if m2 := re.search(r'\{"shot":(\d+)\}', line):
+                at = int(m2[1])
+                if at == 0:
+                    self.parts = {}
+                if self.gui:
+                    self.gui.write(f'{{"shot":{at}}}\n'.encode())
+                else:
+                    self.shot(at)
+                continue
+            if not m:
+                if "draw" in line and "svglink" not in line:
+                    self.say("StackChan:", line)
+                continue
+            try:
+                pkt = base64.b64decode(m[1], validate=True)
+                with self.lock:
+                    ok = self.lib.apply(pkt, len(pkt))
+            except ValueError:
+                ok = False
+            if not ok:
+                self.bad += 1
+                self.say("壊れたパケットを捨てた")
+                continue
+            self.good += 1
+            if self.gui:
+                try:
+                    self.gui.write(f'{{"svg":"{m[1]}"}}\n'.encode())
+                except serial.SerialTimeoutException:
+                    self.say("Guition が受け取らない。Guition で Drawing の画面を開く")
+            kind, (crc,) = pkt[5], struct.unpack_from("<I", pkt, 12)
+            if kind == SCENE:
+                self.scene = crc
+                self.say(f"絵が届いた: 番号 {crc}、{len(pkt)} バイト")
+            elif kind == COMMIT:
+                self.shown = self.scene
+            elif kind == XFORM:
+                self.moves += 1
+
+    def send_draw(self):
+        data, self.draw = f"draw {self.draw}\n".encode(), None
+        with self.sending:   # 本体が受けた字をためる所は 256 バイトなので、小分けにして送る
+            for i in range(0, len(data), 64):
+                self.chan.write(data[i:i + 64])
+                time.sleep(0.1)
+        threading.Timer(0.5, self.poll_look).start()
+
+    def image(self):
+        with self.lock:
+            px = np.ctypeslib.as_array(self.lib.draw(), (H, W)).copy().astype(np.uint32)
+        r, g, b = px >> 11, px >> 5 & 63, px & 31
+        return Image.fromarray(np.dstack([r * 255 // 31, g * 255 // 63, b * 255 // 31]).astype(np.uint8))
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("port"), ap.add_argument("--to"), ap.add_argument("--draw"), ap.add_argument("--shot"), ap.add_argument("--look")
+    ap.add_argument("--seconds", type=float, default=8)
+    args = ap.parse_args()
+    sys.stdout.reconfigure(encoding="utf-8")
+    br = Bridge(args)
+    if args.shot:
+        time.sleep(args.seconds)
+        br.image().save(args.shot)
+        br.say(f"保存した: {args.shot}（受けた {br.good}、うち動き {br.moves}、壊れた {br.bad}）")
+        return
+    import tkinter
+    from PIL import ImageTk
+    win = tkinter.Tk()
+    win.title("StackChan の絵")
+    label = tkinter.Label(win, bd=0)
+    label.pack()
+
+    def tick():
+        label.img = ImageTk.PhotoImage(br.image())
+        label.configure(image=label.img)
+        win.after(50, tick)
+    tick()
+    win.mainloop()
+
+
+if __name__ == "__main__":
+    main()

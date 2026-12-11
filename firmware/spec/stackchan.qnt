@@ -47,7 +47,7 @@ module stackchan {
   // エージェント
   type Source = FromTelegram | FromCron | FromVoice | FromDevice   // FromDevice: 本体で打った頼みごと（返事は画面に出す）
   type TgMsg = Chat | CmdStop | CmdResume
-  type ToolKind = Motion | Photo | CronSet | WearBare | WearHacker
+  type ToolKind = Motion | Photo | CronSet | WearBare | WearHacker | Draw
   // TOk は「受け付けて始めた」。効いたかどうかは確かめない。ほかは、実行していない
   type ToolOutcome = TOk | TBadArgs | TUnknown | TDenied | TBusy
   type Call = { id: int, kind: ToolKind }
@@ -592,6 +592,7 @@ module stackchan {
       | CronSet => { ...w, cronCount: w.cronCount + 1 }
       | WearBare => { ...w, outfit: Bare }
       | WearHacker => { ...w, outfit: Hacker }
+      | Draw => w   // 絵は、ほかの画面（Guition）に出す
     }
 
   pure def logExec(w: World, c: Call, o: ToolOutcome, src: Source): World =
@@ -848,7 +849,7 @@ module stackchan {
   action finish = all { canFinish(w), moveTo(fFinish(w), { ...EV0, name: "finish" }) }
 
   // ---------- シミュレーターの 1 歩（どれか 1 つ） ----------
-  pure val KINDS = Set(Motion, Photo, CronSet, WearBare, WearHacker)
+  pure val KINDS = Set(Motion, Photo, CronSet, WearBare, WearHacker, Draw)
   pure val RAN = Set(TOk, TBadArgs, TUnknown)
 
   // 引数を選ぶ値（nondet）は、使う動作ごとの塊に分ける。1 つの塊に全部まとめると、

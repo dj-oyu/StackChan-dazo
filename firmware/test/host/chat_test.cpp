@@ -127,6 +127,16 @@ int main() {
             chat_begin(&c, "x", true);
             CHECK(accept(c, 200, tool("robot_motion", in).c_str()) == SC_R_TOOLS && c.call[0].tool == CHAT_MOTION && c.call[0].value < 0);
         }
+        // 絵。引数は読まずに、返事の本文からそのまま渡す
+        {
+            chat_begin(&c, "x", true);
+            CHECK(has(request(c), "\"name\":\"robot_draw\""));
+            CHECK(accept(c, 200, tool("robot_draw", R"({"svg":"<svg/>"})").c_str()) == SC_R_TOOLS && c.call[0].tool == CHAT_DRAW);
+            js_val name, input;
+            CHECK(chat_call(&c, 0, &name, &input) && js_str_eq(js_get(input, "svg"), "<svg/>"));
+            chat_result_jpeg(&c, 0, SC_TOK, "出した", "AAA=", 4);   // 画面の写真を付ける
+            CHECK(has(request(c), R"("content":[{"type":"text","text":"出した"},{"type":"image","source":{"type":"base64","media_type":"image/jpeg","data":"AAA="}}]})"));
+        }
         // 着替え。番号は仕様の Outfit の順。動きの名前や、ほかの引数では着替えない
         chat_begin(&c, "x", true);
         CHECK(accept(c, 200, tool("robot_outfit", R"({"outfit":"hacker"})").c_str()) == SC_R_TOOLS);

@@ -829,6 +829,14 @@ module stackchan_test {
     sentryOn.then(tgArrive(Chat)).then(agentStart).then(llm(RTools([WearHacker]))).then(runTool(TOk))
       .expect(w.outfit == Hacker and w.mode == Sentry)
 
+  // 絵を描く。絵はほかの画面（Guition）に出すので、設定画面でも見張りの間でも描ける。本体の服・首・顔は変わらない
+  run drawToolTest =
+    tgTurn.then(llm(RTools([Draw]))).then(runTool(TOk))
+      .expect(w.ag.history[2] == EToolResult({ id: 0, outcome: TOk, isError: false }) and w.outfit == Bare and w.req.forall(r => r._2 != Tool))
+  run drawToolInSentryTest =
+    sentryOn.then(tgArrive(Chat)).then(agentStart).then(llm(RTools([Draw]))).then(runTool(TOk))
+      .expect(w.ag.history[2] == EToolResult({ id: 0, outcome: TOk, isError: false }) and w.mode == Sentry)
+
   // ================= 音声チャット（AI プロバイダーがテキストだけのとき。本体だけで聞いて、考えて、喋る） =================
   run homeText = initWith(true).then(bootDone).then(wifiUp).then(internetUp)
   // 聞き取れて、返事を待っているところまで / 返事を読み上げているところまで

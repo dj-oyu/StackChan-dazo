@@ -15,7 +15,7 @@
 extern "C" {
 #endif
 
-typedef enum { CHAT_UNKNOWN, CHAT_MOTION, CHAT_OUTFIT } ChatTool;   // 知らない名前 / robot_motion / robot_outfit
+typedef enum { CHAT_UNKNOWN, CHAT_MOTION, CHAT_OUTFIT, CHAT_DRAW } ChatTool;   // 知らない名前 / robot_motion / robot_outfit / robot_draw
 typedef struct {
     char id[64];
     ChatTool tool;
@@ -52,7 +52,9 @@ const char *chat_request(Chat *c);
 sc_llm_kind_t chat_accept(Chat *c, int status, const char *body, size_t len);
 // i 番目のツールの結果を足す（0 から順に、全部呼ぶ）
 void chat_result(Chat *c, int i, sc_tool_outcome_t outcome, const char *text);
-// tool_at を入れたとき: i 番目のツールの呼び出しの名前（JSON の文字列）と引数（JSON のオブジェクト）。なければ false
+// 同じ。jpeg（base64 の文字を n 字。なければ NULL）も一緒に見せる
+void chat_result_jpeg(Chat *c, int i, sc_tool_outcome_t outcome, const char *text, const char *jpeg, size_t n);
+// i 番目のツールの呼び出しの名前（JSON の文字列）と引数（JSON のオブジェクト）。なければ false
 bool chat_call(const Chat *c, int i, js_val *name, js_val *input);
 // 最後の返事のうち、考えている間に見せるもの: 地の文（search は false）と、Web の道具が調べる言葉や URL（true）。順に fn に渡す
 void chat_notes(const Chat *c, void (*fn)(void *ctx, bool search, js_val text), void *ctx);

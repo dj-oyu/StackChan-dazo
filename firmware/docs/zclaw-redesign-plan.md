@@ -69,7 +69,7 @@ main/
 4. **首・顔・LED の持ち主は 1 つ。** 仕様が決め、`mode.cpp` が `robot_give` で渡す。
 5. **LVGL は使わない。** `apps/` が 320×20 の帯に描き（`text.cpp`、`ui.cpp`）、`devices/` が液晶に送る。画面の字は mu の TrueType で描く（`next/font/jp_sans.ttf`。区画 `font`）。
 6. **zclaw から使うのは、通信（`llm.c`）・Telegram・回数制限だけ。** 会話の進め方（`agent.c`）は使わない。状態は仕様（`sc_core`）が、会話は `components/zclaw/zc_json.c`（2026-12-11 までは `brain/chat.cpp`）が持つ。zclaw の `http_gate`（HTTPS を 1 本ずつにする鍵）はかけない（Telegram を受ける間、最大 30 秒持つため）。
-7. **ツールは `robot_motion` と `robot_outfit` だけ**（`components/zclaw/zc_json.c`）。写真・記憶・予定はまだつないでいない。
+7. **ツールは `robot_motion`・`robot_outfit`・`robot_draw` だけ**（`components/zclaw/zc_json.c`）。写真・記憶・予定はまだつないでいない。
 
 内蔵 RAM は足りないので、新しい機能を足すときは、空きの合計と `heap_block` の両方をくり返し動かして測る。フォントにない字は、何も描かれず幅も取らない（第 2 水準の漢字は一部だけ）。
 
