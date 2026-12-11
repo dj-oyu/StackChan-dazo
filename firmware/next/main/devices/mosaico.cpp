@@ -144,19 +144,7 @@ void devices_play(int rate, const int16_t *pcm, size_t n) {
             m += 2;
             phase += step;
         }
-        if (!m) continue;
-        // 鳴らしている途中で、前に書き終えてから 25 ms より空くと、I2S の DMA（48 kHz で 30 ms）が空になり、
-        // 前の塊をくり返して鳴らす（ジーッという音）。何回あったかを数え、0.3 秒より空いたら（文の切れ目）まとめて出す
-        static int64_t last_end;
-        static int gaps, gap_max;
-        int64_t now = esp_timer_get_time();
-        int gap = (int)((now - last_end) / 1000);
-        if (last_end && gap > 300) {
-            if (gaps) ESP_LOGW(TAG, "スピーカー: 書くのが間に合わなかった %d 回（いちばん長い空き %d ms）", gaps, gap_max);
-            gaps = gap_max = 0;
-        } else if (last_end && gap > 25) gaps++, gap_max = gap > gap_max ? gap : gap_max;
-        esp_codec_dev_write(s_spk, buf, m * sizeof *buf);
-        last_end = esp_timer_get_time();
+        if (m) esp_codec_dev_write(s_spk, buf, m * sizeof *buf);
     }
 }
 
