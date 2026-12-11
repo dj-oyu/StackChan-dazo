@@ -95,6 +95,8 @@ PC の窓に絵が出る。`--to <Guition の COM>` で Guition へも送る。C
 uv run firmware/next/svg_bridge.py COM9 --draw firmware/next/slides_example.json
 ```
 
+テーマカラー（バイオレットと桜色、背景にも色）は、画面の話と一緒に Claude に伝える（`zc_json.c` の `SCREEN`）。声を使わずに本物の Claude に頼むときは、USB の口に `ask <文>` と送る（Claude の料金がかかる）。
+
 細かい絵では、Claude が `look` を付けて、画面に出た絵の写真を自分で見て直す。写真は隣の画面が撮った JPEG（Guition の P4 の回路で作る）で、StackChan が `{"shot":…}` で少しずつ取り寄せ、ツールの結果に付ける。会話の履歴に残るので、写真のある会話は早めに忘れる。手で試すときは `--draw` に `--look <保存先.jpg>` を足す。
 
 ### Tailscale

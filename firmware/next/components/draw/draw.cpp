@@ -85,6 +85,7 @@ static bool read_job() {   // s_job の引数を読み、絵を出す
     svg_ttf_font_t *font = s_font ? &s->font : nullptr;
     int64_t page = 0;
     s_job.deck = js_type(pages) == JS_ARR;
+    if (!s_job.deck && js_type(pages) == JS_STR) return snprintf(s_job.why, s_job.n, "pages が配列でなく文字列になっている。"), false;
     if (s_job.deck) {
         const int mark = s_deck == '9' || !s_deck ? '0' : s_deck + 1;   // 前のスライドの話がまだ残っていても、取り違えない
         s_deck = mark;
@@ -171,7 +172,7 @@ DrawResult draw_show(js_val input, char *why, size_t n) {
     s_job = {input, why, n, false, false};
     xTaskNotifyGive(s_task);
     xSemaphoreTake(s_done, portMAX_DELAY);
-    if (!s_job.ok) return DRAW_BAD;
+    if (!s_job.ok) { ESP_LOGW(TAG, "絵を断った: %s", why); return DRAW_BAD; }
     ESP_LOGI(TAG, "%s: 読むのに %d ms", s_job.deck ? "スライド" : "絵", (int)((esp_timer_get_time() - t0) / 1000));
     s_pic = {s->pic, kPicMax, 0, 0, 0};
     s_shot = SHOT_WAIT;

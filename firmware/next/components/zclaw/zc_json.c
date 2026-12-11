@@ -52,6 +52,7 @@ static const char *SCREEN =
     "- グラフや表: 数を比べるとき、変わり方を見せるとき\n"
     "- 動く図: 電流、歯車、波のように、動きで分かるものを説明するとき\n"
     "- イラスト: 物や生き物、場面の話をするとき、遊びやお祝いで場を楽しくするとき\n"
+    "テーマカラーは、バイオレットと桜色です。背景にも色を付けてください。\n"
     "返事は読み上げられるので、SVG は返事に書かず、道具にだけ渡してください。";
 
 // 返事の一番外と、content の中の 1 つから引くキー（Bitap の表。最初に 1 回だけ作る）
@@ -170,7 +171,7 @@ static void write_head(Chat *c) {
     }
     if (!c->tool_at && c->screen[0]) {
         jw_obj(w);
-        jw_key(w, "name"); jw_str(w, DRAW);
+        jw_key(w, "name"); jw_str(w, DRAW); jw_key(w, "strict"); jw_bool(w, true);   // 壊れた JSON の引数を防ぐ
         jw_key(w, "description"); jw_str(w,
             "つながっている画面に SVG の絵を出す。次に描くまで出たままで、描くたびに全部入れ替わる。viewBox は画面の大きさに合わせる。何も塗らない所は黒になる。"
             "使えるタグは g、defs、use、path、rect、circle、ellipse、line、polyline、polygon、text、tspan、linearGradient、radialGradient、clipPath。"
@@ -186,7 +187,7 @@ static void write_head(Chat *c) {
         jw_key(w, "input_schema"); jw_raw(w, DRAW_SCHEMA, sizeof DRAW_SCHEMA - 1);
         jw_obj_end(w);
         jw_obj(w);
-        jw_key(w, "name"); jw_str(w, SLIDES);
+        jw_key(w, "name"); jw_str(w, SLIDES); jw_key(w, "strict"); jw_bool(w, true);
         jw_key(w, "description"); jw_str(w,
             "スライドを見せながら話す。1 ページは、絵（svg と moves。書き方は robot_draw と同じ）と、そのページで話す文 say の組。6 ページまで、svg は全部のページを合わせて 10000 字まで。"
             "呼ぶとすぐ 1 ページ目が出る。say は、そのあとの返事と一緒に 1 ページ目から順に読み上げられ、話が次の say に入るとページがめくられる。"

@@ -394,6 +394,17 @@ static void console_line(char *line) {
         fflush(stdout);
         return;
     }
+    if (strncmp(line, "ask ", 4) == 0) {   // 声の代わりに頼む: ask <文>。声の会話を始めて、聞き取った文として渡す
+        strlcpy(s_heard, line + 4, sizeof s_heard);
+        static const sc_event_kind_t CALL[] = {SC_EV_WAKE, SC_EV_HEARD};
+        for (const sc_event_kind_t kind : CALL) {
+            sc_event_t e = {};
+            e.kind = kind;
+            if (!sc_can(mode_world(), &e)) { printf("{\"ask\":\"busy\"}\n"); return; }
+            apply(&e);
+        }
+        return;
+    }
     if (strncmp(line, "say ", 4) == 0) {   // 読み上げを試す: say <文>。外から届いた通知として積む（読み上げは speak_tick）
         sc_event_t e = {};
         e.kind = SC_EV_NOTICE;
