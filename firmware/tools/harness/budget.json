@@ -41,7 +41,7 @@
       "max_files": 5
     },
     "firmware/test/host": {
-      "max_lines": 5555,
+      "max_lines": 5577,
       "max_files": 33
     },
     "firmware/tools/harness": {
@@ -57,7 +57,7 @@
       "max_files": 49
     },
     "firmware/next/components/zclaw": {
-      "max_lines": 1124,
+      "max_lines": 1151,
       "max_files": 10
     },
     "firmware/next/components/face3d": {
@@ -77,7 +77,7 @@
       "max_files": 3
     },
     "firmware/next/components/draw": {
-      "max_lines": 359,
+      "max_lines": 392,
       "max_files": 4
     },
     "firmware/next/components/jscan": {
@@ -267,6 +267,7 @@
     "2026-12-11: zclaw の組み込みの段 3（docs/zclaw-boundary.md の 8 章）。zclaw の agent.c にパッチを当て（出来事 7 種・門・取り消し・1 回の返事の複数の道具・会話 2 つ・履歴を zc_json へ。patches/zclaw.patch 668 → 1384 行。数えない）、ビルドに入れた。まだどこからも呼ばない。next/components/zclaw は 872 → 1065 行・9 → 10 ファイル: zclaw.h +38（出来事と zclaw_start・zclaw_submit・zclaw_cancel）、zclaw.c +81（置き場を 1 回だけ取って始める・渡す・取り消す、local_admin と user_tools の空の関数）、zc_json +60（道具の表を頭に書く、呼び出しを返事の本文から引く chat_call、考えている間に見せるものを拾う chat_notes）、agent.c との間の口 zc_agent.h 14 行。test/host は 5022 → 5407 行・25 → 32 ファイル: agent_test.c 345 行（実機と同じ agent.c・zclaw.c を、台本どおりに返す Claude の代わりで回す。428 個の確かめ）、shim に ESP-IDF のヘッダーの代わり 6 つ（esp_attr.h・esp_err.h・esp_heap_caps.h・esp_log.h・freertos/task.h・freertos/idf_additions.h。合わせて 32 行）、run.sh +8 行。状態と遷移は増やしていない",
     "2026-12-11: CoreS3 で顔に触れるとマイクの I2S が内蔵 RAM を取れず落ちた（Tailscale がつながったあと空き 3〜6 KB）。12/10 から増えた大きな変数を EXT_RAM_BSS_ATTR で PSRAM に移した（空き 6.5 → 31.3 KB、顔の描画は変わらず）。PC でも組む face3d と zclaw には esp_attr.h の有無を分ける 5 行が要る。rain.cpp 564 → 570、face3d 3700 → 3711、next/main 6640 → 6642（dict.cpp は PC でも組むので内蔵のまま）、zclaw 1065 → 1070",
     "2026-12-12: 絵の道具 robot_draw（電子工作のお供の第一歩）。Claude の SVG を esp32-dual-svg-renderer で中間の形に変え、動きの表と合わせて隣の画面に送る。仕様の ToolKind 5 → 6（Draw。状態は何も変えない）。新しい部品 next/components/draw 274 行・4 ファイル（PC で試せる drawing.cpp と、送る draw.cpp）。zc_json.c に道具の説明とスキーマ、zclaw 1070 → 1099。test/host は draw_test.cpp を足して 5407 → 5516 行・33 ファイル。main.cpp 520 → 524（届いている字を 1 周でまとめて読む）、next/main 6642 → 6657",
-    "2026-12-12: 出した絵の写真を Claude が見る（ユーザーの希望: 自分の書いた SVG の出来を、希望に応じて取り込む）。robot_draw の引数 look が true のときだけ、隣の画面が撮った JPEG を少しずつ取り寄せ、ツールの結果に付ける。集める所は PC で試せる drawing.cpp の picture_take、頼む・頼み直す所は draw.cpp。文字も描くようにした分と合わせて next/components/draw 274 → 359。zc_json.c に画像付きの結果 chat_result_jpeg、zclaw 1099 → 1124。test/host 5516 → 5555。状態と遷移は増やしていない"
+    "2026-12-12: 出した絵の写真を Claude が見る（ユーザーの希望: 自分の書いた SVG の出来を、希望に応じて取り込む）。robot_draw の引数 look が true のときだけ、隣の画面が撮った JPEG を少しずつ取り寄せ、ツールの結果に付ける。集める所は PC で試せる drawing.cpp の picture_take、頼む・頼み直す所は draw.cpp。文字も描くようにした分と合わせて next/components/draw 274 → 359。zc_json.c に画像付きの結果 chat_result_jpeg、zclaw 1099 → 1124。test/host 5516 → 5555。状態と遷移は増やしていない",
+    "2026-12-12: 絵の画面の大きさを、画面に名乗らせる（ユーザー: 固定で書くなら慎重に）。svglink に横と縦を足し、draw.cpp の draw_screen から頭の文へ渡す。つながっているときだけ、画面の話と robot_draw を頭に書く。ライブラリを 5b0b29b に上げ、増えた命令を drawing.cpp で飛ばせるようにした。変換は 22 KB までスタックを使うので、主のタスクではなく絵のタスク（PSRAM に 32 KB）でする（主のタスクがあふれて再起動した）。next/components/draw 359 → 392、zclaw 1124 → 1151、test/host 5555 → 5577。状態と遷移は増やしていない"
   ]
 }

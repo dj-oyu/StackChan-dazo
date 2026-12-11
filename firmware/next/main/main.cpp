@@ -478,7 +478,7 @@ extern "C" void app_main(void) {
     uc.rx_buffer_size = 1024;   // 絵の写真の 1 行（500 字まで）が、読む前にあふれないように
     usb_serial_jtag_driver_install(&uc);
 #endif
-    brain_init({apply, motion_name, robot_play, draw_show, draw_shot, show_reply, voice_push});
+    brain_init({apply, motion_name, robot_play, draw_show, draw_shot, draw_screen, show_reply, voice_push});
     if (configured) {
         net_tg_start();
         net_start(&cfg, post_async);

@@ -166,6 +166,9 @@ static void start_turn() {
     s_asked = s_looking = false;
     if (!s_turn) return;
     ESP_LOGI(NOTE, "頼みごとを受けた（%s）", s_w->ag.source == SC_FROM_DEVICE ? "本体" : s_w->ag.source == SC_FROM_VOICE ? "声" : "Telegram");
+    int w, h;
+    s_ports.screen(&w, &h);
+    chat_screen(&s_chat, w, h);
     chat_begin(&s_chat, s_user, s_w->ag.turn_start == 0);
 }
 
@@ -257,7 +260,7 @@ static void run_tool() {
     } else if (o == SC_TBADARGS) {
         text = "引数には、決まった名前のどれかを入れてください。";
     } else if (o == SC_TUNKNOWN) {
-        text = "そのツールはない。使えるのは robot_motion、robot_outfit、robot_draw だけ。";
+        text = "そのツールはない。";
     }
     chat_result_jpeg(&s_chat, i, o, text, jpeg, jpeg_len);
 }

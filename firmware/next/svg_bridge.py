@@ -61,6 +61,7 @@ class Bridge:
         if self.draw and len(self.draw.encode()) > 500:
             sys.exit("--draw の中身が長すぎる（500 バイトまで）")
         self.scene = self.shown = 0
+        self.size = (W, H)   # 画面の大きさ。中継のときは Guition が名乗ったもの
         self.linked = False
         self.look, self.photo, self.parts = args.look, "", {}
         self.good = self.bad = self.moves = 0
@@ -76,7 +77,7 @@ class Bridge:
 
     def link(self, shown):
         with self.sending:
-            self.chan.write(f"svglink {shown}\n".encode())
+            self.chan.write(f"svglink {shown} {self.size[0]} {self.size[1]}\n".encode())
         if self.draw and not self.linked:
             threading.Timer(1, self.send_draw).start()   # 本体が「つながった」と分かってから送る
         self.linked = True
@@ -115,10 +116,11 @@ class Bridge:
     def from_gui(self):   # Guition が映している絵の番号を、StackChan へ返す
         was = None
         for line in self.lines(self.gui):
-            if m := re.search(r"svglink (\d+)", line):
+            if m := re.search(r"svglink (\d+) (\d+) (\d+)", line):
+                self.size = (int(m[2]), int(m[3]))
                 self.link(int(m[1]))
                 if m[1] != was:
-                    self.say(f"Guition が映している絵: {m[1]}")
+                    self.say(f"Guition が映している絵: {m[1]}（画面は {m[2]}×{m[3]}）")
                 was = m[1]
             elif m := re.search(r"svgshot \d+ \d+ \d+ \S*$", line):
                 self.part(m[0])

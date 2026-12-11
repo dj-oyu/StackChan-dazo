@@ -81,7 +81,7 @@ pwsh -File firmware/next/provision.ps1 -Port COM9
 ### 絵を出す
 
 Claude が書いた SVG を、本体で中間の形（IR）に変えて、隣の画面に送る。動く部品（回る・揺れる・往復・流れる・点滅）の位置は本体が計算して送り続ける。変換と描く側は [esp32-dual-svg-renderer](https://github.com/dj-oyu/esp32-dual-svg-renderer)。
-いまの送り先は USB の口で、PC が中継する。**`svg_bridge.py` が動いていないときは、Claude に「画面がつながっていない」と返し、絵は出ない。**
+いまの送り先は USB の口で、PC が中継する。画面は 1 秒ごとに自分の大きさを名乗る。**Claude に画面の話と `robot_draw` を渡すのは、画面がつながっているときだけ**で、大きさも名乗ったものを書く。つながっているかは頼みごとの始めに見て、新しくつながっていたら、新しい会話にする。
 
 ```powershell
 uv run firmware/next/svg_bridge.py COM9

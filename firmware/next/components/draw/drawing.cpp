@@ -23,10 +23,19 @@ static bool base_of(const uint8_t *ir, size_t n, uint16_t node, float out[6]) {
         switch (ir[i++]) {
         case IR_OP_SET_VIEWBOX: skip = 16; break;
         case IR_OP_BEGIN_NODE: skip = sizeof node + sizeof(ir_matrix2d_t); break;
+        case IR_OP_PUSH_CLIP: skip = 1; break;
         case IR_OP_SET_FILL: skip = 5; break;
-        case IR_OP_SET_STROKE: case IR_OP_MOVE_TO: case IR_OP_LINE_TO: skip = 8; break;
+        case IR_OP_SET_STROKE_STYLE: skip = 6; break;
+        case IR_OP_SET_FILL_GRAD: case IR_OP_SET_FILL_RADIAL_GRAD:   // 最後の 1 バイトが色の数。そのあとに、位置と色が続く
+            skip = ir[i - 1] == IR_OP_SET_FILL_GRAD ? 18 : 34;
+            if (skip <= n - i) skip += ir[i + skip - 1] * 8u;
+            break;
+        case IR_OP_REL_MOVE_TO: case IR_OP_REL_LINE_TO: skip = 4; break;
+        case IR_OP_SET_STROKE: case IR_OP_MOVE_TO: case IR_OP_LINE_TO: case IR_OP_REL_QUAD_TO: skip = 8; break;
+        case IR_OP_REL_CUBIC_TO: case IR_OP_REPLAY_PATH: skip = 12; break;
+        case IR_OP_QUAD_TO: skip = 16; break;
         case IR_OP_CUBIC_TO: skip = 24; break;
-        case IR_OP_END_NODE: case IR_OP_CLOSE_PATH: case IR_OP_DRAW_PATH: skip = 0; break;
+        case IR_OP_END_NODE: case IR_OP_POP_CLIP: case IR_OP_CLOSE_PATH: case IR_OP_DRAW_PATH: skip = 0; break;
         default: return false;
         }
         if (skip > n - i) return false;

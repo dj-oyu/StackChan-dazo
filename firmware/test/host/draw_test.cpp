@@ -98,6 +98,14 @@ int main(int, char **argv) {
     red(0, 0, 0);
     const int ink = reds();
     CHECK(ink > 2000 && ink < 12000);
+    // 文字、グラデーション、切り抜き、線の端のあとにある部品も動く（IR の中の行列を、全部の命令を飛ばして探せる）
+    CHECK(read(R"({"svg":"<svg viewBox=\"0 0 800 480\"><defs><linearGradient id=\"g\"><stop offset=\"0\" stop-color=\"#00f\"/><stop offset=\"1\" stop-color=\"#0f0\"/></linearGradient>)"
+               R"(<radialGradient id=\"h\"><stop offset=\"0\" stop-color=\"#00f\"/><stop offset=\"1\" stop-color=\"#0f0\"/></radialGradient><clipPath id=\"c\"><circle cx=\"60\" cy=\"60\" r=\"30\"/></clipPath></defs>)"
+               R"(<rect width=\"99\" height=\"99\" fill=\"url(#g)\"/><rect width=\"99\" height=\"99\" fill=\"url(#h)\" clip-path=\"url(#c)\"/><path d=\"M0 300Q50 200 99 300t99 0c9 9 9 9 20 0\" stroke=\"#0f0\" stroke-width=\"5\" stroke-linecap=\"round\"/>)"
+               R"(<text y=\"400\" font-size=\"30\" fill=\"#0f0\">抵抗と抵抗</text><rect id=\"b\" x=\"480\" y=\"220\" width=\"40\" height=\"40\" fill=\"red\"/></svg>","moves":[{"id":"b","move":"flow","seconds":2,"dx":-200}]})"));
+    show();
+    CHECK(red(0, 500, 240) && red(1, 400, 240) && reds() == 1600);
+
     std::string lots;
     for (int i = 0; i < 1200; i++) {   // 同じ字は使い回されて小さくなるので、全部違う漢字にする
         const int c = 0x4E00 + i * 8;

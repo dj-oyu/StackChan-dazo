@@ -130,7 +130,21 @@ int main() {
         // 絵。引数は読まずに、返事の本文からそのまま渡す
         {
             chat_begin(&c, "x", true);
-            CHECK(has(request(c), "\"name\":\"robot_draw\""));
+            CHECK(!has(request(c), "robot_draw") && !has(request(c), "SVG"));   // 画面がなければ、絵の話をしない
+            chat_screen(&c, 1024, 600);   // 途中で画面がつながったら、画面のことを書いた新しい会話にする
+            chat_begin(&c, "y", false);
+            std::string r = request(c);
+            CHECK(has(r, "\"name\":\"robot_draw\"") && has(r, "横 1024、縦 600 ピクセル") && !has(r, "800") && count(r, "\"role\"") == 1);
+            chat_screen(&c, 0, 0);        // 外れても、つなぎ直しても、会話は続く
+            chat_begin(&c, "z", false);
+            chat_screen(&c, 1024, 600);
+            chat_begin(&c, "z", false);
+            CHECK(count(request(c), "\"role\"") == 3 && has(request(c), "robot_draw"));
+            chat_screen(&c, 0, 0);
+            chat_begin(&c, "x", true);
+            CHECK(!has(request(c), "robot_draw"));
+            chat_screen(&c, 800, 480);
+            chat_begin(&c, "x", true);
             CHECK(accept(c, 200, tool("robot_draw", R"({"svg":"<svg/>"})").c_str()) == SC_R_TOOLS && c.call[0].tool == CHAT_DRAW);
             js_val name, input;
             CHECK(chat_call(&c, 0, &name, &input) && js_str_eq(js_get(input, "svg"), "<svg/>"));
