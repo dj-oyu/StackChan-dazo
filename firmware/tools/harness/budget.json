@@ -25,7 +25,7 @@
     "firmware/next/components/face3d/face3d_data.cpp": 2020,
     "firmware/next/components/face3d/raster.cpp": 464,
     "firmware/next/components/face3d/rain.cpp": 570,
-    "firmware/next/components/zclaw/zc_json.c": 441,
+    "firmware/next/components/zclaw/zc_json.c": 454,
     "firmware/next/components/draw/document.cpp": 777,
     "firmware/next/components/jscan/jscan.c": 560,
     "firmware/test/host/jscan_test.cpp": 580,
@@ -43,7 +43,7 @@
       "max_files": 5
     },
     "firmware/test/host": {
-      "max_lines": 5755,
+      "max_lines": 5765,
       "max_files": 33
     },
     "firmware/tools/harness": {
@@ -59,7 +59,7 @@
       "max_files": 49
     },
     "firmware/next/components/zclaw": {
-      "max_lines": 1201,
+      "max_lines": 1214,
       "max_files": 10
     },
     "firmware/next/components/face3d": {
@@ -79,7 +79,7 @@
       "max_files": 3
     },
     "firmware/next/components/draw": {
-      "max_lines": 1751,
+      "max_lines": 1752,
       "max_files": 12
     },
     "firmware/next/components/jscan": {
@@ -278,6 +278,7 @@
     "2026-12-12: 色を増やした（ユーザーの希望）。バイオレットと桜色に、空・若葉・山吹・珊瑚と、グラデーションの組を足した。文書では章ごとに色を変え、表紙の面・章の線・上の帯をグラデーションにした。Claude への指示にも色の値を書いた。zc_json.c 435 → 438、zclaw 1195 → 1198、document.cpp 760 → 777、draw 1440 → 1458、test/host 5660 → 5670",
     "2026-12-12: Claude はパレットの名前を選ぶだけにした（ユーザーの希望）。色の値と背景は本体が当てはめる palette.cpp・palette.h（+2 ファイル・95 行ほど）。絵・スライド・文書で同じ仕組みを使う。draw 1458 → 1547、zc_json.c 438 → 439、zclaw 1198 → 1199、test/host 5670 → 5690（省ける引数の数の上限を超えると Claude が全部 400 で断るので、そのテストも足した）",
     "2026-12-12: スライドの最後のページに、触ると初めから話し直す印を重ね、2 周目は話の途中でもめくれるようにした（ユーザーの希望）。音は持たず、残してある話す文から合成し直す。draw 1547 → 1595、test/host 5690 → 5715",
-    "2026-12-12: スライドの元の中身を名前つきで残し、ページ単位で足し・直しできるようにした（ユーザーの希望: 内容を広げやすい設計）。合わせるのは source.cpp・source.h（+2 ファイル）。命令を増やさず、pages をいつも完成形の並びにした。骨組みだけのページを預かることと、足したページだけを話すことを含む。draw 1595 → 1751、zc_json.c 439 → 441、zclaw 1199 → 1201、test/host 5715 → 5755"
+    "2026-12-12: スライドの元の中身を名前つきで残し、ページ単位で足し・直しできるようにした（ユーザーの希望: 内容を広げやすい設計）。合わせるのは source.cpp・source.h（+2 ファイル）。命令を増やさず、pages をいつも完成形の並びにした。骨組みだけのページを預かることと、足したページだけを話すことを含む。draw 1595 → 1751、zc_json.c 439 → 441、zclaw 1199 → 1201、test/host 5715 → 5755",
+    "2026-12-12: 絵の道具の説明を、標準の SVG と違う所だけに書き替え、パレットを実際の色の値で渡すようにした（ユーザーの指摘: AI は SVG を知っているので、使えるタグを並べるのは伝え方が違う。雰囲気の名前は解釈が分からない）。色の表が palette.cpp と同じかを draw_test が確かめる。zc_json.c 441 → 454、zclaw 1201 → 1214、draw 1751 → 1752、test/host 5755 → 5765"
   ]
 }

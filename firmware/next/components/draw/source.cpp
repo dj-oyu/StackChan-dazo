@@ -17,7 +17,6 @@ static void copy(jw *w, js_val from, js_val but) {   // from の項目のうち�
         char key[kName];
         js_str(k, key, sizeof key);
         if (js_type(js_get(but, key)) != JS_NONE) continue;
-        if (strcmp(key, "moves") == 0 && js_type(js_get(but, "svg")) != JS_NONE) continue;   // 動きの表は、前の絵のもの
         jw_key(w, key);
         jw_raw(w, v.p, v.n);
     }

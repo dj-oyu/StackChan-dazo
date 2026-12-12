@@ -53,7 +53,7 @@ pids+=("$!:chat")
 # 絵の道具（components/draw）: SVG と動きの表を読み、next/svg の描く側で本当に描いて、画素で確かめる
 svg="$next/svg"; draw="$next/components/draw"
 [ -f "$svg/interpreter/interpreter.c" ] || { echo "SVG の変換がない。firmware で python fetch_repos.py next/svg を実行する"; exit 1; }
-vinc="-I$svg/interpreter -I$svg/protocol -I$svg/renderer"
+vinc="-DSVG_ANIM_MAX_NODES=64u -DSVG_ANIM_MAX_TRACKS=96u -DSVG_RENDER_MAX_PATH_NODES=64u -I$svg/interpreter -I$svg/protocol -I$svg/renderer"
 (for c in interpreter/interpreter interpreter/svg_anim interpreter/svg_ttf_provider protocol/ir_framing renderer/renderer renderer/renderer_pie; do zig cc -std=c11 -O1 $vinc -c "$svg/$c.c" -o "$out/v_$(basename "$c").o" || exit 1; done &&
  for c in jscan jscan_cls; do zig cc -std=c11 -O1 -I"$jscan/include" -c "$jscan/$c.c" -o "$out/v_$c.o" || exit 1; done &&
  zig c++ -std=c++17 -O1 -g -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-trap=undefined $vinc -I"$draw" -I"$jscan/include" \

@@ -664,7 +664,8 @@ static bool same_ids(const DocPicture &a, const DocPicture &b) {   // 同じ id 
 }
 static bool read_pictures(DocWork &o, js_val list, const Palette &look, Drawing &work, svg_ttf_font_t *font, uint8_t *ir, size_t ir_cap, char *svg, char *why, size_t n) {
     size_t used = 0;
-    int i = 0, moves = 0;
+    int i = 0;
+    size_t nodes = 0, tracks = 0, paths = 0;
     o.most = 2;
     js_iter it = js_iter_begin(list);
     for (js_val v; js_next(&it, nullptr, &v); i++) {
@@ -676,14 +677,14 @@ static bool read_pictures(DocWork &o, js_val list, const Palette &look, Drawing 
         if (ok) {   // 1 枚だけで変換して、だめなら、どの絵かを言う
             swap_signs(at);
             strcpy(svg, at);
-            p.moves = js_get(v, "moves");
-            ok = drawing_svg(work, svg, look, font, ir, ir_cap < IR_MAX_BUFFER_BYTES ? ir_cap : IR_MAX_BUFFER_BYTES, reason, sizeof reason) && drawing_moves(work, p.moves, 1, 0, 0, reason, sizeof reason);
+            ok = drawing_svg(work, svg, look, font, ir, ir_cap < IR_MAX_BUFFER_BYTES ? ir_cap : IR_MAX_BUFFER_BYTES, reason, sizeof reason);
             if (ok && !set_picture(p, at, strlen(at))) ok = false, snprintf(reason, sizeof reason, "svg を読めない。");
         }
         if (!ok) return snprintf(why, n, "%d 枚目の絵: %s", i + 1, reason), false;
         p.bytes = (int)work.svg.out_len;
-        moves += work.moves;
-        for (int k = 0; k < i; k++) if (moves > kMoves || same_ids(o.picture[k], p)) o.most = 1;
+        nodes += work.motion.node_count, tracks += work.motion.track_count, paths += work.motion.motion_path_count;
+        const bool many = nodes > SVG_ANIM_MAX_NODES || tracks > SVG_ANIM_MAX_TRACKS || paths > SVG_ANIM_MAX_MOTION_PATHS;
+        for (int k = 0; k < i; k++) if (many || same_ids(o.picture[k], p)) o.most = 1;
         used += (size_t)len + 1;
     }
     const char *q = o.text;
@@ -748,10 +749,9 @@ bool doc_read(Deck &k, DocWork &o, js_val input, int w, int h, Drawing &work, sv
             p = 1, used = 0;
             continue;
         }
-        for (int i = 0; i < d.windows; i++)
-            if (!drawing_moves(work, o.picture[d.window[i].no].moves, d.window[i].k, d.window[i].x, d.window[i].y, why, n)) return false;
-        k.page[p++ - 1] = drawing_page(work);
-        used += (work.svg.out_len + 15) & ~(size_t)15;
+        DrawPage &page = k.page[p++ - 1];
+        if (!drawing_page(work, left, &page)) return snprintf(why, n, "文書が長すぎる。文を減らす。"), false;
+        used += (page.size + 15) & ~(size_t)15;
         if (used > ir_cap) used = ir_cap;
     }
     return why[0] = '\0', k.pages = d.pages, true;

@@ -7,7 +7,7 @@
 #define EXT_RAM_BSS_ATTR   // PC のテスト
 #endif
 
-enum { kMaxTokens = 8192 };   // 考える分も含む
+enum { kMaxTokens = 16384 };   // 考える分も含む。細かい絵の svg は 12 KB を超える
 static const char *MOTION = "robot_motion", *OUTFIT = "robot_outfit", *DRAW = "robot_draw", *SLIDES = "robot_slides", *DOC = "robot_doc";
 
 static const char *outfit_name(int i) {   // sc_outfit_t の順
@@ -53,7 +53,6 @@ static const char *SCREEN =
     "- グラフや表: 数を比べるとき、変わり方を見せるとき\n"
     "- 動く図: 電流、歯車、波のように、動きで分かるものを説明するとき\n"
     "- イラスト: 物や生き物、場面の話をするとき、遊びやお祝いで場を楽しくするとき\n"
-    "色は、道具の palette で、話に合うパレットを 1 つ選ぶだけです。すみれ（バイオレットと桜色。ふだんはこれ）、渚（青緑に、空色と若葉色）、夕焼け（赤茶に、珊瑚色と桜色）、葡萄（赤紫に、桜色とバイオレット）、夜空（紺に、バイオレットと空色）があります。\n"
     "返事は読み上げられるので、SVG は返事に書かず、道具にだけ渡してください。";
 
 // 返事の一番外と、content の中の 1 つから引くキー（Bitap の表。最初に 1 回だけ作る）
@@ -98,18 +97,18 @@ static void tool_def(jw *w, const char *tool_name, const char *description, cons
     jw_obj_end(w);
 }
 
-// robot_draw と robot_slides のスキーマ。読むのは components/draw（drawing.cpp）。moves の move の名前は、あちらの表と同じにする
+// robot_draw と robot_slides のスキーマ。読むのは components/draw（drawing.cpp）
 #define PICTURE_SCHEMA_ONLY \
-    "\"svg\":{\"type\":\"string\",\"description\":\"<svg viewBox=...> から </svg> まで\"}," \
-    "\"moves\":{\"type\":\"array\",\"description\":\"動かす部品。なければ止まった絵\",\"items\":{\"type\":\"object\",\"properties\":{" \
-    "\"id\":{\"type\":\"string\",\"description\":\"svg の中の g か図形の id。1 つの id に動きは 1 つ\"}," \
-    "\"move\":{\"type\":\"string\",\"enum\":[\"spin\",\"swing\",\"slide\",\"flow\",\"blink\"]}," \
-    "\"seconds\":{\"type\":\"number\",\"description\":\"1 周期の秒数。0.2 以上\"}," \
-    "\"cx\":{\"type\":\"number\"},\"cy\":{\"type\":\"number\"},\"degrees\":{\"type\":\"number\"}," \
-    "\"dx\":{\"type\":\"number\"},\"dy\":{\"type\":\"number\"}}," \
-    "\"required\":[\"id\",\"move\",\"seconds\"],\"additionalProperties\":false}}"
+    "\"svg\":{\"type\":\"string\",\"description\":\"<svg viewBox=...> から </svg> まで\"}"
 // 名前は components/draw の palette.cpp と同じにする。strict の道具で省ける引数は、全部を合わせて 24 個まで（超えると 400）なので、省くと困らない所は required に入れる
-#define PALETTE_SCHEMA "\"palette\":{\"type\":\"string\",\"enum\":[\"すみれ\",\"渚\",\"夕焼け\",\"葡萄\",\"夜空\"]},"
+// 実際の色。components/draw の palette.cpp と同じにする（draw_test が確かめる）
+#define PALETTE_TABLE \
+    "violet: bg #1B1030, panel #281947, line #4C3879, glow #FFB7D5, c1 #9B6BFF, c2 #FFB7D5, c3 #3FA9E0, c4 #9CF5AE, c5 #FF6A55\n" \
+    "teal: bg #0C1E2E, panel #122C3E, line #2F6175, glow #9CF5AE, c1 #3FA9E0, c2 #9CF5AE, c3 #9B6BFF, c4 #FFB7D5, c5 #FF6A55\n" \
+    "maroon: bg #2A1018, panel #3A1722, line #7D3C48, glow #FFB7D5, c1 #FF6A55, c2 #FFB7D5, c3 #3FA9E0, c4 #9CF5AE, c5 #9B6BFF\n" \
+    "plum: bg #250E2B, panel #351640, line #70407A, glow #FFB7D5, c1 #FFB7D5, c2 #9B6BFF, c3 #3FA9E0, c4 #9CF5AE, c5 #FF6A55\n" \
+    "navy: bg #0F1834, panel #182448, line #3D5288, glow #FFB7D5, c1 #9B6BFF, c2 #3FA9E0, c3 #FFB7D5, c4 #FF6A55, c5 #9CF5AE\n"
+#define PALETTE_SCHEMA "\"palette\":{\"type\":\"string\",\"enum\":[\"violet\",\"teal\",\"maroon\",\"plum\",\"navy\"]},"
 #define PICTURE_SCHEMA PICTURE_SCHEMA_ONLY ","
 static const char DRAW_SCHEMA[] =
     "{\"type\":\"object\",\"properties\":{" PALETTE_SCHEMA PICTURE_SCHEMA
@@ -148,7 +147,7 @@ static void write_head(Chat *c) {
     jw_obj(w);
     jw_key(w, "model"); jw_str(w, c->model);
     jw_key(w, "max_tokens"); jw_int(w, kMaxTokens);
-    jw_key(w, "output_config"); jw_obj(w); jw_key(w, "effort"); jw_str(w, "low"); jw_obj_end(w);
+    jw_key(w, "output_config"); jw_obj(w); jw_key(w, "effort"); jw_str(w, "medium"); jw_obj_end(w);
     jw_key(w, "fallbacks"); jw_str(w, "default");   // 断られたら、別のモデルが代わりに答える
     memcpy(c->screen, c->next_screen, sizeof c->screen);
     jw_key(w, "system"); jw_arr(w);
@@ -183,25 +182,28 @@ static void write_head(Chat *c) {
         jw_obj(w);
         jw_key(w, "name"); jw_str(w, DRAW); jw_key(w, "strict"); jw_bool(w, true);   // 壊れた JSON の引数を防ぐ
         jw_key(w, "description"); jw_str(w,
-            "つながっている画面に SVG の絵を出す。次に描くまで出たままで、描くたびに全部入れ替わる。viewBox は画面の大きさに合わせる。背景はパレットの色で塗られるので、書かなくてよい。"
-            "色は役目の名前で、fill=\"var(--c1)\" のように書く。c1 と c2 は主役、c3、c4、c5 は別の物を区別する色、ink は字、dim は控えめな字、panel は面、line は面の枠、warn は注意。c1〜c5 や warn で塗った面に載せる字は bg で書く。"
-            "グラデーションも同じ書き方で、var(--fade)（c1 から c2 へ）と var(--deep)（題名のような白い字を載せる面。その上で目立たせる字は glow）。実物の色で見せたい所だけは #RRGGBB で書く。"
-            "使えるタグは g、defs、use、path、rect、circle、ellipse、line、polyline、polygon、text、tspan、linearGradient、radialGradient、clipPath。"
-            "使える属性は、fill、stroke、stroke-width、stroke-linecap、stroke-linejoin、stroke-dasharray、opacity、fill-opacity、stroke-opacity、fill-rule、transform、clip-path、font-size、text-anchor と、同じことを書く style 属性。"
-            "グラデーションが効くのは図形の fill だけで、線と文字では 1 色になる。"
-            "使えないのは、style タグと class、symbol、marker、mask、pattern、filter、textPath、image、animate、太字。"
-            "text は、普通の文なら全部で 250 字くらいまで（違う漢字が多いほど少ない）。①のような丸数字と ✓ は出ない。1 つの path は 1000 点まで、SVG の全体は 6000 字まで。"
-            "部品を動かすときは、その部品に id を付けて moves に書く。"
-            "spin は cx, cy を中心に 1 周期で degrees 度回る（省くと 360。負なら左回り）。swing は cx, cy を中心に左右に degrees 度ずつ揺れる。"
-            "slide は dx, dy だけ離れた所との間を往復する。flow は dx, dy まで進んで元の所に戻るのをくり返す。blink は点滅する。"
-            "cx, cy, dx, dy は viewBox の座標。id の付いた g の中の部品では、その g の中の座標。"
-            "look を true にすると、画面に出た絵の写真が結果に付くので、出来を確かめて描き直せる。写真には 2 秒ほどかかる。1 回の頼みで道具を使えるのは 4 回まで。");
+            // SVG は知っているものとして、標準と違う所だけを書く。違いは Edge の表示と比べて確かめたもの（next/README.md）
+            "つながっている画面に SVG を描く。次に描くまで出たままで、描くたびに全部入れ替わる。viewBox の縦横の比は画面に合わせる。svg の長さは 40000 字まで。\n"
+            "標準の SVG と、標準の SVG アニメーションなら、知っているとおりに書いて使える。違うのは次に挙げる所だけで、それ以外は標準どおりに動く。\n"
+            "- 描かれない: pattern、filter、textPath、image、foreignObject、CSS の animation\n"
+            "- 無視される: style 要素の中の子孫セレクタと疑似クラス、transform-box、vector-effect、mix-blend-mode、paint-order、font-family、font-weight、writing-mode、clipPathUnits、text の x に並べた 2 つ目からの値\n"
+            "- g の opacity は、中の図形の 1 つずつにかかる\n"
+            "- グラデーションの stop は 8 個まで\n"
+            "- アニメーションで動かないのは、グラデーション、rect の rx と ry、stroke-dasharray、font-size、viewBox。形が動いても、その中のグラデーションは元の形の範囲のまま\n"
+            "- d や points は、形から形へなめらかに変わる。どの形も、命令の並びと点の数が同じこと\n"
+            "- 量の上限: 動く部品は 64（g を動かせば、中に何個あっても 1 個）、動きは 96、1 つの動きの values は 12 個、1 つの部品に書ける途中の形は合わせて 24 個（形の数であって、座標の数ではない）、1 つの path は 1000 点、text は合わせて 250 字くらい（違う漢字が多いほど少ない）\n"
+            "- 字形がない文字: 丸数字、✓、≤、≥\n"
+            "palette は、ふだんは violet（テーマの色）。背景は bg で塗られ、svg の中の var(--名前) は次の値になる。\n"
+            PALETTE_TABLE
+            "どの palette でも同じ: ink #F8F2FC、dim #D2C6E4、faint #A99CC4、warn #F0B030。"
+            "linearGradient の fade（c1 から c2 へ、横）と deep（暗い 2 色、縦）は定義済みで、url(#fade) のように使える。palette にない色も、そのまま書ける。\n"
+            "look を true にすると、画面に出た絵の写真が結果に付くので、出来を確かめて描き直せる。動く絵なら、写真は 4 つの瞬間（0.3、1.6、3.1、5.3 秒）を 1 枚に並べたもの。写真には数秒かかる。1 回の頼みで道具を使えるのは 4 回まで。");
         jw_key(w, "input_schema"); jw_raw(w, DRAW_SCHEMA, sizeof DRAW_SCHEMA - 1);
         jw_obj_end(w);
         jw_obj(w);
         jw_key(w, "name"); jw_str(w, SLIDES); jw_key(w, "strict"); jw_bool(w, true);
         jw_key(w, "description"); jw_str(w,
-            "スライドを見せながら話す。1 ページは、絵（svg と moves。書き方は robot_draw と同じ）と、そのページで話す文 say の組。palette は全部のページで 1 つ。最後のページの右端の中央には、画面の印が重なるので、幅 100 ほど空けておく。12 ページまで、1 回の呼び出しで書く svg は合わせて 10000 字まで。"
+            "スライドを見せながら話す。1 ページは、絵（svg。書き方は robot_draw と同じ）と、そのページで話す文 say の組。palette は全部のページで 1 つ。最後のページの右端の中央には、画面の印が重なるので、幅 100 ほど空けておく。12 ページまで、1 回の呼び出しで書く svg は合わせて 10000 字まで。"
             "作ったページは本体に残る。続けて呼べば、足したり直したりできる。pages にはいつも完成形の並びを書き、前と同じページは name だけ、直すページは name と替える項目だけを書く。並びに書かなかったページは消える。name だけの新しいページは、骨組みとして預かる。先に骨組みを並べ、何回かに分けて中身を書ける。"
             "呼ぶとすぐ 1 ページ目が出る。say は、そのあとの返事と一緒に 1 ページ目から順に読み上げられ、話が次の say に入るとページがめくられる。"
             "返事の文は最後のページのまま読み上げられるので、say と同じことは書かず、締めのひとことだけにする。");
@@ -219,12 +221,12 @@ static void write_head(Chat *c) {
             "| 見出し | 見出し |（表。1 行目が見出し。5 列まで）\n"
             "1. やること | 説明（手順）\n"
             "- 箇条書き\n"
-            "% 番号 | 題 | 説明（絵の窓。pictures の何番目かを書く。すぐ下に箇条書きを続けると、絵の横に並ぶ）\n"
+            "% 番号 | 題 | 説明（絵の窓。番号は、pictures の何番目か。初めの絵が 1。すぐ下に箇条書きを続けると、絵の横に並ぶ）\n"
             "! 見出し | 文（注意の囲み）\n"
             "> 大事な一文の囲み\n"
             "~ 出典や注（小さな字）\n"
             "印のない行は普通の段落で、頭に [一次] のような短い札を付けられる。**で囲むと強調**。\n"
-            "ページ分けも余白も画面の大きさに合わせて決まるので、ページのことは考えなくてよい。1 ページに入るのは 150〜300 字くらい。仕組み、つなぎ方、波形のように動きや形で分かる所には絵を入れる。絵は viewBox の横が 400 くらいの小さな図にし、moves で動かせる。色の書き方は robot_draw と同じで、絵の後ろは panel の色になる。絵の id は、ほかの絵と重ねない。すぐ 1 ページ目が出て、読む人が画面を触ってめくる。文書は読み上げられないので、返事では要点だけを話す。");
+            "ページ分けも余白も画面の大きさに合わせて決まるので、ページのことは考えなくてよい。1 ページに入るのは 150〜300 字くらい。仕組み、つなぎ方、波形のように動きや形で分かる所には絵を入れる。絵は viewBox の横が 400 くらいの小さな図にする。svg の書き方と色は robot_draw と同じで、絵の後ろは panel の色になる。絵の id は、ほかの絵と重ねない。すぐ 1 ページ目が出て、読む人が画面を触ってめくる。文書は読み上げられないので、返事では要点だけを話す。");
         jw_key(w, "input_schema"); jw_raw(w, DOC_SCHEMA, sizeof DOC_SCHEMA - 1);
         jw_obj_end(w);
     }

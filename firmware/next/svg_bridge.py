@@ -38,7 +38,7 @@ def renderer():
     (out / "shim.c").write_text(SHIM)
     v = HERE / "svg"
     dll = out / "svg_view.dll"
-    subprocess.run(["zig", "cc", "-shared", "-O2", f"-I{v/'renderer'}", f"-I{v/'protocol'}", str(out / "shim.c"),
+    subprocess.run(["zig", "cc", "-shared", "-O2", "-DSVG_RENDER_MAX_PATH_NODES=64u", f"-I{v/'renderer'}", f"-I{v/'protocol'}", str(out / "shim.c"),
                     str(v / "renderer/renderer.c"), str(v / "renderer/renderer_pie.c"), str(v / "protocol/ir_framing.c"), "-o", str(dll)], check=True)
     lib = ctypes.CDLL(str(dll))
     lib.apply.argtypes = [ctypes.c_char_p, ctypes.c_size_t]
@@ -65,7 +65,7 @@ class Bridge:
         self.scene = self.shown = 0
         self.size = (W, H)   # 画面の大きさ。中継のときは Guition が名乗ったもの
         self.linked = False
-        self.look, self.photo, self.parts = args.look, "", {}
+        self.look, self.photo, self.parts, self.sheeting = args.look, "", {}, False
         self.good = self.bad = self.moves = 0
         self.t0 = time.time()
         threading.Thread(target=self.from_chan, daemon=True).start()
@@ -107,10 +107,18 @@ class Bridge:
                 pathlib.Path(self.look).write_bytes(base64.b64decode(whole))
                 self.look = None
 
-    def shot(self, at):   # 中継しないときの写真は、PC の窓の絵
+    def sheet(self, times):   # 動く絵は、4 つの瞬間を半分の大きさで 1 枚に並べる
+        start, out = time.time(), Image.new("RGB", (W, H))
+        for i, t in enumerate(times):
+            time.sleep(max(0, start + t - time.time()))
+            out.paste(self.image().resize((W // 2, H // 2), Image.BOX), (i % 2 * W // 2, i // 2 * H // 2))
+        self.shot(0, out)
+        self.sheeting = False
+
+    def shot(self, at, picture=None):   # 中継しないときの写真は、PC の窓の絵
         if at == 0:
             jpeg = io.BytesIO()
-            self.image().save(jpeg, "JPEG", quality=60)
+            (picture or self.image()).save(jpeg, "JPEG", quality=60)
             self.photo = base64.b64encode(jpeg.getvalue()).decode()
         self.part(f"svgshot {at} {len(self.photo)} {zlib.crc32(self.photo.encode())} {self.photo[at:at + 440]}")
 
@@ -148,12 +156,16 @@ class Bridge:
     def from_chan(self):
         for line in self.lines(self.chan):
             m = re.search(r'\{"svg":"([A-Za-z0-9+/=]*)"\}', line)
-            if m2 := re.search(r'\{"shot":(\d+)\}', line):
+            if m2 := re.search(r'\{"shot":(\d+)(,"at":\[([\d,]+)\])?\}', line):
                 at = int(m2[1])
                 if at == 0:
                     self.parts = {}
                 if self.gui:
-                    self.gui.write(f'{{"shot":{at}}}\n'.encode())
+                    self.gui.write(f"{m2[0]}\n".encode())
+                elif m2[3]:
+                    if not self.sheeting:
+                        self.sheeting = True
+                        threading.Thread(target=self.sheet, args=([int(t) / 1000 for t in m2[3].split(",")],), daemon=True).start()
                 else:
                     self.shot(at)
                 continue

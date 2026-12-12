@@ -70,7 +70,7 @@ pwsh -File firmware/next/provision.ps1 -Port COM9
 1. Claude Console で API キーを作り、`provision.ps1` の「Claude の API キー」か、本体の設定画面の「Claude の鍵」に入れる。**使った分の料金がかかる。** キーがなければ、頼んでも「キーが入っていない」と答えるだけで、料金はかからない
 2. 登録した chat ID の Telegram から話しかける。`/stop` で止まり、`/resume` で再開する。1 回に受け取れる文は 1,535 バイトまで（日本語で約 510 字）で、それより長い分は切る。起動したときに Telegram にたまっていたメッセージは、答えずに捨てる
 
-- モデルは `claude-opus-5-5`、`effort` は `low`。変えるときは、`patches/zclaw.patch` と `next/zclaw/main/config.h` の `LLM_DEFAULT_MODEL_ANTHROPIC` を両方直す。送る内容（`chat.cpp`）に対応していないモデルもある。たとえば Haiku 5.5 は、下の代わりのモデルに対応していない
+- モデルは `claude-opus-5-5`、`effort` は `medium`（`low` は待ち時間が短いが、絵が単純になり、図の間違いも出た）。変えるときは、`patches/zclaw.patch` と `next/zclaw/main/config.h` の `LLM_DEFAULT_MODEL_ANTHROPIC` を両方直す。送る内容（`chat.cpp`）に対応していないモデルもある。たとえば Haiku 5.5 は、下の代わりのモデルに対応していない
 - **代わりのモデルを使う設定（`fallbacks: "default"`、ベータ版）を入れている。** Claude が安全上の理由で断ったときは、API が別のモデルに答えさせることがある
 - 料金（100 万トークンあたり）は、入力 $4、出力 $20（2026-12 に確かめた値）。考えた分も出力に数える。代わりのモデルの料金は違うことがある。前の会話も毎回送るので、会話が長くなるほど入力が増える。会話の記録が 24 件以上たまったら、次に話しかけたときに全部忘れる（仕様の `MAX_HISTORY`。1 往復で 2 件、ツールを 1 回使うとさらに 2 件）
 - 送る回数の上限は、1 時間に 100 回、1 日に 1,000 回（`next/zclaw/main/config.h` の `RATELIMIT_*`）。ツールを使うと、1 回の頼みごとで 2 回以上送る。**これは料金の上限ではない。** 料金の上限は Claude Console で決める
@@ -80,7 +80,7 @@ pwsh -File firmware/next/provision.ps1 -Port COM9
 
 ### 絵を出す
 
-Claude が書いた SVG を、本体で中間の形（IR）に変えて、隣の画面に送る。動く部品（回る・揺れる・往復・流れる・点滅）の位置は本体が計算して送り続ける。変換と描く側は [esp32-dual-svg-renderer](https://github.com/dj-oyu/esp32-dual-svg-renderer)。
+Claude が書いた SVG を、本体で中間の形（IR）に変えて、隣の画面に送る。動きは標準の SVG アニメーション（`animate` など）で書き、本体が時刻ごとの位置・色・形を計算して、変わった部品だけを送り続ける。変換と描く側は [esp32-dual-svg-renderer](https://github.com/dj-oyu/esp32-dual-svg-renderer)。
 いまの送り先は USB の口で、PC が中継する。画面は 1 秒ごとに自分の大きさを名乗る。**Claude に画面の話と `robot_draw`・`robot_slides`・`robot_doc` を渡すのは、画面がつながっているときだけ**で、大きさも名乗ったものを書く。つながっているかは頼みごとの始めに見て、新しくつながっていたら、新しい会話にする。
 
 ```powershell
@@ -99,7 +99,7 @@ uv run firmware/next/svg_bridge.py COM9 --draw firmware/next/slides_example.json
 
 - ページ分け: これ以上切らないかたまりごとに高さを測り、空きと、表や見出しのちぎれが少ない分け方を選ぶ（`pages.cpp`）。余った高さは、行の間、間隔、枠の中の余白に配る。字の大きさも 0.94〜1.2 倍の中から選ぶ。
 - 画面の大きさ: 広さに合わせて字の大きさを決める。PC では 320×240 から 1280×800 まで、縦長も含めて見た。小さな画面では、ページの数が増える。
-- 絵の窓: `pictures` の SVG を、横に文を並べるか、横いっぱいに置く。`moves` で動かせる。
+- 絵の窓: `pictures` の SVG を、横に文を並べるか、横いっぱいに置く。
 - 字の形は、画面で見分けられない範囲で線を減らしてから IR にする（`plain_glyph`）。スライドと絵にも効く。
 - 色: 章ごとに色が変わり、数字のカードは 1 枚ずつ違う色になる。注意はいつも山吹色。表紙の面、章の線、上の帯はグラデーションにする。本文の背景は単色のまま（画面が 16 ビット色なので、暗い色どうしのグラデーションは縞になって濁る）。
 
@@ -109,9 +109,11 @@ uv run firmware/next/svg_bridge.py COM9 --draw firmware/next/slides_example.json
 uv run firmware/next/svg_bridge.py COM9 --draw firmware/next/doc_example.json
 ```
 
-**色**は、Claude がパレットの名前（すみれ、渚、夕焼け、葡萄、夜空）を `palette` で 1 つ選ぶだけ。背景は本体が塗り、SVG の中の `var(--c1)` のような役目の名前を、本体が本当の色に替える（`palette.cpp`。色の見え方が違う人にも見分けやすい組を計算で選んだので、1 色だけ変えるときは見比べ直す）。ふだんは、テーマカラーのバイオレットと桜色の「すみれ」。パレットを足すときは、`palette.cpp` の表と `zc_json.c` の `PALETTE_SCHEMA`・`SCREEN` の 3 か所に書く。声を使わずに本物の Claude に頼むときは、USB の口に `ask <文>` と送る（Claude の料金がかかる）。
+**SVG の書き方**は教えない。Claude は SVG を知っているので、道具の説明には「標準の SVG として書く。標準と違うのは、次の所だけ」として、違いだけを並べる（`zc_json.c`）。使えるタグの一覧や、書き方の手本は足さない。違いは、固定している版の変換（`next/svg`）の絵を Edge の表示と 1 つずつ比べて確かめたものなので、`next/svg` の版を上げたら比べ直して、減った分を消す。
 
-細かい絵では、Claude が `look` を付けて、画面に出た絵の写真を自分で見て直す。写真は隣の画面が撮った JPEG（Guition の P4 の回路で作る）で、StackChan が `{"shot":…}` で少しずつ取り寄せ、ツールの結果に付ける。会話の履歴に残るので、写真のある会話は早めに忘れる。手で試すときは `--draw` に `--look <保存先.jpg>` を足す。
+**色**は、Claude がパレット（violet、teal、maroon、plum、navy）を `palette` で 1 つ選ぶだけ。名前は見分けるためだけのもので、雰囲気の言葉にはせず、実際の色の値を道具の説明で渡す。背景は本体が塗り、SVG の中の `var(--c1)` のような役目の名前を、本体が本当の色に替える（`palette.cpp`。色の見え方が違う人にも見分けやすい組を計算で選んだので、1 色だけ変えるときは見比べ直す）。ふだんは、テーマカラーのバイオレットと桜色の violet。パレットを足すときは、`palette.cpp` の表と `zc_json.c` の `PALETTE_TABLE`・`PALETTE_SCHEMA` の 3 か所に書く。声を使わずに本物の Claude に頼むときは、USB の口に `ask <文>` と送る（Claude の料金がかかる）。
+
+細かい絵では、Claude が `look` を付けて、画面に出た絵の写真を自分で見て直す。写真は隣の画面が撮った JPEG（Guition の P4 の回路で作る）で、StackChan が `{"shot":…}` で少しずつ取り寄せ、ツールの結果に付ける。動く絵は、0.3、1.6、3.1、5.3 秒の 4 つの瞬間を 1 枚に並べた写真になる。会話の履歴に残るので、写真のある会話は早めに忘れる。手で試すときは `--draw` に `--look <保存先.jpg>` を足す。
 
 ### Tailscale
 

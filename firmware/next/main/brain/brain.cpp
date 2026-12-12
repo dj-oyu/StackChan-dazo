@@ -239,7 +239,8 @@ static void run_tool() {
         e.ran = SC_TOK;   // 絵は出ている
         const bool room = s_chat.w.cap - s_chat.w.len > jpeg_len + kChatSpare;   // このあとの返事が入る分は残す
         snprintf(drawn + strlen(drawn), sizeof drawn - strlen(drawn), shot == SHOT_NONE ? "ただし、写真は撮れなかった。" : !room ? "ただし、会話が長くなったので、写真は付けられない。"
-                                                                                                  : "今の画面の写真を付けた。動く部品は途中の位置で写っている。");
+                                                                                                  : shot == SHOT_MOMENTS ? "画面の写真を付けた。0.3、1.6、3.1、5.3 秒の絵を、左上から順に並べたもの。"
+                                                                                                  : "画面の写真を付けた。");
         if (shot == SHOT_NONE || !room) jpeg = nullptr;
     } else if (c.tool == CHAT_DRAW) {   // 絵は仕様の検査（precheck）に止められないので、先に出してから結果を渡す。画面がなければ、ないツールと同じ
         js_val name, input;
