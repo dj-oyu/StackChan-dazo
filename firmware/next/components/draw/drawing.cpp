@@ -119,7 +119,9 @@ static void add_again(char *svg) {
 
 // 書いたとおりに出ない所を言う。黙って出ないと、描いた側は気づけない
 static void drawing_notes(const Drawing &d, const char *text, char *why, size_t n) {
-    static const char *const LOST[] = {"<pattern", "<filter", "<textPath", "<image", "<foreignObject", "@keyframes", "transform-box", "mix-blend-mode", "paint-order", "vector-effect", "writing-mode"};
+    static const char *const LOST[] = {"<pattern", "<textPath", "<image", "<foreignObject", "@keyframes", "transform-box", "mix-blend-mode", "paint-order", "vector-effect", "writing-mode",
+                                       "<feMorphology", "<feConvolveMatrix", "<feDiffuseLighting", "<feSpecularLighting", "<feImage", "<feTile", "<feFuncR", "<feFuncG", "<feFuncB",
+                                       "hueRotate", "hue-rotate", "saturate", "grayscale", "brightness"};
     size_t at = 0;
     for (const char *w : LOST) if (strstr(text, w) && at < n) at += (size_t)snprintf(why + at, n - at, at ? "、%s" : "効いていないもの: %s", w + (*w == '<' || *w == ' '));
     if (at && at < n) at += (size_t)snprintf(why + at, n - at, "。");

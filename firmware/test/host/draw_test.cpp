@@ -64,7 +64,9 @@ int main(int, char **argv) {
     for (const char *j : {"{}", R"({"svg":3})", R"({"svg":""})", R"({"svg":"ネコ"})", "[]", ""}) CHECK(!read(j) && s_why[0]);
     CHECK(!read(R"({"svg":"<svg>)" + std::string(kSvgMax, ' ') + R"(</svg>"})") && strstr(s_why, "長すぎる"));
     // 書いたとおりに出ない所は、絵を出したうえで言う
-    CHECK(read(box("<filter/><image/>")) && strstr(s_why, "効いていないもの: filter、image。"));
+    CHECK(read(box("<pattern/><image/>")) && strstr(s_why, "効いていないもの: pattern、image。"));
+    CHECK(read(box("<filter id='f'><feMorphology/></filter>")) && strstr(s_why, "効いていないもの: feMorphology。"));
+    CHECK(read(box("<filter id='f'><feGaussianBlur stdDeviation='4'/></filter><rect width='9' height='9' filter='url(#f)'/>")) && !s_why[0]);
     std::string many;
     for (unsigned i = 0; i <= SVG_ANIM_MAX_NODES; i++) many += "<rect width='1' height='1'><animate attributeName='x' to='9' dur='1s'/></rect>";
     CHECK(read("{\"svg\":\"<svg>" + many + "</svg>\"}") && strstr(s_why, "動かないアニメーションが"));
