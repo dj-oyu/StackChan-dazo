@@ -25,6 +25,7 @@ struct Part {
     const TexPos *tex;                      // 頂点と同じ並び。絵も 2 次元の表も使わなければ nullptr
     const Block *blocks;
     int nv, nb, mat, flat;                  // flat が 0 でなければ、明るさはその値で一定
+    const uint16_t *indices = nullptr;    // 別の部品の頂点を共有するときの番号
 };
 extern const Part kHoodParts[], kBareParts[], kLevelParts[];   // フード姿（シェル、縁、頭、…の順）、普段の姿（頭、…）、電池の目盛り
 extern const int kHoodPartCount, kBarePartCount, kLevelPartCount;

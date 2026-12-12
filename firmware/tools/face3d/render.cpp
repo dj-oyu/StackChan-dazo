@@ -1,10 +1,14 @@
 // PC で顔を描いて PPM に書く。実機と同じ next/components/face3d を、同じ行数ずつの帯で描く。
 //   zig c++ -std=c++17 -O2 -I../../next/components/face3d/include -I../../next/components/jscan/include render.cpp ../../next/components/face3d/*.cpp -o render.exe
+//   render . bands   帯の高さ・描画順を変えても絵が一致するか検査
+//   render <出力フォルダー> angles   可動範囲の端と途中で輪郭を比べる
+//   render . bench   更新と全帯の描画の CPU 時間（液晶転送を除く）
 //   render <出力フォルダー> sheet   表情 12 種（普段の姿とフード姿）と、向き・口・まばたき・電池・暗くなるエモートの見本
 //   render <出力フォルダー> morph   表情から表情への移り変わり（全部の組み合わせ）と、まばたき・口・暗くなるエモートに飛びがないかの検査
 //   render <出力フォルダー> hands   手のしぐさ 9 種と、構え（FISTS）からの突きの 4 こま
 //   render <出力フォルダー> marks   漫符 7 種（表情と組み合わせて）と、動きの途中のこま
 //   render <出力フォルダー> partial face3d_changed_rows の行だけ描き直した絵が、毎回全部描いた絵と同じかの検査
+#include <time.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -260,12 +264,84 @@ static int partial(FaceInput base) {
     return bad ? 1 : 0;
 }
 
+// 帯を分けずに比較するための基準は、下から上へ 1 行ずつ描く（帯の続きは使えない）。
+// 同じフレームを可変長の帯で描き、さらに途中の帯から描き直して比較する。
+static int bands(FaceInput in) {
+    alignas(4) static uint16_t reference[kFaceW * kFaceH];
+    face3d_init();
+    uint32_t hash = 0;
+    for (int f = 0; f < 120; f++) {
+        in.hood = f & 1;
+        in.gesture = (FaceGesture)(f / 4 % GESTURES);
+        in.emotion = (FaceEmotion)(f / 7 % FACE_EMOTIONS);
+        in.mark = (FaceMark)(f / 8 % MARKS);
+        in.yaw = 0.43f * sinf(f * 0.13f);
+        in.pitch = 0.4f * cosf(f * 0.19f);
+        in.mouth = f % 5 * 0.25f;
+        in.shadow = f % 11 * 0.1f;
+        face3d_update(in, 0.05f);
+        for (int y = kFaceH - 1; y >= 0; --y) face3d_band(y, 1, reference + y * kFaceW);
+        paint();
+        if (memcmp(reference, s_frame, sizeof reference)) {
+            printf("bands: こま %d で全画面の絵が違う\n", f);
+            return 1;
+        }
+        for (int y = f % 13; y < kFaceH;) {
+            int n = 1 + (y + f) % kFaceBandRows;
+            if (n > kFaceH - y) n = kFaceH - y;
+            face3d_band(y, n, s_frame + y * kFaceW);
+            y += n;
+        }
+        if (memcmp(reference, s_frame, sizeof reference)) {
+            printf("bands: こま %d で途中からの絵が違う\n", f);
+            return 1;
+        }
+        for (uint16_t v : reference) hash = hash * 33 + v;
+    }
+    printf("bands: 120 こま一致、RGB565 ハッシュ %08x\n", (unsigned)hash);
+    return 0;
+}
+
+static void angles(const char *dir, FaceInput in) {
+    constexpr float limit = 25 * 3.14159265f / 180;   // robot/motion.h の kFaceMax
+    for (int hood = 0; hood < 2; hood++)
+        for (int x = -2; x <= 2; x++)
+            for (int y = -2; y <= 2; y++) {
+                in.hood = hood;
+                in.yaw = x * limit / 2;
+                in.pitch = y * limit / 2;
+                char name[64];
+                snprintf(name, sizeof name, "angle_%d_%d_%d", hood, x, y);
+                save(dir, name, in);
+            }
+}
+
+static void bench(FaceInput in) {
+    constexpr int frames = 600;
+    for (int hood = 0; hood <= 1; hood++) {
+        in.hood = hood;
+        settle(in);
+        const clock_t start = clock();
+        for (int i = 0; i < frames; i++) {
+            in.yaw = 0.45f * sinf(i * 0.05f);
+            in.pitch = 0.2f * sinf(i * 0.031f);
+            face3d_update(in, 1.0f / 30);
+            paint();
+        }
+        printf("%dx%d %s %.1f us/frame\n", kFaceW, kFaceH, hood ? "hood" : "bare",
+               (clock() - start) * 1e6 / CLOCKS_PER_SEC / frames);
+    }
+}
+
 int main(int argc, char **argv) {
     if (argc < 3) return 2;
     FaceInput base = {};
     base.battery = 1;
     int result = 0;
-    if (!strcmp(argv[2], "morph")) result = morph(base);
+    if (!strcmp(argv[2], "bench")) bench(base);
+    else if (!strcmp(argv[2], "bands")) result = bands(base);
+    else if (!strcmp(argv[2], "angles")) angles(argv[1], base);
+    else if (!strcmp(argv[2], "morph")) result = morph(base);
     else if (!strcmp(argv[2], "hands")) hands(argv[1], base);
     else if (!strcmp(argv[2], "partial")) result = partial(base);
     else if (!strcmp(argv[2], "marks")) marks(argv[1], base);
