@@ -25,8 +25,8 @@ W, H = 800, 480
 SCENE, XFORM, COMMIT = 1, 2, 4
 SHIM = """
 #include "renderer.h"
-static svg_renderer_ctx_t r; static uint16_t fb[800 * 480]; static uint8_t a[IR_MAX_BUFFER_BYTES], b[IR_MAX_BUFFER_BYTES];
-__declspec(dllexport) void start(void) { svg_renderer_init(&r, fb, 800, 480); svg_renderer_attach_ir_buffers(&r, a, b, sizeof a); svg_renderer_set_antialias(&r, true); }
+static svg_renderer_ctx_t r; static uint16_t fb[800 * 480]; static uint8_t a[IR_MAX_BUFFER_BYTES], b[IR_MAX_BUFFER_BYTES], blur[4 << 20];
+__declspec(dllexport) void start(void) { svg_renderer_init(&r, fb, 800, 480); svg_renderer_attach_ir_buffers(&r, a, b, sizeof a); svg_renderer_set_antialias(&r, true); svg_renderer_set_filter_memory(&r, blur, sizeof blur, 0); }
 __declspec(dllexport) int apply(const uint8_t *p, size_t n) { return svg_renderer_apply_packet(&r, p, n); }
 __declspec(dllexport) const uint16_t *draw(void) { svg_renderer_render_active(&r, 0); return fb; }
 """
@@ -39,7 +39,7 @@ def renderer():
     v = HERE / "svg"
     dll = out / "svg_view.dll"
     subprocess.run(["zig", "cc", "-shared", "-O2", "-DSVG_RENDER_MAX_PATH_NODES=64u", f"-I{v/'renderer'}", f"-I{v/'protocol'}", str(out / "shim.c"),
-                    str(v / "renderer/renderer.c"), str(v / "renderer/renderer_pie.c"), str(v / "protocol/ir_framing.c"), "-o", str(dll)], check=True)
+                    str(v / "renderer/renderer.c"), str(v / "renderer/renderer_pie.c"), str(v / "renderer/renderer_fx.c"), str(v / "protocol/ir_framing.c"), "-o", str(dll)], check=True)
     lib = ctypes.CDLL(str(dll))
     lib.apply.argtypes = [ctypes.c_char_p, ctypes.c_size_t]
     lib.draw.restype = ctypes.POINTER(ctypes.c_uint16)
