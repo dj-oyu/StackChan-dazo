@@ -9,6 +9,7 @@
   uv run svg_bridge.py COM9 --to COM5             # Guition（COM5）へ中継し、窓にも出す
   uv run svg_bridge.py COM9 --draw x.json         # つながったら robot_draw の引数を送って試す（1 行にして 16000 バイトまで）
   uv run svg_bridge.py COM9 --draw slides_example.json   # 同じく robot_slides の引数。読み上げに合わせてめくる
+  uv run svg_bridge.py COM9 --draw doc_example.json   # robot_doc の引数。窓か Guition を触るとめくれる
   uv run svg_bridge.py COM9 --draw x.json --look y.jpg   # 本体に画面の写真も取らせ、通った写真を保存する
   uv run svg_bridge.py COM9 --shot x.png --seconds 8   # 窓を出さず、8 秒後の絵を保存して終わる
 
@@ -73,6 +74,10 @@ class Bridge:
         else:
             threading.Thread(target=self.beat, daemon=True).start()
 
+    def tap(self, x, y):   # 画面が触られた
+        with self.sending:
+            self.chan.write(f"svgtap {x} {y}\n".encode())
+
     def say(self, *a):
         print(f"[{time.time() - self.t0:6.1f} 秒]", *a, flush=True)
 
@@ -125,6 +130,9 @@ class Bridge:
                 was = m[1]
             elif m := re.search(r"svgshot \d+ \d+ \d+ \S*$", line):
                 self.part(m[0])
+            elif m := re.search(r"svgtap (\d+) (\d+)$", line):
+                self.say(f"Guition が触られた: {m[1]}, {m[2]}")
+                self.tap(int(m[1]), int(m[2]))
             elif "svg" in line:
                 self.say("Guition:", line)
 
@@ -213,6 +221,7 @@ def main():
     win.title("StackChan の絵")
     label = tkinter.Label(win, bd=0)
     label.pack()
+    label.bind("<Button-1>", lambda e: br.tap(e.x * br.size[0] // W, e.y * br.size[1] // H))
 
     def tick():
         label.img = ImageTk.PhotoImage(br.image())

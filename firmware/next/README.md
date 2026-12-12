@@ -22,7 +22,7 @@ QEMU（ESP32-S3）と実機（M5Stack CoreS3 + StackChan の胴体）で動き�
 | `main/net/` | 実機の通信。Wi-Fi と設定（`net.cpp`）、ブラウザのページと映像（`web.cpp`）、Telegram の写真（`tg.cpp`）、Tailscale（`tailnet.cpp`） |
 | `main/brain/` | エージェント。`brain.cpp` が今の状態を見て通信とツールを進める。Claude とやりとりする JSON を作って読むのは `components/zclaw/zc_json.c`（PC で試せる） |
 | `components/zclaw/` | zclaw（`next/zclaw/`。下の「実機で動かす」で取る）の通信・Telegram・回数制限を使う口と、会話の組み立て（`zc_json.c`）。記憶と定期実行の道具もビルドに入っているが、まだ呼ばない（[docs/zclaw-boundary.md](../docs/zclaw-boundary.md) の段 2） |
-| `components/draw/` | 絵の道具 `robot_draw` と `robot_slides`。SVG と動きの表を読む `drawing.cpp`（PC で試せる）と、隣の画面に送る `draw.cpp`。下の「絵を出す」 |
+| `components/draw/` | 絵の道具 `robot_draw`・`robot_slides`・`robot_doc`。SVG と動きの表を読む `drawing.cpp`、文書を組む `document.cpp` とページの分け方を選ぶ `pages.cpp`（どれも PC で試せる）、隣の画面に送る `draw.cpp`。下の「絵を出す」 |
 | `main/voice/` | 声。読み上げ `tts.cpp`、文字起こし `stt.cpp` `listen.cpp`、Realtime `realtime.cpp` `rt.cpp`（CoreS3 だけ）。ウェイクワード（`voice_wakenet`）は空の実装で、`voice.cpp` が `dev: wakenet=<値>` をログに出すだけ。QEMU は `voice.cpp` の空の実装 |
 | `main/robot/` | `motion.cpp` が顔と首の動きを決め、`robot.cpp` が持ち主に合わせて両方に伝える（下の「動きを足す」）。人の追跡とビートは、まだ `dev: tracker=<値>` `dev: beat=<値>` をログに出すだけ。LED にはドライバーがなく、持ち主だけが決まる |
 
@@ -74,14 +74,14 @@ pwsh -File firmware/next/provision.ps1 -Port COM9
 - **代わりのモデルを使う設定（`fallbacks: "default"`、ベータ版）を入れている。** Claude が安全上の理由で断ったときは、API が別のモデルに答えさせることがある
 - 料金（100 万トークンあたり）は、入力 $4、出力 $20（2026-12 に確かめた値）。考えた分も出力に数える。代わりのモデルの料金は違うことがある。前の会話も毎回送るので、会話が長くなるほど入力が増える。会話の記録が 24 件以上たまったら、次に話しかけたときに全部忘れる（仕様の `MAX_HISTORY`。1 往復で 2 件、ツールを 1 回使うとさらに 2 件）
 - 送る回数の上限は、1 時間に 100 回、1 日に 1,000 回（`next/zclaw/main/config.h` の `RATELIMIT_*`）。ツールを使うと、1 回の頼みごとで 2 回以上送る。**これは料金の上限ではない。** 料金の上限は Claude Console で決める
-- 使えるツールは `robot_motion`（動き）、`robot_outfit`（着替え）、`robot_draw`（隣の画面に絵を出す。下の「絵を出す」）、`robot_slides`（スライドを見せながら話す。同じ）だけ。写真・記憶・予定のツールは、まだつないでいない
+- 使えるツールは `robot_motion`（動き）、`robot_outfit`（着替え）、`robot_draw`（隣の画面に絵を出す。下の「絵を出す」）、`robot_slides`（スライドを見せながら話す。同じ）、`robot_doc`（飾りの付いた文書を出す。同じ）だけ。写真・記憶・予定のツールは、まだつないでいない
 - 本体で頼むときは、ホームで顔をタップして入力欄を出し、入力欄をタップするとキーボードが開く（下の「入力欄とキーボード」）。「確定」で送る（API キーが入っていれば料金がかかる）。返事と、失敗したときの理由は、下の吹き出しに出る（下の「返事の吹き出し」）。UART にも `{"reply":"…"}` と出す。漢字にするには、辞書を入れる（下の「かな漢字変換」）
 - 通信が失敗したときは、2 秒後と 4 秒後に送り直す。Telegram を受けている間も返事を送れるように、zclaw の `http_gate`（通信を 1 つずつにする鍵）は使わない
 
 ### 絵を出す
 
 Claude が書いた SVG を、本体で中間の形（IR）に変えて、隣の画面に送る。動く部品（回る・揺れる・往復・流れる・点滅）の位置は本体が計算して送り続ける。変換と描く側は [esp32-dual-svg-renderer](https://github.com/dj-oyu/esp32-dual-svg-renderer)。
-いまの送り先は USB の口で、PC が中継する。画面は 1 秒ごとに自分の大きさを名乗る。**Claude に画面の話と `robot_draw`・`robot_slides` を渡すのは、画面がつながっているときだけ**で、大きさも名乗ったものを書く。つながっているかは頼みごとの始めに見て、新しくつながっていたら、新しい会話にする。
+いまの送り先は USB の口で、PC が中継する。画面は 1 秒ごとに自分の大きさを名乗る。**Claude に画面の話と `robot_draw`・`robot_slides`・`robot_doc` を渡すのは、画面がつながっているときだけ**で、大きさも名乗ったものを書く。つながっているかは頼みごとの始めに見て、新しくつながっていたら、新しい会話にする。
 
 ```powershell
 uv run firmware/next/svg_bridge.py COM9
@@ -93,6 +93,19 @@ PC の窓に絵が出る。`--to <Guition の COM>` で Guition へも送る。C
 
 ```powershell
 uv run firmware/next/svg_bridge.py COM9 --draw firmware/next/slides_example.json
+```
+
+**文書**（`robot_doc`）は、Claude が SVG を書かずに中身だけを書く。1 行が 1 つのかたまりで、行の頭の印（`#` 表紙、`##` 章、`=` 数字のカード、`:` 用語、`@` 年表、`|` 表、`1.` 手順、`!` 注意、`>` 囲み、`~` 出典、`%` 絵の窓など。全部は `zc_json.c` の道具の説明）が形を決める。折り返し、ページ分け、余白、色は `document.cpp` が受け持つ。24 ページまで。
+
+- ページ分け: これ以上切らないかたまりごとに高さを測り、空きと、表や見出しのちぎれが少ない分け方を選ぶ（`pages.cpp`）。余った高さは、行の間、間隔、枠の中の余白に配る。字の大きさも 0.94〜1.2 倍の中から選ぶ。
+- 画面の大きさ: 広さに合わせて字の大きさを決める。PC では 320×240 から 1280×800 まで、縦長も含めて見た。小さな画面では、ページの数が増える。
+- 絵の窓: `pictures` の SVG を、横に文を並べるか、横いっぱいに置く。`moves` で動かせる。
+- 字の形は、画面で見分けられない範囲で線を減らしてから IR にする（`plain_glyph`）。スライドと絵にも効く。
+
+読み上げるのは返事の要点だけで、ページは画面の右を触ると次、左の 3 分の 1 を触ると前へ進む。見本は次のとおりで、Claude は使わない。
+
+```powershell
+uv run firmware/next/svg_bridge.py COM9 --draw firmware/next/doc_example.json
 ```
 
 テーマカラー（バイオレットと桜色、背景にも色）は、画面の話と一緒に Claude に伝える（`zc_json.c` の `SCREEN`）。声を使わずに本物の Claude に頼むときは、USB の口に `ask <文>` と送る（Claude の料金がかかる）。

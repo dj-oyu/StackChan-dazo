@@ -15,7 +15,7 @@
 extern "C" {
 #endif
 
-typedef enum { CHAT_UNKNOWN, CHAT_MOTION, CHAT_OUTFIT, CHAT_DRAW } ChatTool;   // 知らない名前 / robot_motion / robot_outfit / robot_draw か robot_slides（引数で分かる）
+typedef enum { CHAT_UNKNOWN, CHAT_MOTION, CHAT_OUTFIT, CHAT_DRAW } ChatTool;   // 知らない名前 / robot_motion / robot_outfit / robot_draw・robot_slides・robot_doc（引数で分かる）
 typedef struct {
     char id[64];
     ChatTool tool;

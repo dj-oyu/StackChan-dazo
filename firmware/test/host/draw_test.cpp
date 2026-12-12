@@ -1,5 +1,5 @@
 // 絵の道具（next/components/draw/drawing.cpp）のテスト。引数の JSON から IR を作り、相手の側（next/svg の renderer）で描いた画素を見る
-#include "drawing.h"
+#include "document.h"
 #include <stdio.h>
 #include <string.h>
 #include <string>
@@ -139,6 +139,52 @@ int main(int, char **argv) {
         lots += {(char)(0xE0 | c >> 12), (char)(0x80 | (c >> 6 & 63)), (char)(0x80 | (c & 63))};
     }
     CHECK(!read(R"({"svg":"<svg viewBox=\"0 0 800 480\"><text font-size=\"20\">)" + lots + R"(</text></svg>"})") && strstr(s_why, "減らす"));
+
+    // 文書: 行の頭の印で形が決まり、ページに分かれる。どのページも描けて、中身が下のページ番号の所まで出ない
+    static DocWork o;
+    auto doc = [&](const std::string &t, int w, int h, const std::string &pictures = "[]") {
+        static char buf[32 * 1024];
+        std::string j = "{\"pictures\":" + pictures + ",\"text\":\"";
+        for (char c : t) c == '\n' ? j += "\\n" : c == '"' ? j += "\\\"" : j += c;
+        snprintf(buf, sizeof buf, "%s\"}", j.c_str());
+        return doc_read(k, o, js_parse(buf, strlen(buf)), w, h, d, s_has_font ? &s_font : nullptr, pool, sizeof pool, s_text, s_why, sizeof s_why);
+    };
+    auto turn_to = [&](int i) {
+        d.svg.out_buf = (uint8_t *)k.page[i].ir, d.svg.out_len = k.page[i].ir_len, d.moves = k.page[i].moves;
+        memcpy(d.move, k.page[i].move, sizeof d.move);
+        show();
+        return svg_renderer_render_active(&r, 0);
+    };
+    const std::string mix = "# 題**名** | 札 | 言いたいこと\n[一次] 段落 <b> & **強調**の文。\n= 320 | MHz | 速さ | 説明\n= 3 | 系統\n## 見出し | POSITION\n: 言葉 | 札 | 説明\n@ 2026-03 | 発表 | 文\n"
+                            "| 甲 | 乙 |\n|---|---|\n| 1 | **2** |\n1. やる | 説明\n- 箇条\n! 注意 | 文\n> 大事\n~ 出典\n";
+    static const int SIZE[][2] = {{800, 480}, {480, 800}, {1024, 600}, {1280, 720}, {720, 720}, {320, 240}};
+    for (const auto &z : SIZE) {
+        CHECK(doc(mix, z[0], z[1]) && k.pages >= 1 && !s_why[0] && !k.say[0]);
+        CHECK(doc(mix + "## 長い章\n" + lots.substr(0, 2400) + "\n", z[0], z[1]) && k.pages >= 2);   // 入りきらない分は、次のページへ
+        CHECK(doc("\n=\n|\n| |\n:  | | |\n**\n#\n# \n1.\n[\n[]\n@ ||||\n% \n" + std::string(1500, 'x') + "\n" + std::string("\xE3\x81"), z[0], z[1]) || strstr(s_why, "絵がない"));   // 欠けた書き方でも止まらない
+        CHECK(doc("= 1\n: \n! \n> \n@ a\n" + std::string(1500, 'x'), z[0], z[1]));
+    }
+    many = mix + mix + mix + "## 章\n" + lots.substr(0, 1500) + "\n" + mix;
+    CHECK(doc(many, 800, 480) && k.pages >= 4);
+    for (int i = 0; i < k.pages; i++) {
+        CHECK(turn_to(i));
+        int bar = 0, low = 0;   // 上の帯は、読んだ所まで。番号のすぐ上の行には、何もない
+        for (int x = 0; x < 800; x++) bar += s_fb[800 + x] != s_fb[800 * 479 + 799], low += s_fb[800 * 446 + x] != s_fb[800 * 479 + 799];
+        CHECK(abs(bar - 800 * (i + 1) / k.pages) <= 1 && low == 0);
+    }
+    many = "";
+    for (int i = 0; i < 45; i++) many += "## 章\n" + lots.substr((size_t)i * 30, 360) + "\n";
+    CHECK(!doc(many, 320, 240) && strstr(s_why, "長すぎる") && k.pages == 0);
+    CHECK(!doc(" \n", 800, 480) && s_why[0]);
+    // 絵の窓: 絵は縮めて置かれ、動きの中心と動く先も合う。窓の外には出ない
+    const std::string red_box = R"([{"svg":"<svg viewBox='0 0 100 100' width='9'><rect id='b' x='-50' y='40' width='70' height='20' fill='red'/></svg>","moves":[{"id":"b","move":"flow","seconds":2,"dx":50}]}])";
+    CHECK(doc("% 1 | 題 | 説明\n- 箇条\n", 800, 480, red_box) && k.pages == 1 && k.page[0].moves == 1 && turn_to(0));
+    const float zoom = k.page[0].move[0].dx / 50;
+    CHECK(zoom > 2 && abs(reds() - (int)(20 * 20 * zoom * zoom)) < 80 * zoom);   // 窓の左にはみ出した 50 は見えない
+    CHECK(doc("文だけ", 800, 480, red_box) && k.page[0].moves == 1);             // 文に「% 番号」がなければ、最後に出す
+    CHECK(!doc("% 2 | 題", 800, 480, red_box) && strstr(s_why, "「% 2」の絵がない"));
+    CHECK(!doc("% 1 | 題\n% 1", 800, 480, red_box) && strstr(s_why, "2 回"));
+    CHECK(!doc("% 1", 800, 480, R"([{"svg":"だめ"}])") && strstr(s_why, "1 枚目の絵"));
 
     // 画面の写真: 「svgshot <何文字目から> <全部の長さ> <全部の crc32> <文字>」を集める。抜けた分と、前の写真の残りは足さない
     static char pic[16];

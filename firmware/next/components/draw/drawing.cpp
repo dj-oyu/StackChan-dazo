@@ -6,6 +6,7 @@
 #include "ir_framing.h"
 
 static constexpr float kPi = 3.14159265f;
+static constexpr float kPlain = 0.007f, kPlainMost = 0.16f;   // 字の形で許すずれ。字の大きさに対する割合と、上限
 
 static bool number(js_val v, float *out) {
     char s[32];
@@ -76,7 +77,7 @@ static bool read_move(Drawing &d, js_val v, char *why, size_t n) {
     return true;
 }
 
-static void swap_signs(char *s) {   // 画面のフォントにない記号を、形の近い字に替える（長くならない）
+void swap_signs(char *s) {   // 画面のフォントにない記号を、形の近い字に替える（長くならない）
     static const struct { const char *from, *to; } SIGNS[] = {{"−", "-"}, {"–", "-"}, {"—", "-"}, {"•", "・"}, {"～", "〜"}, {"≤", "≦"}, {"≥", "≧"}};
     char *o = s;
     while (*s) {
@@ -89,23 +90,104 @@ static void swap_signs(char *s) {   // 画面のフォントにない記号を�
     *o = '\0';
 }
 
+// 字の形を、画面で見分けられない範囲で簡単にしてから渡す。線が減るので、1 枚に入る字が増え、送るのも描くのも速くなる
+struct Plain {
+    const svg_glyph_sink_t *to;
+    void *ctx;
+    float slack, x, y;                 // 許すずれ / 渡し終えた点
+    enum { NONE, EDGE, CURVE } held;   // まだ渡していない線
+    float kx, ky, ex, ey, off;         // その曲がり方と終わり / まとめたときのずれの合計
+};
+static bool let_go(Plain &p) {
+    const auto held = p.held;
+    p.held = Plain::NONE, p.off = 0;
+    if (held == Plain::NONE) return true;
+    p.x = p.ex, p.y = p.ey;
+    return held == Plain::EDGE ? p.to->line_to(p.ctx, p.ex, p.ey) : p.to->quad_to(p.ctx, p.kx, p.ky, p.ex, p.ey);
+}
+static float off_line(float px, float py, float ax, float ay, float bx, float by) {   // 点 p と線分 ab の離れ
+    const float dx = bx - ax, dy = by - ay, d2 = dx * dx + dy * dy;
+    float t = d2 > 0 ? ((px - ax) * dx + (py - ay) * dy) / d2 : 0;
+    t = t < 0 ? 0 : t > 1 ? 1 : t;
+    return hypotf(px - ax - t * dx, py - ay - t * dy);
+}
+static bool plain_move(void *c, float x, float y) {
+    Plain &p = *(Plain *)c;
+    return let_go(p) && (p.x = x, p.y = y, p.to->move_to(p.ctx, x, y));
+}
+static bool plain_line(void *c, float x, float y) {
+    Plain &p = *(Plain *)c;
+    if (p.held == Plain::EDGE) {   // 前の線と、ほぼまっすぐにつながる
+        const float off = off_line(p.ex, p.ey, p.x, p.y, x, y);
+        if (p.off + off < p.slack) return p.ex = x, p.ey = y, p.off += off, true;
+    }
+    if (!let_go(p)) return false;
+    return p.held = Plain::EDGE, p.ex = x, p.ey = y, true;
+}
+static bool plain_quad(void *c, float kx, float ky, float x, float y) {
+    Plain &p = *(Plain *)c;
+    const float sx = p.held ? p.ex : p.x, sy = p.held ? p.ey : p.y;
+    if (off_line(kx, ky, sx, sy, x, y) / 2 < p.slack * 0.7f) return plain_line(c, x, y);   // ほぼまっすぐ
+    if (p.held == Plain::CURVE) {   // 続く 2 つの曲線を 1 つにする。曲がり方は、両端の向きが交わる所
+        const float ax = p.kx - p.x, ay = p.ky - p.y, bx = x - kx, by = y - ky, cross = ax * by - ay * bx;
+        if (fabsf(cross) > 1e-6f) {
+            const float u = ((x - p.x) * by - (y - p.y) * bx) / cross, v = ((x - p.x) * ay - (y - p.y) * ax) / cross;   // 初めの点から前へ u、終わりの点から後ろへ v
+            if (u > 0 && v > 0) {
+                const float mx = p.x + u * ax, my = p.y + u * ay;
+                float off = 1e9f, ox = p.x, oy = p.y;
+                for (int i = 1; i <= 8; i++) {
+                    const float t = i / 8.f, a = (1 - t) * (1 - t), b = 2 * t * (1 - t), nx = a * p.x + b * mx + t * t * x, ny = a * p.y + b * my + t * t * y;
+                    off = fminf(off, off_line(p.ex, p.ey, ox, oy, nx, ny));
+                    ox = nx, oy = ny;
+                }
+                if (p.off + off < p.slack) return p.kx = mx, p.ky = my, p.ex = x, p.ey = y, p.off += off, true;
+            }
+        }
+    }
+    if (!let_go(p)) return false;
+    return p.held = Plain::CURVE, p.kx = kx, p.ky = ky, p.ex = x, p.ey = y, true;
+}
+static bool plain_cubic(void *c, float a, float b, float d, float e, float x, float y) {
+    Plain &p = *(Plain *)c;
+    return let_go(p) && (p.x = x, p.y = y, p.to->cubic_to(p.ctx, a, b, d, e, x, y));
+}
+static bool plain_close(void *c) {
+    Plain &p = *(Plain *)c;
+    return let_go(p) && p.to->close_path(p.ctx);
+}
+bool plain_glyph(uint32_t c, float size, const svg_glyph_sink_t *sink, void *ctx, float *advance, void *font) {
+    static const svg_glyph_sink_t PLAIN = {plain_move, plain_line, plain_quad, plain_cubic, plain_close};
+    Plain p = {sink, ctx, fminf(size * kPlain, kPlainMost), 0, 0, Plain::NONE, 0, 0, 0, 0, 0};
+    return svg_ttf_glyph_provider(c, size, sink ? &PLAIN : nullptr, &p, advance, font);
+}
+
+bool drawing_svg(Drawing &d, char *text, svg_ttf_font_t *font, uint8_t *ir, size_t ir_cap, char *why, size_t n) {
+    d.moves = 0;
+    swap_signs(text);
+    svg_interpreter_init(&d.svg, ir, ir_cap);
+    if (font) svg_interpreter_set_glyph_provider(&d.svg, plain_glyph, font);
+    if (strstr(text, "<svg") && svg_interpreter_compile_svg(&d.svg, text, strlen(text))) return true;
+    return snprintf(why, n, d.svg.last_error == SVG_ERR_IR_OVERFLOW ? "絵が複雑すぎる。文字か図形を減らす。" : "svg を読めない。"), false;
+}
+
+bool drawing_moves(Drawing &d, js_val moves, float k, float x, float y, char *why, size_t n) {
+    js_iter it = js_iter_begin(moves);
+    for (js_val v; js_next(&it, nullptr, &v);) {
+        if (d.moves == kMoves) return snprintf(why, n, "moves は %d 個まで。", kMoves), false;
+        if (!read_move(d, v, why, n)) return false;
+        DrawMove &m = d.move[d.moves - 1];
+        m.cx = m.cx * k + x, m.cy = m.cy * k + y, m.dx *= k, m.dy *= k;
+    }
+    return true;
+}
+
 bool drawing_read(Drawing &d, js_val input, svg_ttf_font_t *font, uint8_t *ir, size_t ir_cap, char *text, char *why, size_t n) {
     why[0] = '\0';
-    d.moves = 0;
     const int32_t len = js_str(js_get(input, "svg"), text, kSvgMax);
     if (len <= 0) return snprintf(why, n, "svg がない。"), false;
     if ((size_t)len >= kSvgMax) return snprintf(why, n, "svg が長すぎる。もっと簡単な絵にする。"), false;
-    swap_signs(text);
-    svg_interpreter_init(&d.svg, ir, ir_cap);
-    if (font) svg_interpreter_set_glyph_provider(&d.svg, svg_ttf_glyph_provider, font);
-    if (!strstr(text, "<svg") || !svg_interpreter_compile_svg(&d.svg, text, strlen(text)))
-        return snprintf(why, n, d.svg.last_error == SVG_ERR_IR_OVERFLOW ? "絵が複雑すぎる。文字か図形を減らす。" : "svg を読めない。"), false;
-    js_iter it = js_iter_begin(js_get(input, "moves"));
-    js_val v;
-    while (js_next(&it, nullptr, &v)) {
-        if (d.moves == kMoves) return snprintf(why, n, "moves は %d 個まで。", kMoves), false;
-        if (!read_move(d, v, why, n)) return false;
-    }
+    if (!drawing_svg(d, text, font, ir, ir_cap, why, n)) return false;
+    if (!drawing_moves(d, js_get(input, "moves"), 1, 0, 0, why, n)) return false;
     if (!font && strstr(text, "<text")) snprintf(why, n, "text の文字は出ていない。");
     return true;
 }
@@ -123,7 +205,7 @@ bool deck_read(Deck &k, char mark, js_val input, Drawing &work, svg_ttf_font_t *
     k.pages = 0;
     js_iter it = js_iter_begin(js_get(input, "pages"));
     for (js_val v; js_next(&it, nullptr, &v); pages++) {
-        if (pages == kPages) return snprintf(why, n, "pages は %d ページまで。", kPages), false;
+        if (pages == kSlides) return snprintf(why, n, "pages は %d ページまで。", kSlides), false;
         const size_t left = ir_cap - used;
         char reason[128];
         if (!drawing_read(work, v, font, ir + used, left < IR_MAX_BUFFER_BYTES ? left : IR_MAX_BUFFER_BYTES, text, reason, sizeof reason))

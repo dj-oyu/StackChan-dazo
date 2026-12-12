@@ -25,7 +25,8 @@
     "firmware/next/components/face3d/face3d_data.cpp": 2020,
     "firmware/next/components/face3d/raster.cpp": 464,
     "firmware/next/components/face3d/rain.cpp": 570,
-    "firmware/next/components/zclaw/zc_json.c": 408,
+    "firmware/next/components/zclaw/zc_json.c": 435,
+    "firmware/next/components/draw/document.cpp": 760,
     "firmware/next/components/jscan/jscan.c": 560,
     "firmware/test/host/jscan_test.cpp": 580,
     "firmware/next/components/mu/src/mu_core.c": 956,
@@ -42,7 +43,7 @@
       "max_files": 5
     },
     "firmware/test/host": {
-      "max_lines": 5614,
+      "max_lines": 5660,
       "max_files": 33
     },
     "firmware/tools/harness": {
@@ -58,7 +59,7 @@
       "max_files": 49
     },
     "firmware/next/components/zclaw": {
-      "max_lines": 1168,
+      "max_lines": 1195,
       "max_files": 10
     },
     "firmware/next/components/face3d": {
@@ -78,8 +79,8 @@
       "max_files": 3
     },
     "firmware/next/components/draw": {
-      "max_lines": 498,
-      "max_files": 4
+      "max_lines": 1440,
+      "max_files": 8
     },
     "firmware/next/components/jscan": {
       "max_lines": 1403,
@@ -271,6 +272,8 @@
     "2026-12-12: 出した絵の写真を Claude が見る（ユーザーの希望: 自分の書いた SVG の出来を、希望に応じて取り込む）。robot_draw の引数 look が true のときだけ、隣の画面が撮った JPEG を少しずつ取り寄せ、ツールの結果に付ける。集める所は PC で試せる drawing.cpp の picture_take、頼む・頼み直す所は draw.cpp。文字も描くようにした分と合わせて next/components/draw 274 → 359。zc_json.c に画像付きの結果 chat_result_jpeg、zclaw 1099 → 1124。test/host 5516 → 5555。状態と遷移は増やしていない",
     "2026-12-12: 絵の画面の大きさを、画面に名乗らせる（ユーザー: 固定で書くなら慎重に）。svglink に横と縦を足し、draw.cpp の draw_screen から頭の文へ渡す。つながっているときだけ、画面の話と robot_draw を頭に書く。ライブラリを 5b0b29b に上げ、増えた命令を drawing.cpp で飛ばせるようにした。変換は 22 KB までスタックを使うので、主のタスクではなく絵のタスク（PSRAM に 32 KB）でする（主のタスクがあふれて再起動した）。next/components/draw 359 → 392、zclaw 1124 → 1151、test/host 5555 → 5577。状態と遷移は増やしていない",
     "2026-12-12: スライドの道具 robot_slides（ユーザーと決めた、SVG の使い道の 1 つ目）。ページごとの絵と話す文を受け取り、話す文の頭に印（\\f と資料の番号 1 字）を付けて返事とつなぎ、読み上げが印を越えたらページをめくる。字幕の印の仕組み（voice/caption.h）に乗せたので、状態と遷移は増やしていない。drawing.cpp に deck_read（PC で試せる）、draw.cpp に put・draw_turn、brain.cpp に reply（話す文と返事をつなぐ）、tts.cpp に voice_page。zc_json.c は道具の説明とスキーマで 400 行を 7 行超えた。next/components/draw 392 → 497、zclaw 1151 → 1167、test/host 5577 → 5614",
-    "2026-12-12: 絵のテーマカラー（ユーザーの希望: バイオレットと桜色、背景にも色）を画面の話に 1 行足した。robot_draw と robot_slides を strict にし（本物の Claude の 1 回目の引数が読めず、作り直しで 23 秒よけいに待ったため）、pages が配列でないときの断り方を 1 行足した。zc_json.c 407 → 408、zclaw 1167 → 1168、draw 497 → 498"
+    "2026-12-12: 絵のテーマカラー（ユーザーの希望: バイオレットと桜色、背景にも色）を画面の話に 1 行足した。robot_draw と robot_slides を strict にし（本物の Claude の 1 回目の引数が読めず、作り直しで 23 秒よけいに待ったため）、pages が配列でないときの断り方を 1 行足した。zc_json.c 407 → 408、zclaw 1167 → 1168、draw 497 → 498",
+    "2026-12-12: 文書の道具 robot_doc（ユーザーと決めた、SVG の使い道の 2 つ目。見た目はユーザーの添付した文書にならう）。Claude は行の頭の印で中身だけを書き、字の幅を測って折り返し、ページに分け、SVG を作るのは本体の document.cpp・document.h（+2 ファイル・505 行。印ごとの形を 1 つずつ描くので 400 行を超えた）。できたページはスライドと同じ置き場に入れるので、状態と遷移は増やしていない。ページは画面を触ってめくる（svgtap）。zc_json.c 408 → 430、zclaw 1168 → 1190、draw 498 → 1030、test/host 5614 → 5642",
+    "2026-12-12: 文書の組版を作り込んだ（ユーザー: 余白が目立ちすぎる、違う大きさの画面でもなんとか読めるように、SVG を差し込む窓がほしい）。かたまりを 4 通りの詰め具合で測り、空きの少ないページの分け方を選ぶ pages.cpp・pages.h（+2 ファイル・59 行）、余りの高さの配り方、画面の広さに合わせた字の大きさ、絵の窓（pictures と「% 番号」）、字の線を減らす plain_glyph。document.cpp 505 → 760、draw 1030 → 1440、zc_json.c 430 → 435、zclaw 1190 → 1195、test/host 5642 → 5660"
   ]
 }

@@ -3,7 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "drawing.h"
+#include "document.h"
 #include "esp_attr.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -25,9 +25,10 @@ static constexpr int kTickMs = 33;
 struct Store {
     DrawPage now;                     // 今の絵。IR は ir にある
     Drawing work;                     // 変換している途中の絵（だめなら今の絵を残す）
-    Deck deck;                        // 最後のスライド。IR は slides にある
+    Deck deck;                        // 最後のスライドか文書。IR は slides にある
     uint8_t ir[kIrMax], work_ir[kIrMax], slides[kIrMaxDeck], pkt[kPktMax];
     char b64[kB64Max], text[kSvgMax], pic[kPicMax];
+    DocWork doc;
     svg_ttf_font_t font;
 };
 static Store *s;
@@ -36,7 +37,7 @@ static struct { js_val input; char *why; size_t n; bool ok, deck; } s_job;   // 
 static TaskHandle_t s_task;
 static SemaphoreHandle_t s_done;      // s_job が終わった
 static std::atomic<int> s_deck, s_turn;   // 最後のスライドの印の番号（'0'〜'9'。なければ 0）/ めくってほしいページ（なければ 0）
-static int s_page;                    // 映しているスライドのページ。スライドでなければ 0
+static std::atomic<int> s_page, s_pages;   // 映しているスライドか文書のページ。どちらでもなければ 0 / 全部のページ
 static int s_have;                    // 今の絵の番目（1, 2, …）。なければ 0
 static std::atomic<int64_t> s_start;  // 動きの始まり
 static std::atomic<uint32_t> s_id;    // 今の絵の番号。まだ送っていなければ 0
@@ -74,7 +75,7 @@ static void put(const DrawPage &p, int page) {   // この絵を出す。送る�
     s->now = p;
     memcpy(s->ir, p.ir, p.ir_len);
     s->now.ir = s->ir;
-    s_page = page;
+    s_page = page, s_pages = page ? s->deck.pages : 0;
     s_have++;
     s_id = 0;
     s_start = esp_timer_get_time();
@@ -92,9 +93,14 @@ static bool read_job() {   // s_job の引数を読み、絵を出す
         if (!deck_read(s->deck, (char)mark, s_job.input, s->work, font, s->slides, kIrMaxDeck, s->text, s_job.why, s_job.n)) return false;
         snprintf(s_job.why, s_job.n, "スライド %d ページを用意し、1 ページ目を出した。say は、返事と一緒に読み上げる。", s->deck.pages);
         page = 1;
+    } else if (js_type(js_get(s_job.input, "text")) == JS_STR) {
+        s_job.deck = true;
+        if (!doc_read(s->deck, s->doc, s_job.input, s_width, s_height, s->work, font, s->slides, kIrMaxDeck, s->text, s_job.why, s_job.n)) return false;
+        snprintf(s_job.why, s_job.n, "文書を %d ページに組み、1 ページ目を出した。画面の右を触ると次、左を触ると前のページになる。", s->deck.pages);
+        page = 1;
     } else if (js_int(js_get(s_job.input, "page"), &page)) {
-        if (page < 1 || page > s->deck.pages) return snprintf(s_job.why, s_job.n, "そのページはない。今あるスライドは %d ページ。", s->deck.pages), false;
-        snprintf(s_job.why, s_job.n, "スライドの %d ページ目を出した。", (int)page);
+        if (page < 1 || page > s->deck.pages) return snprintf(s_job.why, s_job.n, "そのページはない。今あるのは %d ページ。", s->deck.pages), false;
+        snprintf(s_job.why, s_job.n, "%d ページ目を出した。", (int)page);
     }
     if (page) return put(s->deck.page[page - 1], (int)page), true;
     if (!drawing_read(s->work, s_job.input, font, s->work_ir, kIrMax, s->text, s_job.why, s_job.n)) return false;
@@ -115,7 +121,7 @@ static void task(void *) {
         const int turn = s_turn.exchange(0);
         if (turn && turn != s_page && turn <= s->deck.pages) {
             put(s->deck.page[turn - 1], turn);
-            ESP_LOGI(TAG, "スライドの %d ページ目", turn);
+            ESP_LOGI(TAG, "%d ページ目にめくった", turn);
         }
         if (!linked()) { sent = 0; continue; }
         const int64_t now = esp_timer_get_time();
@@ -173,7 +179,7 @@ DrawResult draw_show(js_val input, char *why, size_t n) {
     xTaskNotifyGive(s_task);
     xSemaphoreTake(s_done, portMAX_DELAY);
     if (!s_job.ok) { ESP_LOGW(TAG, "絵を断った: %s", why); return DRAW_BAD; }
-    ESP_LOGI(TAG, "%s: 読むのに %d ms", s_job.deck ? "スライド" : "絵", (int)((esp_timer_get_time() - t0) / 1000));
+    ESP_LOGI(TAG, "%s: 読むのに %d ms", s_job.deck ? "スライドか文書" : "絵", (int)((esp_timer_get_time() - t0) / 1000));
     s_pic = {s->pic, kPicMax, 0, 0, 0};
     s_shot = SHOT_WAIT;
     s_asked = 0;
@@ -183,6 +189,13 @@ DrawResult draw_show(js_val input, char *why, size_t n) {
 const char *draw_script() { return s && s_job.ok && s_job.deck ? s->deck.say : ""; }
 
 void draw_turn(int deck, int page) { if (deck && deck == s_deck) s_turn = page; }
+
+static void tap(const char *line) {   // 画面の左の 3 分の 1 なら前、ほかは次のページ
+    int x;
+    if (sscanf(line, "svgtap %d", &x) != 1 || !s_page) return;
+    const int to = s_page + (x < s_width / 3 ? -1 : 1);
+    if (to >= 1 && to <= s_pages) s_turn = to;
+}
 
 static void ask() {   // 写真の続きを頼む
     printf("{\"shot\":%u}\n", (unsigned)s_pic.len);
@@ -214,6 +227,7 @@ static void shot_line(const char *line) {
 bool draw_command(const char *line) {
     if (strncmp(line, "svglink ", 8) == 0) return link_up(line), true;
     if (strncmp(line, "svgshot ", 8) == 0) return shot_line(line), true;
+    if (strncmp(line, "svgtap ", 7) == 0) return tap(line), true;
     if (strcmp(line, "drawshot") == 0) {
         const char *jpeg;
         size_t len;

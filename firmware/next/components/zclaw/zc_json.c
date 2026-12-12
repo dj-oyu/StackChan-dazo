@@ -8,7 +8,7 @@
 #endif
 
 enum { kMaxTokens = 8192 };   // 考える分も含む
-static const char *MOTION = "robot_motion", *OUTFIT = "robot_outfit", *DRAW = "robot_draw", *SLIDES = "robot_slides";
+static const char *MOTION = "robot_motion", *OUTFIT = "robot_outfit", *DRAW = "robot_draw", *SLIDES = "robot_slides", *DOC = "robot_doc";
 
 static const char *outfit_name(int i) {   // sc_outfit_t の順
     static const char *NAMES[] = {"normal", "hacker"};
@@ -48,6 +48,7 @@ static const char *SCREEN =
     "描いてと頼まれたときのほか、次のようなときは、頼まれなくても絵を出すことを勧めます。\n"
     "- 図説: 物のしくみ、中の作り、部品のつなぎ方、ピンの並び、場所の関係を説明するとき\n"
     "- スライド: まとまった話を、何ページかに分けて見せながら話すとき\n"
+    "- 文書（robot_doc）: 調べたことのまとめ、比較、用語の説明のように、目で読むほうがよい話をするとき\n"
     "- 手順: 作業を 1 段階ずつ進めるとき\n"
     "- グラフや表: 数を比べるとき、変わり方を見せるとき\n"
     "- 動く図: 電流、歯車、波のように、動きで分かるものを説明するとき\n"
@@ -98,7 +99,7 @@ static void tool_def(jw *w, const char *tool_name, const char *description, cons
 }
 
 // robot_draw と robot_slides のスキーマ。読むのは components/draw（drawing.cpp）。moves の move の名前は、あちらの表と同じにする
-#define PICTURE_SCHEMA \
+#define PICTURE_SCHEMA_ONLY \
     "\"svg\":{\"type\":\"string\",\"description\":\"<svg viewBox=...> から </svg> まで\"}," \
     "\"moves\":{\"type\":\"array\",\"description\":\"動かす部品。なければ止まった絵\",\"items\":{\"type\":\"object\",\"properties\":{" \
     "\"id\":{\"type\":\"string\",\"description\":\"svg の中の g か図形の id。1 つの id に動きは 1 つ\"}," \
@@ -106,7 +107,8 @@ static void tool_def(jw *w, const char *tool_name, const char *description, cons
     "\"seconds\":{\"type\":\"number\",\"description\":\"1 周期の秒数。0.2 以上\"}," \
     "\"cx\":{\"type\":\"number\"},\"cy\":{\"type\":\"number\"},\"degrees\":{\"type\":\"number\"}," \
     "\"dx\":{\"type\":\"number\"},\"dy\":{\"type\":\"number\"}}," \
-    "\"required\":[\"id\",\"move\",\"seconds\"],\"additionalProperties\":false}},"
+    "\"required\":[\"id\",\"move\",\"seconds\"],\"additionalProperties\":false}}"
+#define PICTURE_SCHEMA PICTURE_SCHEMA_ONLY ","
 static const char DRAW_SCHEMA[] =
     "{\"type\":\"object\",\"properties\":{" PICTURE_SCHEMA
     "\"look\":{\"type\":\"boolean\",\"description\":\"true なら、画面に出た絵の写真が結果に付く\"}},"
@@ -116,8 +118,13 @@ static const char SLIDES_SCHEMA[] =
     "\"pages\":{\"type\":\"array\",\"description\":\"新しいスライドの全部のページ。順番どおりに\",\"items\":{\"type\":\"object\",\"properties\":{" PICTURE_SCHEMA
     "\"say\":{\"type\":\"string\",\"description\":\"このページを見せながら話す文\"}},"
     "\"required\":[\"svg\",\"say\"],\"additionalProperties\":false}},"
-    "\"page\":{\"type\":\"integer\",\"description\":\"pages の代わりに渡すと、前に作ったスライドのこのページ（1 から）を、もう一度出す\"}},"
+    "\"page\":{\"type\":\"integer\",\"description\":\"pages の代わりに渡すと、前に作ったスライドか文書のこのページ（1 から）を、もう一度出す\"}},"
     "\"additionalProperties\":false}";
+
+static const char DOC_SCHEMA[] =
+    "{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\",\"description\":\"文書の全部\"},"
+    "\"pictures\":{\"type\":\"array\",\"description\":\"文書の窓に差し込む絵。6 枚まで\",\"items\":{\"type\":\"object\",\"properties\":{" PICTURE_SCHEMA_ONLY
+    "},\"required\":[\"svg\"],\"additionalProperties\":false}}},\"required\":[\"text\"],\"additionalProperties\":false}";
 
 // Anthropic の側で動くツール（Web の検索・ページの取得）。結果は返事の content に入って返る。
 // 回数を絞る。コードが読み終えた結果（動的な絞り込み）は返事に入れさせず、返事と履歴を小さく保つ
@@ -194,6 +201,26 @@ static void write_head(Chat *c) {
             "返事の文は最後のページのまま読み上げられるので、say と同じことは書かず、締めのひとことだけにする。");
         jw_key(w, "input_schema"); jw_raw(w, SLIDES_SCHEMA, sizeof SLIDES_SCHEMA - 1);
         jw_obj_end(w);
+        jw_obj(w);
+        jw_key(w, "name"); jw_str(w, DOC); jw_key(w, "strict"); jw_bool(w, true);
+        jw_key(w, "description"); jw_str(w,
+            "飾りの付いた文書を画面に出す。色、字の大きさ、折り返し、ページ分けは画面の側でするので、中身だけを書く。1 行が 1 つのかたまりで、行の頭の印が形を決める。| は欄の区切りで、後ろの欄は省ける。\n"
+            "# 題名 | 小さな札 | 言いたいこと（表紙。最初に 1 回）\n"
+            "## 章の見出し | 小さな札（番号は自動で付く）\n"
+            "= 数 | 単位 | 名前 | 短い説明（大きな数字のカード。続けて 2〜6 行）\n"
+            ": 言葉 | 小さな札 | 説明（用語のカード。続けて書く）\n"
+            "@ 日付 | 出来事 | 説明（年表）\n"
+            "| 見出し | 見出し |（表。1 行目が見出し。5 列まで）\n"
+            "1. やること | 説明（手順）\n"
+            "- 箇条書き\n"
+            "% 番号 | 題 | 説明（絵の窓。pictures の何番目かを書く。すぐ下に箇条書きを続けると、絵の横に並ぶ）\n"
+            "! 見出し | 文（注意の囲み）\n"
+            "> 大事な一文の囲み\n"
+            "~ 出典や注（小さな字）\n"
+            "印のない行は普通の段落で、頭に [一次] のような短い札を付けられる。**で囲むと強調**。\n"
+            "ページ分けも余白も画面の大きさに合わせて決まるので、ページのことは考えなくてよい。1 ページに入るのは 150〜300 字くらい。仕組み、つなぎ方、波形のように動きや形で分かる所には絵を入れる。絵は viewBox の横が 400 くらいの小さな図にし、moves で動かせる。絵の id は、ほかの絵と重ねない。すぐ 1 ページ目が出て、読む人が画面を触ってめくる。文書は読み上げられないので、返事では要点だけを話す。");
+        jw_key(w, "input_schema"); jw_raw(w, DOC_SCHEMA, sizeof DOC_SCHEMA - 1);
+        jw_obj_end(w);
     }
     server_tool(w, "web_search_20260318", "web_search", 3, 0);
     server_tool(w, "web_fetch_20260318", "web_fetch", 2, 16000);
@@ -258,7 +285,7 @@ static bool read_calls(Chat *c, js_val content) {
         int32_t n = js_str(f[B_ID], k->id, sizeof k->id);
         if (n <= 0 || n >= (int32_t)sizeof k->id) return false;
         k->tool = js_str_eq(f[B_NAME], MOTION) ? CHAT_MOTION : js_str_eq(f[B_NAME], OUTFIT) ? CHAT_OUTFIT
-                : js_str_eq(f[B_NAME], DRAW) || js_str_eq(f[B_NAME], SLIDES) ? CHAT_DRAW : CHAT_UNKNOWN;
+                : js_str_eq(f[B_NAME], DRAW) || js_str_eq(f[B_NAME], SLIDES) || js_str_eq(f[B_NAME], DOC) ? CHAT_DRAW : CHAT_UNKNOWN;
         k->value = -1;   // 絵の引数は、使う側が chat_call で引く
         const char *(*name)(int) = k->tool == CHAT_OUTFIT ? outfit_name : c->motion_name;
         js_val want = js_get(f[B_INPUT], k->tool == CHAT_OUTFIT ? "outfit" : "motion");
