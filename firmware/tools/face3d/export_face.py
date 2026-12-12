@@ -138,19 +138,36 @@ def numbers(a, per=64):
 class Out:
     def __init__(self):
         self.text, self.log = [], []
+        self.vertices = {}
+
+    def entry(self, part):
+        name, src, fields = part
+        indices = ""
+        if src != name:
+            # 座標・法線が量子化後に完全に一致する頂点だけを共有する。
+            index = {tuple(v): j for j, v in enumerate(self.vertices[src])}
+            ids = [index[tuple(v)] for v in self.vertices[name]]
+            if ids != list(range(len(ids))):
+                self.text.append(f"static const uint16_t i_{name}[] = {{\n{numbers(ids)}}};")
+                indices = f", i_{name}"
+        return f"{{v_{src}, {fields}{indices}}}"
 
     def part(self, name, p, n, blocks, mat, st=None, flat=0):
-        """部品を 1 つ書き、部品の表に入れる行を返す。flat が 0 でなければ、明るさはその値で一定。"""
+        """部品を 1 つ書き、部品の表に入れる情報を返す。flat が 0 でなければ、明るさはその値で一定。"""
         row = np.round(np.concatenate([p * 64, np.zeros((len(p), 2)) if n is None else fold_normal(n)], 1))
         f = np.concatenate([faces(*b) for b in blocks])
         assert np.abs(row).max() < 32768 and np.abs(row[:, 2]).max() < 8192 and f.max() < len(p) and max(max(b[1:3]) for b in blocks) < 256, name
-        self.text.append(f"static const RigidVert v_{name}[] = {{\n" +
-                         ",\n".join("{" + numbers(r) + "}" for r in row) + "};")
+        self.vertices[name] = row
+        src = {"head_hood": "head_bare", "hood_ivory": "bare_ivory", "hood_bronze": "bare_bronze",
+               "hood_steel": "bare_steel"}.get(name, name)
+        if src == name:
+            self.text.append(f"static const RigidVert v_{name}[] = {{\n" +
+                             ",\n".join("{" + numbers(r) + "}" for r in row) + "};")
         if st is not None:
             self.text.append(f"static const TexPos p_{name}[] = {{\n{numbers(np.round(st * 64), 60)}}};")
         self.text.append(f"static const Block b_{name}[] = {{" + ", ".join("{%d, %d, %d, %d}" % b for b in blocks) + "};")
         self.log.append(f"{name}: 頂点 {len(p)} 三角形 {len(f)}")
-        return f"{{v_{name}, {f'p_{name}' if st is not None else 'nullptr'}, b_{name}, {len(p)}, {len(blocks)}, {mat}, {flat}}}"
+        return name, src, f"{f'p_{name}' if st is not None else 'nullptr'}, b_{name}, {len(p)}, {len(blocks)}, {mat}, {flat}"
 
 
 def head_part(out, name, m, rings, step, mat):
@@ -158,6 +175,19 @@ def head_part(out, name, m, rings, step, mat):
     k = 36 // step
     p, n = m.p[idx], m.n[idx]
     blocks = [block(p, n, 0, 1, k), block(p, n, 1, len(rings), k)]
+    if mat == "SKIN":
+        # face3d_update で省く輪は、傾きによらず全三角形が裏向きであること。
+        # 量子化後の面で、カメラ方向と面法線の内積の上限から面までの距離 / 焦点距離を引く。
+        # 呼吸による移動（1.8 / 620）と投影の丸めに余裕を残す。
+        assert len(rings) == 11 and k == 36 and blocks[1][3]
+        grid = np.round(p * 64) / 64
+        for row, z in enumerate((0.999, 0.98, 0.95, 0.91), 7):
+            a, b, c = grid[faces(1 + (row - 1) * k, 2, k, 1)].transpose(1, 0, 2)
+            normal = np.cross(b - a, c - a)
+            normal /= np.linalg.norm(normal, axis=1, keepdims=True)
+            assert np.all(normal[:, 2] < 0)
+            upper = z * normal[:, 2] + math.sqrt(1 - z * z) * np.linalg.norm(normal[:, :2], axis=1)
+            assert np.max(upper - (a * normal).sum(1) / EYE) < -0.04
     st = None
     if mat == "HOOD_FACE":
         st = np.stack([np.clip((m.local[idx, 1] + 96) / 6, 0, 31), np.zeros(len(idx))], 1)   # 顔の色の表の、高さの段
@@ -185,7 +215,7 @@ def inside_part(out, m, rim):
     center = rim.p.reshape(SEGS, 8, 3).mean(1)   # 一番前の輪は、縁の管の中心に合わせる（横から見てもすき間ができない）
     g[0] = center[np.round(cols * SEGS / 36).astype(int)]
     p = g.reshape(-1, 3)
-    blocks = [(0, 3, 18, 0), (0, 3, 18, 1)]   # 表と裏
+    blocks = [(0, 3, 18, 0)]   # LINING は raster_tris で両面を描く
     return out.part("inside", p, None, blocks, "LINING", flat=40)
 
 
@@ -357,11 +387,11 @@ def main():
     hood.append(head_part(out, "head_hood", head, [1, 3, 5, 7, 9, 10], 2, "HOOD_FACE"))
     hood += [tube_part(out, f"hood_{mat.lower()}", get(n), mat, 2) for n, mat in tubes]
     hood.append(inside_part(out, get("Hood4Inside"), get("Hood4Rim")))
-    bare = [head_part(out, "head_bare", head, [1, 3] + list(range(5, 15)), 1, "SKIN")]   # 正面側の輪は輪郭に出ないので、1 つおきに抜く
+    bare = [head_part(out, "head_bare", head, [1, 3] + list(range(5, 14)), 1, "SKIN")]   # 正面側は 1 つおき、最後の輪は ±25 度の範囲では裏側
     bare += [tube_part(out, f"bare_{mat.lower()}", get(n), mat, 2 if mat == "STEEL" else 1) for n, mat in tubes]   # 先の金具は半径 5 画素
     levels = [level_part(out, f"level{k}", get(f"BatLevel{k}")) for k in range(1, 5)]
     for name, parts in (("Hood", hood), ("Bare", bare), ("Level", levels)):
-        out.text.append(f"const Part k{name}Parts[] = {{\n" + ",\n".join(parts) + f"}};\nconst int k{name}PartCount = {len(parts)};")
+        out.text.append(f"const Part k{name}Parts[] = {{\n" + ",\n".join(map(out.entry, parts)) + f"}};\nconst int k{name}PartCount = {len(parts)};")
     bodies = [get(o.name, world) for o in bpy.data.objects if o.name.startswith("Body") and o.type == "MESH"]
     for m in bodies:   # 肩と胸は外向きにそろえる
         if m.mat == "hoodie":

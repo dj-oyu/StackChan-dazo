@@ -99,6 +99,18 @@ static void draw_lash(const Strip &eye, float cx, float cy, float hw, float arch
     draw(s, kCols, LASH, B_LINE, 0, 0);
 }
 
+// 目や口の開きが同じ間は列ごとのべき乗も同じ。左右で開きが違う表情もある。
+struct Profile {
+    float exponent = -1, height[kCols + 1];
+    const float *get(float e) {
+        if (exponent != e) {
+            exponent = e;
+            for (int i = 0; i <= kCols; i++) height[i] = powf(s_r[i], e);
+        }
+        return height;
+    }
+};
+
 static void draw_eye(int side, const FaceInput &in) {
     const Pose &p = s_pose;
     const float lean = p.asym * side, open = 1 - in.blink, ry = 27 * (1 - lean * (lean > 0 ? 0.32f : 0.1f)), slant = -p.slant * side;
@@ -107,11 +119,14 @@ static void draw_eye(int side, const FaceInput &in) {
     const float g = clamp((height - 9) / 26, 0, 1);           // 目が細くなるにつれて 0 になる
     const float egg = g * clamp(p.top * 1.2f, 0, 1);          // 瞳の下ぶくれ。目を閉じたときと眠い目では 0
     const float low = 6.5f * egg, hw = 21 + 1.5f * egg;       // 一番太いところを、中心より low だけ下げる
+    static Profile upper[2], lower[2];
+    const float *up = upper[side > 0].get(1 + 0.05f * egg);
+    const float *down = lower[side > 0].get(1 - 0.14f * egg);
     Strip s;
     for (int i = 0; i <= kCols; i++) {
         float t = s_t[i], r = s_r[i];
-        float y0 = (top - low) * powf(r, 1 + 0.05f * egg) + low + slant * t;
-        float y1 = (bottom - low) * powf(r, 1 - 0.14f * egg) + low + slant * 0.2f * t;
+        float y0 = (top - low) * up[i] + low + slant * t;
+        float y1 = (bottom - low) * down[i] + low + slant * 0.2f * t;
         widen(y0, y1, 5.5f * (0.25f + 0.75f * sqrtf(r)));
         for (int j = 0; j < 3; j++) s.p[i][j] = {ex + hw * t, ey + y0 + (y1 - y0) * j * 0.5f, 3 + (j == 1 ? 5 * r : 0)};
     }
@@ -142,6 +157,8 @@ static void draw_mouth(const FaceInput &in) {
     const float low = p.smile + opening, curl = clamp(opening / 8, 0, 1), smile = p.smile * closed;
     const float top = smile + (p.smile * 0.35f - smile) * curl;
     const float rho = fminf(4, w * 0.17f), lift = 4.2f * curl;
+    static Profile lip;
+    const float *curve = lip.get(1 - 0.28f * curl);
     Strip s;
     for (int i = 0; i <= kCols; i++) {
         float t = s_t[i], r = s_r[i], a = w * fabsf(t), bump;
@@ -153,7 +170,7 @@ static void draw_mouth(const FaceInput &in) {
             bump = lift * f * f * (3 - 2 * f);
         }
         float x1 = w * t, x0 = x1 - (fabsf(t) > 0.01f ? copysignf(0.45f * bump, t) : 0);
-        float y0 = top * r * r - bump, y1 = low * powf(r, 1 - 0.28f * curl);
+        float y0 = top * r * r - bump, y1 = low * curve[i];
         widen(y0, y1, 3.6f * (0.25f + 0.75f * sqrtf(r)) * (1 - curl));
         for (int j = 0; j < 3; j++) {
             float x = x0 + (x1 - x0) * j * 0.5f;
@@ -266,8 +283,20 @@ void face3d_update(const FaceInput &in, float dt) {
     // 手前にあるものから描くと、隠れる画素を塗らずに済む（フード、縁、目や口、頭、電池、フードの内側の順）
     const Part *parts = in.hood ? kHoodParts : kBareParts;
     const int count = in.hood ? kHoodPartCount : kBarePartCount, front = in.hood ? 2 : 0;
+    // 普段の頭は正面に近いほど奥の輪がすべて裏向きになる。境界は export_face.py で検査。
+    // 頂点変換と三角形の生成を同じ輪で止める。元の部品表は変更しない。
+    Part head = parts[0];
+    Block blocks[2];
+    if (!in.hood) {
+        blocks[0] = head.blocks[0];
+        blocks[1] = head.blocks[1];
+        const float z = rot[8];
+        blocks[1].rows = z >= 0.999f ? 7 : z >= 0.98f ? 8 : z >= 0.95f ? 9 : z >= 0.91f ? 10 : 11;
+        head.blocks = blocks;
+        head.nv = blocks[1].first + blocks[1].rows * blocks[1].cols;
+    }
     int base[8];
-    for (int i = 0; i < count; i++) base[i] = raster_verts(parts[i]);
+    for (int i = 0; i < count; i++) base[i] = raster_verts(i == 0 ? head : parts[i]);
     for (int i = 0; i < front; i++) raster_tris(parts[i], base[i]);
     for (int side = -1; side <= 1; side += 2) {
         draw_blush(side, in);
@@ -279,7 +308,7 @@ void face3d_update(const FaceInput &in, float dt) {
         const float power = clamp(in.shadow * 1.15f, 0, 1) * (1 - in.blink) * (0.9f + 0.1f * sinf(s_time * kBreath * 3));
         for (int side = -1; side <= 1; side += 2) draw_glow(side, in, power);
     }
-    for (int i = front; i < count; i++) raster_tris(parts[i], base[i]);
+    for (int i = front; i < count; i++) raster_tris(i == 0 ? head : parts[i], base[i]);
     for (int i = 0; i < kLevelPartCount; i++)
         if (in.battery * kLevelPartCount - i >= 0.01f) raster_tris(kLevelParts[i], raster_verts(kLevelParts[i]));
 }
