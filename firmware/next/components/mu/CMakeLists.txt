@@ -1,11 +1,9 @@
 # mu（MIT、dj-oyu）。dj-oyu/esp32s31-rss-signage の 1237b62 の components/mu を写し、StackChan で手を入れたもの（MU_PANEL_GRAM、字の関数）。mu の独立したリポジトリができるまでここで育てる
-idf_component_register(SRCS "src/mu_core.c" "src/mu_disp.c" "src/mu_dma.c" "src/mu_draw.c" "src/mu_text.c"
-                            "src/mu_pie.S"
+idf_component_register(SRCS "src/mu_core.c" "src/mu_disp.c" "src/mu_dma.c" "src/mu_label.c" "src/mu_swap.S"
                        INCLUDE_DIRS "include"
                        PRIV_INCLUDE_DIRS "src"
-                       REQUIRES esp_lcd
-                       PRIV_REQUIRES mu_ttf esp_driver_dma esp_mm esp_timer esp_hal_lcd esp_hal_i2s heap hal soc freertos log
-                       LDFRAGMENTS "linker.lf")
+                       REQUIRES mu_render esp_lcd
+                       PRIV_REQUIRES esp_driver_dma esp_mm esp_timer esp_hal_lcd esp_hal_i2s heap hal soc freertos log)
 
 # Debug switches for src/mu_dma.c and src/mu_disp.c, e.g.
 # idf.py -DMU_DMA_CHECK=1 build. They stay in the CMake cache: turn one off

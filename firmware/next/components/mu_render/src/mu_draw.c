@@ -1,15 +1,20 @@
-// Drawing primitives into the engine's RGB565 strip (see mu.h). The whole file
-// is placed in internal RAM by main/linker.lf.
+// RGB565 primitives for caller-owned surfaces. Placed in IRAM by linker.lf.
 //
 // Blending uses LVGL's RGB565 formula (m5 = (m + 4) >> 3, per channel
 // bg + ((fg - bg) * m5 >> 5)), the one mu_pie.S implements 16 pixels at a time.
 
 #include <math.h>
 #include <string.h>
+#include "sdkconfig.h"
 #include "soc/soc_caps.h"
-#include "mu_debug.h"
+#include "mu_render.h"
 
+// Standalone callers may run on either core. Only S31 core 1 has PIE.
+#if CONFIG_IDF_TARGET_ESP32S31
+bool g_mu_pie;
+#else
 bool g_mu_pie = true;
+#endif
 
 #define PIE_MIN_W 32  // narrower rows cost more to set up than PIE saves
 

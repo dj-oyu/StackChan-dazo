@@ -1,0 +1,6 @@
+# mu's drawing code runs from internal RAM (see mu_render.h): run from PSRAM it
+# misses the 16 KB instruction cache.
+[mapping:mu_render]
+archive: libmu_render.a
+entries:
+    mu_draw (noflash)
