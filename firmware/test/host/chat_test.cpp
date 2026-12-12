@@ -34,6 +34,12 @@ static sc_llm_kind_t accept(Chat &c, int status, const char *body) {
     return chat_accept(&c, status, s_body, n);
 }
 static bool has(const std::string &s, const char *part) { return s.find(part) != std::string::npos; }
+static int optional(const cJSON *schema) {   // 省ける引数の数（入れ子も）
+    int n = 0;
+    const cJSON *props = cJSON_GetObjectItem(schema, "properties"), *v;
+    cJSON_ArrayForEach(v, props) n += 1 + optional(v);
+    return n - (props ? cJSON_GetArraySize(cJSON_GetObjectItem(schema, "required")) : 0) + (cJSON_GetObjectItem(schema, "items") ? optional(cJSON_GetObjectItem(schema, "items")) : 0);
+}
 static int count(const std::string &s, const char *part) {
     int n = 0;
     for (size_t at = 0; (at = s.find(part, at)) != std::string::npos; at += strlen(part)) n++;
@@ -126,6 +132,35 @@ int main() {
         for (const char *in : BAD) {
             chat_begin(&c, "x", true);
             CHECK(accept(c, 200, tool("robot_motion", in).c_str()) == SC_R_TOOLS && c.call[0].tool == CHAT_MOTION && c.call[0].value < 0);
+        }
+        // 絵。引数は読まずに、返事の本文からそのまま渡す
+        {
+            chat_begin(&c, "x", true);
+            CHECK(!has(request(c), "robot_draw") && !has(request(c), "SVG"));   // 画面がなければ、絵の話をしない
+            chat_screen(&c, 1024, 600);   // 途中で画面がつながったら、画面のことを書いた新しい会話にする
+            chat_begin(&c, "y", false);
+            std::string r = request(c);
+            CHECK(has(r, "\"name\":\"robot_doc\"") && has(r, "\"name\":\"robot_slides\"") && has(r, "\"name\":\"robot_draw\"") && has(r, "横 1024、縦 600 ピクセル") && !has(r, "800") && count(r, "\"role\"") == 1);
+            cJSON *j = cJSON_Parse(r.c_str()), *t;
+            int loose = 0;
+            cJSON_ArrayForEach(t, cJSON_GetObjectItem(j, "tools")) if (cJSON_IsTrue(cJSON_GetObjectItem(t, "strict"))) loose += optional(cJSON_GetObjectItem(t, "input_schema"));
+            CHECK(loose > 0 && loose <= 24);   // strict の道具で省ける引数は、合わせて 24 個まで。超えると、どの頼みも 400 で断られる
+            cJSON_Delete(j);
+            chat_screen(&c, 0, 0);        // 外れても、つなぎ直しても、会話は続く
+            chat_begin(&c, "z", false);
+            chat_screen(&c, 1024, 600);
+            chat_begin(&c, "z", false);
+            CHECK(count(request(c), "\"role\"") == 3 && has(request(c), "robot_draw"));
+            chat_screen(&c, 0, 0);
+            chat_begin(&c, "x", true);
+            CHECK(!has(request(c), "robot_draw"));
+            chat_screen(&c, 800, 480);
+            chat_begin(&c, "x", true);
+            CHECK(accept(c, 200, tool("robot_draw", R"({"svg":"<svg/>"})").c_str()) == SC_R_TOOLS && c.call[0].tool == CHAT_DRAW);
+            js_val name, input;
+            CHECK(chat_call(&c, 0, &name, &input) && js_str_eq(js_get(input, "svg"), "<svg/>"));
+            chat_result_jpeg(&c, 0, SC_TOK, "出した", "AAA=", 4);   // 画面の写真を付ける
+            CHECK(has(request(c), R"("content":[{"type":"text","text":"出した"},{"type":"image","source":{"type":"base64","media_type":"image/jpeg","data":"AAA="}}]})"));
         }
         // 着替え。番号は仕様の Outfit の順。動きの名前や、ほかの引数では着替えない
         chat_begin(&c, "x", true);

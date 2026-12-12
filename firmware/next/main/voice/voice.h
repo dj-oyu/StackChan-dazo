@@ -35,3 +35,5 @@ float voice_level();
 // 字幕: 今の声より少し（0.5 秒）先の、原文の文を out に入れ、その文のどこまで来たか（0..1）を frac に入れる。
 // 喋っていなければ false（out は空）
 bool voice_caption(char *out, size_t cap, float *frac);
+// スライドの話す文（caption.h の印がある）を喋っていれば、その資料の番号と、今が何ページ目か
+bool voice_page(int *deck, int *page);

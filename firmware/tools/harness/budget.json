@@ -6,7 +6,7 @@
     "Mode": 5,
     "TalkPhase": 4,
     "Phase": 5,
-    "ToolKind": 5,
+    "ToolKind": 6,
     "Outfit": 2,
     "ToolOutcome": 5,
     "FailReason": 6,
@@ -21,10 +21,12 @@
     "firmware/components/sc_core/sc_core.c": 560,
     "firmware/components/sc_core/include/sc_core.h": 225,
     "firmware/next/main/devices/cores3.cpp": 478,
-    "firmware/next/main/main.cpp": 520,
+    "firmware/next/main/main.cpp": 524,
     "firmware/next/components/face3d/face3d_data.cpp": 2020,
     "firmware/next/components/face3d/raster.cpp": 464,
     "firmware/next/components/face3d/rain.cpp": 570,
+    "firmware/next/components/zclaw/zc_json.c": 441,
+    "firmware/next/components/draw/document.cpp": 777,
     "firmware/next/components/jscan/jscan.c": 560,
     "firmware/test/host/jscan_test.cpp": 580,
     "firmware/next/components/mu/src/mu_core.c": 956,
@@ -41,8 +43,8 @@
       "max_files": 5
     },
     "firmware/test/host": {
-      "max_lines": 5407,
-      "max_files": 32
+      "max_lines": 5755,
+      "max_files": 33
     },
     "firmware/tools/harness": {
       "max_lines": 400,
@@ -53,11 +55,11 @@
       "max_files": 2
     },
     "firmware/next/main": {
-      "max_lines": 6642,
+      "max_lines": 6657,
       "max_files": 49
     },
     "firmware/next/components/zclaw": {
-      "max_lines": 1070,
+      "max_lines": 1201,
       "max_files": 10
     },
     "firmware/next/components/face3d": {
@@ -75,6 +77,10 @@
     "firmware/next/components/ml_json": {
       "max_lines": 460,
       "max_files": 3
+    },
+    "firmware/next/components/draw": {
+      "max_lines": 1751,
+      "max_files": 12
     },
     "firmware/next/components/jscan": {
       "max_lines": 1403,
@@ -261,6 +267,17 @@
     "2026-12-11: 喋り終えたあとも流れている字幕（コメント）の跡が残っていた。待機では顔の変わった行だけを描き直すので、顔の外を流れる字幕の行が描き直されなかった。ui_set_caption が、字幕が流れている間と流れ切った次の 1 枚に true を返し、その間は画面全部を描き直す。next/main 6620 → 6626",
     "2026-12-11: 返事の吹き出しが、さわらないと出たままだった（ユーザー: 気になる。30 秒で消す）。仕様に bubbleExpire（吹き出しを閉じる。時間は本体が数える）を足した。遷移 64 → 65。本体は、吹き出しが見えている間（待機のホーム、声の会話で喋っていない間）を数え、ページが替わったら数え直す（main.cpp の bubble_tick）。sc_core.c +2 行、main.cpp 506 → 520、next/main 6626 → 6640",
     "2026-12-11: zclaw の組み込みの段 3（docs/zclaw-boundary.md の 8 章）。zclaw の agent.c にパッチを当て（出来事 7 種・門・取り消し・1 回の返事の複数の道具・会話 2 つ・履歴を zc_json へ。patches/zclaw.patch 668 → 1384 行。数えない）、ビルドに入れた。まだどこからも呼ばない。next/components/zclaw は 872 → 1065 行・9 → 10 ファイル: zclaw.h +38（出来事と zclaw_start・zclaw_submit・zclaw_cancel）、zclaw.c +81（置き場を 1 回だけ取って始める・渡す・取り消す、local_admin と user_tools の空の関数）、zc_json +60（道具の表を頭に書く、呼び出しを返事の本文から引く chat_call、考えている間に見せるものを拾う chat_notes）、agent.c との間の口 zc_agent.h 14 行。test/host は 5022 → 5407 行・25 → 32 ファイル: agent_test.c 345 行（実機と同じ agent.c・zclaw.c を、台本どおりに返す Claude の代わりで回す。428 個の確かめ）、shim に ESP-IDF のヘッダーの代わり 6 つ（esp_attr.h・esp_err.h・esp_heap_caps.h・esp_log.h・freertos/task.h・freertos/idf_additions.h。合わせて 32 行）、run.sh +8 行。状態と遷移は増やしていない",
-    "2026-12-11: CoreS3 で顔に触れるとマイクの I2S が内蔵 RAM を取れず落ちた（Tailscale がつながったあと空き 3〜6 KB）。12/10 から増えた大きな変数を EXT_RAM_BSS_ATTR で PSRAM に移した（空き 6.5 → 31.3 KB、顔の描画は変わらず）。PC でも組む face3d と zclaw には esp_attr.h の有無を分ける 5 行が要る。rain.cpp 564 → 570、face3d 3700 → 3711、next/main 6640 → 6642（dict.cpp は PC でも組むので内蔵のまま）、zclaw 1065 → 1070"
+    "2026-12-11: CoreS3 で顔に触れるとマイクの I2S が内蔵 RAM を取れず落ちた（Tailscale がつながったあと空き 3〜6 KB）。12/10 から増えた大きな変数を EXT_RAM_BSS_ATTR で PSRAM に移した（空き 6.5 → 31.3 KB、顔の描画は変わらず）。PC でも組む face3d と zclaw には esp_attr.h の有無を分ける 5 行が要る。rain.cpp 564 → 570、face3d 3700 → 3711、next/main 6640 → 6642（dict.cpp は PC でも組むので内蔵のまま）、zclaw 1065 → 1070",
+    "2026-12-12: 絵の道具 robot_draw（電子工作のお供の第一歩）。Claude の SVG を esp32-dual-svg-renderer で中間の形に変え、動きの表と合わせて隣の画面に送る。仕様の ToolKind 5 → 6（Draw。状態は何も変えない）。新しい部品 next/components/draw 274 行・4 ファイル（PC で試せる drawing.cpp と、送る draw.cpp）。zc_json.c に道具の説明とスキーマ、zclaw 1070 → 1099。test/host は draw_test.cpp を足して 5407 → 5516 行・33 ファイル。main.cpp 520 → 524（届いている字を 1 周でまとめて読む）、next/main 6642 → 6657",
+    "2026-12-12: 出した絵の写真を Claude が見る（ユーザーの希望: 自分の書いた SVG の出来を、希望に応じて取り込む）。robot_draw の引数 look が true のときだけ、隣の画面が撮った JPEG を少しずつ取り寄せ、ツールの結果に付ける。集める所は PC で試せる drawing.cpp の picture_take、頼む・頼み直す所は draw.cpp。文字も描くようにした分と合わせて next/components/draw 274 → 359。zc_json.c に画像付きの結果 chat_result_jpeg、zclaw 1099 → 1124。test/host 5516 → 5555。状態と遷移は増やしていない",
+    "2026-12-12: 絵の画面の大きさを、画面に名乗らせる（ユーザー: 固定で書くなら慎重に）。svglink に横と縦を足し、draw.cpp の draw_screen から頭の文へ渡す。つながっているときだけ、画面の話と robot_draw を頭に書く。ライブラリを 5b0b29b に上げ、増えた命令を drawing.cpp で飛ばせるようにした。変換は 22 KB までスタックを使うので、主のタスクではなく絵のタスク（PSRAM に 32 KB）でする（主のタスクがあふれて再起動した）。next/components/draw 359 → 392、zclaw 1124 → 1151、test/host 5555 → 5577。状態と遷移は増やしていない",
+    "2026-12-12: スライドの道具 robot_slides（ユーザーと決めた、SVG の使い道の 1 つ目）。ページごとの絵と話す文を受け取り、話す文の頭に印（\\f と資料の番号 1 字）を付けて返事とつなぎ、読み上げが印を越えたらページをめくる。字幕の印の仕組み（voice/caption.h）に乗せたので、状態と遷移は増やしていない。drawing.cpp に deck_read（PC で試せる）、draw.cpp に put・draw_turn、brain.cpp に reply（話す文と返事をつなぐ）、tts.cpp に voice_page。zc_json.c は道具の説明とスキーマで 400 行を 7 行超えた。next/components/draw 392 → 497、zclaw 1151 → 1167、test/host 5577 → 5614",
+    "2026-12-12: 絵のテーマカラー（ユーザーの希望: バイオレットと桜色、背景にも色）を画面の話に 1 行足した。robot_draw と robot_slides を strict にし（本物の Claude の 1 回目の引数が読めず、作り直しで 23 秒よけいに待ったため）、pages が配列でないときの断り方を 1 行足した。zc_json.c 407 → 408、zclaw 1167 → 1168、draw 497 → 498",
+    "2026-12-12: 文書の道具 robot_doc（ユーザーと決めた、SVG の使い道の 2 つ目。見た目はユーザーの添付した文書にならう）。Claude は行の頭の印で中身だけを書き、字の幅を測って折り返し、ページに分け、SVG を作るのは本体の document.cpp・document.h（+2 ファイル・505 行。印ごとの形を 1 つずつ描くので 400 行を超えた）。できたページはスライドと同じ置き場に入れるので、状態と遷移は増やしていない。ページは画面を触ってめくる（svgtap）。zc_json.c 408 → 430、zclaw 1168 → 1190、draw 498 → 1030、test/host 5614 → 5642",
+    "2026-12-12: 文書の組版を作り込んだ（ユーザー: 余白が目立ちすぎる、違う大きさの画面でもなんとか読めるように、SVG を差し込む窓がほしい）。かたまりを 4 通りの詰め具合で測り、空きの少ないページの分け方を選ぶ pages.cpp・pages.h（+2 ファイル・59 行）、余りの高さの配り方、画面の広さに合わせた字の大きさ、絵の窓（pictures と「% 番号」）、字の線を減らす plain_glyph。document.cpp 505 → 760、draw 1030 → 1440、zc_json.c 430 → 435、zclaw 1190 → 1195、test/host 5642 → 5660",
+    "2026-12-12: 色を増やした（ユーザーの希望）。バイオレットと桜色に、空・若葉・山吹・珊瑚と、グラデーションの組を足した。文書では章ごとに色を変え、表紙の面・章の線・上の帯をグラデーションにした。Claude への指示にも色の値を書いた。zc_json.c 435 → 438、zclaw 1195 → 1198、document.cpp 760 → 777、draw 1440 → 1458、test/host 5660 → 5670",
+    "2026-12-12: Claude はパレットの名前を選ぶだけにした（ユーザーの希望）。色の値と背景は本体が当てはめる palette.cpp・palette.h（+2 ファイル・95 行ほど）。絵・スライド・文書で同じ仕組みを使う。draw 1458 → 1547、zc_json.c 438 → 439、zclaw 1198 → 1199、test/host 5670 → 5690（省ける引数の数の上限を超えると Claude が全部 400 で断るので、そのテストも足した）",
+    "2026-12-12: スライドの最後のページに、触ると初めから話し直す印を重ね、2 周目は話の途中でもめくれるようにした（ユーザーの希望）。音は持たず、残してある話す文から合成し直す。draw 1547 → 1595、test/host 5690 → 5715",
+    "2026-12-12: スライドの元の中身を名前つきで残し、ページ単位で足し・直しできるようにした（ユーザーの希望: 内容を広げやすい設計）。合わせるのは source.cpp・source.h（+2 ファイル）。命令を増やさず、pages をいつも完成形の並びにした。骨組みだけのページを預かることと、足したページだけを話すことを含む。draw 1595 → 1751、zc_json.c 439 → 441、zclaw 1199 → 1201、test/host 5715 → 5755"
   ]
 }

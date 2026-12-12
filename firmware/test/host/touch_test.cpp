@@ -359,6 +359,23 @@ int main() {
     tap(160, 120);   // 聞いている間に触れると終わる
     CHECK(w.mode == SC_IDLE);
 
+    // 隣の画面でスライドを話し直す: 喋っていても、聞いていても、先にやめる。考えている間は話し直さない
+    sc_event_t e;
+    w.provider = SC_PTEXT, w.bubble = 0;
+    CHECK(replay_tap(&w, &e) && e.kind == SC_EV_NOTICE);
+    post(SC_EV_NOTICE, 0);
+    e = {}, e.kind = SC_EV_DRAIN_QUEUE, e.ok = true;
+    CHECK(sc_apply(&w, &e) == SC_OK && w.mode == SC_ANNOUNCE && replay_tap(&w, &e));
+    CHECK(sc_apply(&w, &e) == SC_OK && w.mode == SC_IDLE && w.n.interrupted == 1);
+    for (int phase = SC_VLISTENING; phase <= SC_VSPEAKING; phase += SC_VSPEAKING - SC_VLISTENING) {
+        tap(160, 120);
+        w.voice.phase = (sc_vphase_t)phase;
+        CHECK(w.mode == SC_VCHAT && replay_tap(&w, &e) && sc_apply(&w, &e) == SC_OK && w.mode == SC_IDLE);
+    }
+    w.ag.phase = SC_AWAIT_LLM;
+    CHECK(!replay_tap(&w, &e));
+    w.ag.phase = SC_READY;
+
     // 初期設定: 右で次、左で前、長押しでホームへ（ホームの長押しで設定を開ける）
     start(false);
     tap(300, 120);

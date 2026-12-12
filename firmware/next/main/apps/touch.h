@@ -14,4 +14,7 @@ static constexpr int kButtonX[] = {0, 60, 150, 240, 320};             // 設定�
 // 指の読み取り 1 回分（t は μs）から、起こすイベントを決める。なければ false。
 // キーボードは 1 分、入力欄は 5 秒さわらないと閉じる。長押しとこの時間が分かるように、指が動かなくても呼び続ける。
 // 離したときの x, y は使わない（最後に触れていた所で決める）
+// 隣の画面が触られて、スライドを話し直す。できるなら true で、e は先に起こすイベント（喋っているか、声の会話で聞いていれば、やめる。何もしていなければ SC_EV_NOTICE で、起こさなくてよい）。
+// 考えている間、Realtime、見張り、設定の画面、文字の入力中は、話し直さない
+bool replay_tap(const sc_world_t *w, sc_event_t *e);
 bool touch_event(const sc_world_t *w, bool down, int x, int y, int64_t t, sc_event_t *e);

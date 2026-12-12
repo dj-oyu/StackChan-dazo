@@ -98,6 +98,8 @@ next/microlink/
 # ESP-Mosaico の BSP（Apache-2.0。fetch_repos.py が取ってくる。ESP32-S31 の板だけが使う）
 next/esp-mosaico-bsp/
 next/build_mosaico/
+# SVG の変換（MIT。fetch_repos.py が取ってくる。描く側は PC の next/svg_bridge.py と Guition が使う）
+next/svg/
 # cJSON（MIT。fetch_repos.py が取ってくる。ファームには入れず、PC のテストで jscan の答え合わせに使うだけ）
 test/cjson/
 # 音声の部品のモデルと辞書（next/voice_data.ps1 が取ってくる。配布元のライセンスのまま。Git に入れない）

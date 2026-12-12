@@ -25,4 +25,5 @@ bool voice_push(const char *) { return false; }
 bool voice_busy() { return false; }
 float voice_level() { return 0; }
 bool voice_caption(char *out, size_t, float *frac) { return *out = 0, *frac = 0, false; }
+bool voice_page(int *, int *) { return false; }
 #endif

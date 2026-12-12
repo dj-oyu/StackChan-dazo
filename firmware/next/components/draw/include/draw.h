@@ -1,0 +1,30 @@
+// 絵の道具（robot_draw・robot_slides・robot_doc）。SVG を変換して隣の画面に送り、動きの表があれば、部品の位置を送り続ける。
+//   今の送り先は USB の口。1 行に 1 パケット: {"svg":"<IR のパケットを base64 にしたもの>"}
+//   相手（next/svg_bridge.py）は 1 秒ごとに「svglink <映している絵の番号> <横> <縦>」を送る。大きさは相手の画面の画素の数で、こちらには書かない。番号は SCENE_FULL のパケットの crc32（まだなければ 0）。
+//   番号が今の絵と違えば、絵を初めから送り直す（あとからつないだとき、途中で欠けたとき）。3 秒来なければ、つながっていないとみなす。
+//   {"shot":<何文字目から>} と頼むと、画面の写真（JPEG を base64 にした文字）の一部を「svgshot …」の行（drawing.h の picture_take）で返す。0 で撮り直す
+//   画面が触られると、相手は「svgtap <x> <y>」を送る。スライドか文書を映していれば、ページをめくる（スライドは、話している間は話の方に合わせる）。話し直すときは draw_tapped
+#pragma once
+#include <stddef.h>
+#include <stdint.h>
+#include "jscan.h"
+
+enum DrawResult { DRAW_OK, DRAW_BAD, DRAW_NO_SCREEN };   // 出し始めた / 引数がおかしい / 画面がつながっていない
+// input は robot_draw・robot_slides・robot_doc の引数。why に、Claude に返す文を書く
+DrawResult draw_show(js_val input, char *why, size_t n);
+// 最後の draw_show が新しいスライドなら、まだ話していないページの話す文（ページの頭に印がある。source.h の deck_fresh）。違えば ""
+const char *draw_script();
+// 読み上げがスライド deck（印の番号）の page ページ目に来た。違うページを映していれば、めくる
+void draw_turn(int deck, int page);
+// 触られたので話し直すなら、1 回だけ、話す文。なければ nullptr。deck は、いま喋っているスライドの印の番号（喋っていなければ 0）。主のタスクから呼ぶ
+//   最後のページの右（巻いた矢印の印を重ねてある）なら、初めのページから。2 周目を話している間にめくったなら、めくった先のページから
+//   1 周目を話している間は、めくらない（話の方に合わせる）。can は、いま話し直してよいか（replay_tap）。だめなら、画面もそのまま
+const char *draw_tapped(int deck, bool can);
+// 最後に出した絵が画面に映ったところの写真。WAIT の間は、毎回呼んで待つ（呼ぶと進む）。OK なら jpeg に base64 の文字（次の draw_show まで読める）。主のタスクから呼ぶ
+enum DrawShot { SHOT_WAIT, SHOT_OK, SHOT_NONE };   // 待っている / 撮れた / 撮れなかった
+DrawShot draw_shot(const char **jpeg, size_t *n);
+// つながっている画面の大きさ。つながっていなければ 0
+void draw_screen(int *w, int *h);
+// USB の口の 1 行が、ここの命令なら true: svglink・svgshot・svgtap（上のとおり）/ draw <道具の引数の JSON>・drawshot（手で試す）。主のタスクから呼ぶ
+constexpr size_t kDrawLine = 16 * 1024;   // 1 行の長さの上限
+bool draw_command(const char *line);

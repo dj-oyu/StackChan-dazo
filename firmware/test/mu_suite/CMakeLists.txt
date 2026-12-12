@@ -2,6 +2,7 @@
 # 液晶なしで描いて、場面ごとの時間・メモリ・絵の CRC を出す。esp-emu で動かす: test/mu_suite/README.md
 cmake_minimum_required(VERSION 3.22)
 set(next "${CMAKE_CURRENT_LIST_DIR}/../../next")
-set(EXTRA_COMPONENT_DIRS "${next}/components/mu" "${next}/components/mu_ttf" "${next}/components/face3d")
+set(EXTRA_COMPONENT_DIRS "${next}/components/mu" "${next}/components/mu_render" "${next}/components/mu_ttf"
+                         "${next}/components/jscan" "${next}/components/face3d")
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 project(mu_suite)

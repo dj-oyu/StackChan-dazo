@@ -274,7 +274,7 @@ static void gram_wait(int k)
 }
 
 #if SOC_CPU_HAS_PIE || CONFIG_IDF_TARGET_ESP32S3
-// mu_pie.S: n blocks of 8 pixels, 16-byte aligned. The S3's cores both have
+// mu_swap.S: n blocks of 8 pixels, 16-byte aligned. The S3's cores both have
 // the vector unit (its registers are saved per task, as the FPU's are).
 void lvp_swap(uint32_t *p, const uint32_t *mask, int n);
 #endif

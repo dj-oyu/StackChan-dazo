@@ -1,0 +1,28 @@
+{
+ "palette": "すみれ",
+ "text": "# ESP32-**S31** | ESP32-S31 基礎編 | S3の小改良ではない。無線を全部積んだRISC-Vだ。\n無線・画面・音声を1チップで受け持つ、ESP-Mosaicoの心臓部。諸元は**データシート v0.6**で確かめ、分からないことは分からないと書く。\n= 320 | MHz | HPコア最高クロック | RISC-V デュアルコア。S3の240MHzから引き上げた。\n= 3 | 系統 | 無線は3つとも入り | Wi-Fi 6、Bluetooth 5.4、802.15.4。\n= 12 | µA | Deep-sleep電流 | 3.3V、25℃での暫定値。\n## S31は「無線全部入りのハブ」として生まれた | POSITION\n[一次] S3が担ってきた無線・画面・エッジAIを、**命令セットごとRISC-Vに載せ替え**、Thread/ZigbeeとギガビットEthernetまで足した。S3の置き換えではなく、一段上の「ハブ」だ。\n@ 2026-03 | 発表 | 公式ニュースで、スマートスピーカーや家電を狙いに挙げた。\n@ 2026-07-27 | 量産開始 | 次世代AIoT、スマートホームハブ、産業自動化へ。\n@ 2026-10-20 | ESP-Mosaico発表 | S31搭載の公式モジュラーAI開発キット。\n## 線は2本だけ | I2C\n% 1 | 2本の線を分け合う | **SDA**でデータ、**SCL**で時計を送る。\n- 住所で相手を呼ぶ\n- 抵抗で電源につなぐ\n% 2 | 時計の線に合わせて読む | 線が上がった所で、1ビットずつ読み取る。\n## 用語はここで全部潰す | ZERO BASE\n: SoC | System on Chip | CPU、メモリ、無線、入出力を1個に詰めた部品。**無線まで最初から入っている。**\n: LPコア | Low Power | 省電力で見張りをするCPU。**番犬だ。**本体が寝ている間も起きている。\n: SRAM | 作業机 | 電源が入っている間だけ使える高速メモリ。S31の机は512KB。\n: PSRAM | 増設棚 | SRAMより遅いが大容量。画面の置き場になる。\n## 棲み分けは3行で決まる | S31 vs S3 vs P4\n| 項目 | ESP32-S31 | ESP32-S3 | ESP32-P4 |\n|---|---|---|---|\n| CPU | RISC-V ×2、320MHz | Xtensa ×2、240MHz | RISC-V ×2、400MHz |\n| Wi-Fi | **6（2.4GHzのみ）** | 4 | なし |\n| Bluetooth | **5.4 LE＋Classic** | 5 LEのみ | なし |\n| 802.15.4 | **あり** | なし | なし |\n| 画面 | パラレル | パラレル／SPI | **MIPI-DSI** |\n! 見積もりを誤る一点 | SIMD命令は**片方のコアだけ**にある。両方のコアでAIが速くなる前提で見積もると外す。\n> **専用のNPUはない。**キーワード検出や小さな画像認識は載る。大きな言語モデルはクラウドに置く。\n## 手順は3つだ | FIRST STEPS\n1. 実機の版数を確かめる | 基板の印刷でV1.0かV1.2かを見る。ピンの割り当てが違う。\n2. ESP-IDF v6.1.1以降を入れる | 公式のGet Startedに従い、対象はesp32s31にする。\n3. サンプルを1本ビルドする | 表示か音声を選び、書き込みまで通す。\n- 迷ったら**一次資料**に戻る\n- 数字が揺れたら、日付の新しいほうを見る\n~ 出典: ESP32-S31 データシート v0.6（Pre-release）／ESP-IDF v6.1\n",
+ "pictures": [
+  {
+   "svg": "<svg viewBox=\"0 50 400 160\"><rect x=\"20\" y=\"80\" width=\"110\" height=\"100\" fill=\"var(--head)\" stroke=\"var(--c1)\" stroke-width=\"3\"/><text x=\"38\" y=\"138\" font-size=\"20\" fill=\"var(--ink)\">マイコン</text><rect x=\"270\" y=\"80\" width=\"110\" height=\"100\" fill=\"var(--head)\" stroke=\"var(--c2)\" stroke-width=\"3\"/><text x=\"288\" y=\"138\" font-size=\"20\" fill=\"var(--ink)\">センサー</text><path d=\"M130 110H270M130 150H270\" stroke=\"var(--faint)\" stroke-width=\"3\" fill=\"none\"/><text x=\"172\" y=\"102\" font-size=\"16\" fill=\"var(--c2)\">SDA</text><text x=\"172\" y=\"174\" font-size=\"16\" fill=\"var(--c2)\">SCL</text><circle id=\"bit\" cx=\"136\" cy=\"110\" r=\"7\" fill=\"var(--c2)\"/></svg>",
+   "moves": [
+    {
+     "id": "bit",
+     "move": "flow",
+     "seconds": 1.5,
+     "dx": 128
+    }
+   ]
+  },
+  {
+   "svg": "<svg viewBox=\"0 0 800 200\"><path d=\"M20 150H120V50H220V150H320V50H420V150H520V50H620V150H780\" stroke=\"var(--c2)\" stroke-width=\"4\" fill=\"none\"/><text x=\"20\" y=\"30\" font-size=\"20\" fill=\"var(--ink)\">時計の線</text><rect id=\"cur\" x=\"20\" y=\"36\" width=\"3\" height=\"130\" fill=\"var(--c1)\"/></svg>",
+   "moves": [
+    {
+     "id": "cur",
+     "move": "flow",
+     "seconds": 4,
+     "dx": 760
+    }
+   ]
+  }
+ ]
+}

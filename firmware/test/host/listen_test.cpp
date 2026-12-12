@@ -259,6 +259,16 @@ static void test_caption() {
     const CaptionMark r[] = {{3000, "c", 1}, {1000, "b", 1}};   // 3 つ目（3000）が 0 番を上書きした
     CHECK(caption_pick(r, 3, 2, 1500, 0, 5000, &f) == 1);
     CHECK(caption_pick(r, 3, 2, 500, 0, 5000, &f) < 0);
+    // スライドのページの切れ目（\f と資料の番号 1 字）で文を切り、何ページ目かを数える。資料が替われば 1 から
+    const char *s = "\f3あ\f3い。\f4う\f", *end = s + strlen(s);
+    int deck = 0, page = 0;
+    CHECK(caption_break(&s, end, &deck, &page) && deck == '3' && page == 1 && sentence(s) == "あ" && !caption_break(&s, end, &deck, &page));
+    s += 3;
+    CHECK(caption_break(&s, end, &deck, &page) && deck == '3' && page == 2 && sentence(s) == "い。");
+    s += 6;
+    CHECK(caption_break(&s, end, &deck, &page) && deck == '4' && page == 1);
+    s += 3;
+    CHECK(!caption_break(&s, end, &deck, &page) && sentence(s).size() == 1);   // 番号のない印で止まらない
     // サンプルの位置は 32 bit で回る
     const CaptionMark w[] = {{0xFFFFFF00u, "x", 1}, {0x100u, "y", 1}};
     CHECK(caption_pick(w, 2, 2, 0u, 0, 0x300u, &f) == 0 && fabsf(f - 0.5f) < 1e-6f);

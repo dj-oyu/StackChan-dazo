@@ -37,6 +37,7 @@
 #else
 #include "brain/brain.h"
 #include "dict.h"
+#include "draw.h"
 #include "net/net.h"
 #if !CONFIG_SC_BOARD_MOSAICO
 #include "driver/usb_serial_jtag.h"
@@ -331,6 +332,24 @@ static void speak_tick() {
     if ((e.kind == SC_EV_ANNOUNCE_END && voice_busy()) || !sc_can(mode_world(), &e)) return;
     apply(&e);
 }
+
+static bool announce(const char *text) {   // 通知として積む（読み上げは speak_tick）
+    sc_event_t e = {};
+    e.kind = SC_EV_NOTICE;
+    const int32_t queued = mode_world()->queue;
+    apply(&e);
+    return mode_world()->queue > queued && voice_push(text);
+}
+
+static void slides_tick() {   // スライドは、話に合わせてめくる。隣の画面が触られたら、話す文から合成し直す（音は取っておかない）
+    int deck, page;
+    sc_event_t e;
+    const bool told = voice_page(&deck, &page), can = replay_tap(mode_world(), &e);
+    if (const char *script = draw_tapped(told ? deck : 0, can)) {
+        if (e.kind != SC_EV_NOTICE) apply(&e);
+        if (!announce(script)) ESP_LOGW("main", "スライドを話し直せない");
+    } else if (told) draw_turn(deck, page);
+}
 #endif
 
 static void touched(bool down, int x, int y, int64_t t) {   // x, y は液晶の座標
@@ -385,6 +404,7 @@ static void console_line(char *line) {
     if (strcmp(line, "jscan") == 0) { jscan_probe_start(); return; }   // PIE の分類を試す（docs/jscan-spec.md の 8 章）
 #endif
 #if !CONFIG_SC_BOARD_QEMU
+    if (draw_command(line)) return;
     if (strncmp(line, "cfg ", 4) == 0) {   // 設定を書く: cfg <key> <value>（next/provision.ps1 が送る）
         char *key = line + 4, *value = strchr(key, ' ');
         if (value) *value++ = '\0';
@@ -392,12 +412,19 @@ static void console_line(char *line) {
         fflush(stdout);
         return;
     }
-    if (strncmp(line, "say ", 4) == 0) {   // 読み上げを試す: say <文>。外から届いた通知として積む（読み上げは speak_tick）
-        sc_event_t e = {};
-        e.kind = SC_EV_NOTICE;
-        int32_t queued = mode_world()->queue;
-        apply(&e);
-        printf("{\"say\":\"%s\"}\n", mode_world()->queue > queued && voice_push(line + 4) ? "ok" : "busy"), fflush(stdout);
+    if (strncmp(line, "ask ", 4) == 0) {   // 声の代わりに頼む: ask <文>。声の会話を始めて、聞き取った文として渡す
+        strlcpy(s_heard, line + 4, sizeof s_heard);
+        static const sc_event_kind_t CALL[] = {SC_EV_WAKE, SC_EV_HEARD};
+        for (const sc_event_kind_t kind : CALL) {
+            sc_event_t e = {};
+            e.kind = kind;
+            if (!sc_can(mode_world(), &e)) { printf("{\"ask\":\"busy\"}\n"); return; }
+            apply(&e);
+        }
+        return;
+    }
+    if (strncmp(line, "say ", 4) == 0) {   // 読み上げを試す: say <文>
+        printf("{\"say\":\"%s\"}\n", announce(strcmp(line + 4, "slides") ? line + 4 : draw_script()) ? "ok" : "busy"), fflush(stdout);
         return;
     }
 #endif
@@ -473,9 +500,10 @@ extern "C" void app_main(void) {
 #else
 #if !CONFIG_SC_BOARD_MOSAICO   // ESP-Mosaico のコンソールは devices_init が用意する（USB の CDC）
     usb_serial_jtag_driver_config_t uc = USB_SERIAL_JTAG_DRIVER_CONFIG_DEFAULT();
+    uc.rx_buffer_size = 1024;   // 絵の写真の 1 行（500 字まで）が、読む前にあふれないように
     usb_serial_jtag_driver_install(&uc);
 #endif
-    brain_init({apply, motion_name, robot_play, show_reply, voice_push});
+    brain_init({apply, motion_name, robot_play, draw_show, draw_script, draw_shot, draw_screen, show_reply, voice_push});
     if (configured) {
         net_tg_start();
         net_start(&cfg, post_async);
@@ -487,7 +515,7 @@ extern "C" void app_main(void) {
     printf("SC_READY\n");
     fflush(stdout);
 
-    static char line[512];
+    EXT_RAM_BSS_ATTR static char line[16 * 1024];   // 絵を手で試す行（draw …）が入る長さ
     size_t n = 0;
     int64_t last_tick = esp_timer_get_time();
     for (;;) {
@@ -532,23 +560,27 @@ extern "C" void app_main(void) {
         draw_tick();
 #if !CONFIG_SC_BOARD_QEMU
         speak_tick();
+        slides_tick();
 #endif
-        uint8_t c;
-        mu_unlock();
-        const int got = read_byte(&c);
-        mu_lock(-1);
-        if (got != 1) continue;
+        for (size_t got = 0; got < sizeof line; got++) {   // 1 周は顔の 1 枚より長くかかるので、届いている分は続けて読む
+            uint8_t c;
+            mu_unlock();
+            const int ok = read_byte(&c);
+            mu_lock(-1);
+            if (ok != 1) break;
 #if CONFIG_SC_BOARD_QEMU   // 仮想液晶は 1 枚に約 350 ms かかる。イベントを待たせないように、1 秒届かなければ描く
-        s_next_draw = esp_timer_get_time() + 1000 * 1000;
+            s_next_draw = esp_timer_get_time() + 1000 * 1000;
 #endif
-        bool secret = n >= 4 && memcmp(line, "cfg ", 4) == 0 && c != '\n' && c != '\r';   // 設定の値は見せない
-        if (!secret) putchar(c == '\r' ? '\n' : (char)c);   // 打った字を見せる
-        if (c == '\n' || c == '\r') {
-            line[n] = '\0';
-            console_line(line);
-            n = 0;
-        } else if (n + 1 < sizeof line) {
-            line[n++] = (char)c;
+            bool secret = n >= 4 && memcmp(line, "cfg ", 4) == 0 && c != '\n' && c != '\r';   // 設定の値は見せない
+            const bool link = n >= 3 && (memcmp(line, "svg", 3) == 0 || memcmp(line, "dra", 3) == 0) && c != '\n';   // 絵の行は長いので、見せ返さない
+            if (!secret && !link) putchar(c == '\r' ? '\n' : (char)c);   // 打った字を見せる
+            if (c == '\n' || c == '\r') {
+                line[n] = '\0';
+                console_line(line);
+                n = 0;
+            } else if (n + 1 < sizeof line) {
+                line[n++] = (char)c;
+            }
         }
     }
 }

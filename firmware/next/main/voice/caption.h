@@ -18,12 +18,23 @@ inline size_t caption_end_at(const char *s, size_t n, bool closing) {
 // 原文の先頭から、文の終わりまでの長さ。続く区切りと閉じかっこも同じ文に含める。区切りがなければ n
 inline size_t caption_sentence(const char *s, size_t n) {
     for (size_t i = 0; i < n; i++) {
+        if (i && s[i] == '\f') return i;   // スライドのページの切れ目
         size_t e = caption_end_at(s + i, n - i, false);
         if (!e) continue;
         for (i += e; i < n && (e = caption_end_at(s + i, n - i, true)) > 0;) i += e;
         return i;
     }
     return n;
+}
+
+// スライドの話す文（components/draw）は、ページの頭に印「\f<資料の番号 1 字>」がある。*s が印なら飛ばして、資料の番号と、その何ページ目かを進める
+inline bool caption_break(const char **s, const char *end, int *deck, int *page) {
+    if (end - *s < 2 || **s != '\f') return false;
+    const int d = (*s)[1];
+    *page = d == *deck ? *page + 1 : 1;
+    *deck = d;
+    *s += 2;
+    return true;
 }
 
 // 前後の改行と空白（全角の空白も）を削る。n は削ったあとの長さになる
@@ -43,6 +54,7 @@ struct CaptionMark {
     uint32_t at;        // 文の音が始まる、輪のサンプルの番号
     const char *text;   // 原文の文（削ったあと）
     uint16_t len;
+    int deck = 0, page = 0;   // スライドの話す文なら、資料の番号と何ページ目か
 };
 
 // 印は m[i % cap] の輪にあり、count 個置いた（古いものは上書きされる）。聞こえている位置 heard に先出し lead を足したところまでに
