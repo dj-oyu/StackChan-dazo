@@ -34,6 +34,12 @@ static sc_llm_kind_t accept(Chat &c, int status, const char *body) {
     return chat_accept(&c, status, s_body, n);
 }
 static bool has(const std::string &s, const char *part) { return s.find(part) != std::string::npos; }
+static int optional(const cJSON *schema) {   // 省ける引数の数（入れ子も）
+    int n = 0;
+    const cJSON *props = cJSON_GetObjectItem(schema, "properties"), *v;
+    cJSON_ArrayForEach(v, props) n += 1 + optional(v);
+    return n - (props ? cJSON_GetArraySize(cJSON_GetObjectItem(schema, "required")) : 0) + (cJSON_GetObjectItem(schema, "items") ? optional(cJSON_GetObjectItem(schema, "items")) : 0);
+}
 static int count(const std::string &s, const char *part) {
     int n = 0;
     for (size_t at = 0; (at = s.find(part, at)) != std::string::npos; at += strlen(part)) n++;
@@ -135,6 +141,11 @@ int main() {
             chat_begin(&c, "y", false);
             std::string r = request(c);
             CHECK(has(r, "\"name\":\"robot_doc\"") && has(r, "\"name\":\"robot_slides\"") && has(r, "\"name\":\"robot_draw\"") && has(r, "横 1024、縦 600 ピクセル") && !has(r, "800") && count(r, "\"role\"") == 1);
+            cJSON *j = cJSON_Parse(r.c_str()), *t;
+            int loose = 0;
+            cJSON_ArrayForEach(t, cJSON_GetObjectItem(j, "tools")) if (cJSON_IsTrue(cJSON_GetObjectItem(t, "strict"))) loose += optional(cJSON_GetObjectItem(t, "input_schema"));
+            CHECK(loose > 0 && loose <= 24);   // strict の道具で省ける引数は、合わせて 24 個まで。超えると、どの頼みも 400 で断られる
+            cJSON_Delete(j);
             chat_screen(&c, 0, 0);        // 外れても、つなぎ直しても、会話は続く
             chat_begin(&c, "z", false);
             chat_screen(&c, 1024, 600);

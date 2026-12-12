@@ -6,7 +6,7 @@ if(NOT CMAKE_BUILD_EARLY_EXPANSION AND NOT EXISTS "${v}/interpreter/interpreter.
     message(FATAL_ERROR "SVG の変換がない。firmware で python fetch_repos.py next/svg を実行する")
 endif()
 idf_component_register(
-    SRCS "drawing.cpp" "document.cpp" "pages.cpp" "draw.cpp" "${v}/interpreter/interpreter.c" "${v}/interpreter/svg_anim.c" "${v}/interpreter/svg_ttf_provider.c" "${v}/protocol/ir_framing.c"
+    SRCS "drawing.cpp" "document.cpp" "pages.cpp" "palette.cpp" "source.cpp" "draw.cpp" "${v}/interpreter/interpreter.c" "${v}/interpreter/svg_anim.c" "${v}/interpreter/svg_ttf_provider.c" "${v}/protocol/ir_framing.c"
     INCLUDE_DIRS "include"
     PRIV_INCLUDE_DIRS "${v}/interpreter" "${v}/protocol"
     REQUIRES jscan

@@ -1,5 +1,6 @@
 // 絵の道具（next/components/draw/drawing.cpp）のテスト。引数の JSON から IR を作り、相手の側（next/svg の renderer）で描いた画素を見る
 #include "document.h"
+#include "source.h"
 #include <stdio.h>
 #include <string.h>
 #include <string>
@@ -120,6 +121,14 @@ int main(int, char **argv) {
     const std::string one = R"({"svg":"<svg viewBox=\"0 0 800 480\"><rect width=\"40\" height=\"40\" fill=\"red\"/></svg>","say":"はじめ。"})";
     const std::string two = R"({"svg":"<svg viewBox=\"0 0 800 480\"><rect id=\"b\" width=\"20\" height=\"20\" fill=\"red\"/></svg>","moves":[{"id":"b","move":"flow","seconds":2,"dx":200}],"say":"つぎ\f。"})";
     CHECK(deck("{\"pages\":[" + one + "," + two + "]}") && k.pages == 2 && strcmp(k.say, "\f3はじめ。\f3つぎ 。") == 0);
+    // 話し直す文は、途中のページからでも、読み上げが数えるページが合うよう、前のページの印を残す。印（巻いた矢印）は最後のページだけ
+    char again[64];
+    CHECK(deck_say(k, 1, again, sizeof again) && strcmp(again, k.say) == 0);
+    CHECK(deck_say(k, 2, again, sizeof again) && strcmp(again, "\f3\f3つぎ 。") == 0);
+    CHECK(!deck_say(k, 3, again, sizeof again) && !deck_say(k, 2, again, 8));
+    CHECK(strstr(s_text, "<circle r=\"34\""));
+    CHECK(deck("{\"pages\":[" + one + "," + one + "]}") && k.page[1].ir_len > k.page[0].ir_len);
+    CHECK(deck("{\"pages\":[" + one + "," + two + "]}"));
     for (int i = 0; i < 2; i++) {   // どのページの IR も残っている
         d.svg.out_buf = (uint8_t *)k.page[i].ir, d.svg.out_len = k.page[i].ir_len, d.moves = k.page[i].moves;
         memcpy(d.move, k.page[i].move, sizeof d.move);
@@ -132,6 +141,42 @@ int main(int, char **argv) {
     many = one;
     for (int i = 0; i < kPages; i++) many += "," + one;
     CHECK(!deck("{\"pages\":[" + many + "]}") && strstr(s_why, "ページまで"));
+
+    // 元の中身を残しておき、足す・直す・挟む・消すは、完成形の並びを書くだけで済ませる。変えないページは名前だけ
+    alignas(16) static char old[4096], made[4096];
+    auto merge = [&](const std::string &base, const std::string &next, size_t cap = sizeof made) -> std::string {
+        memcpy(old, base.c_str(), base.size() + 1), memcpy(js, next.c_str(), next.size() + 1);
+        const int32_t n = deck_merge(base.empty() ? js_val{nullptr, 0} : js_parse(old, base.size()), js_parse(js, next.size()), made, cap, s_why, sizeof s_why);
+        if (n >= 0) CHECK(js_type(js_parse(made, (size_t)n)) == JS_OBJ);
+        return n < 0 ? "" : made;
+    };
+    const std::string base = merge("", R"({"palette":"渚","pages":[{"name":"a","svg":"<A/>","moves":[1],"say":"あ"},{"name":"b","svg":"<B/>","say":"い"}]})");
+    CHECK(base == R"({"palette":"渚","pages":[{"name":"a","svg":"<A/>","moves":[1],"say":"あ"},{"name":"b","svg":"<B/>","say":"い"}]})");
+    CHECK(merge(base, R"({"palette":"葡萄","pages":[{"name":"a"},{"name":"c","svg":"<C/>","say":"う"},{"name":"b"}]})")
+          == R"({"palette":"葡萄","pages":[{"name":"a","svg":"<A/>","moves":[1],"say":"あ"},{"name":"c","svg":"<C/>","say":"う"},{"name":"b","svg":"<B/>","say":"い"}]})");
+    CHECK(merge(base, R"({"pages":[{"name":"b","say":"え"}]})") == R"({"pages":[{"name":"b","say":"え","svg":"<B/>"}]})");          // 書かなかったページは消える。話す文だけの直し
+    CHECK(merge(base, R"({"pages":[{"name":"a","svg":"<D/>"}]})") == R"({"pages":[{"name":"a","svg":"<D/>","say":"あ"}]})");        // 動きの表は絵のものなので、絵を替えたら残さない
+    CHECK(merge(base, R"({"pages":[{"svg":"<E/>","say":"お"}]})") == R"({"pages":[{"svg":"<E/>","say":"お"}]})");
+    // 足したあとは、前に話したときと違うページだけを話す。ほかのページは印だけ
+    char fresh[64];
+    const auto told = [&](const std::string &heard, const std::string &all, int first, const char *say) {
+        memcpy(old, heard.c_str(), heard.size() + 1), memcpy(js, all.c_str(), all.size() + 1);
+        return deck_fresh(js_parse(js, all.size()), js_parse(old, heard.size()), '3', fresh, sizeof fresh) == first && strcmp(fresh, say) == 0;
+    };
+    CHECK(told("", base, 1, "\f3あ\f3い") && told(base, base, 0, ""));
+    CHECK(told(base, merge(base, R"({"pages":[{"name":"a"},{"name":"c","svg":"<C/>","say":"う"},{"name":"b"}]})"), 2, "\f3\f3う\f3"));
+    CHECK(told(base, merge(base, R"({"pages":[{"name":"b"},{"name":"a","svg":"<D/>"}]})"), 2, "\f3\f3あ"));
+    // 骨組み: svg のないページは預かるだけで、数にも話にも入れない。あとで中身を書けば入る
+    const std::string plan = merge("", "{\"pages\":[{\"name\":\"表紙\"}," + one + R"(,{"name":"z","say":"あとで"}]})");
+    char names[64];
+    CHECK(deck_waiting(js_parse(made, plan.size()), names, sizeof names) == 2 && strcmp(names, "表紙、z") == 0);
+    CHECK(deck(plan) && k.pages == 1 && strcmp(k.say, "\f3はじめ。") == 0 && strstr(s_text, "<circle r=\"34\""));
+    CHECK(told("", plan, 1, "\f3はじめ。"));
+    CHECK(deck(merge(plan, "{\"pages\":[{\"name\":\"z\",\"svg\":\"<svg><rect/></svg>\"}]}")) && k.pages == 1 && strcmp(k.say, "\f3あとで") == 0);
+    CHECK(!deck(merge("", R"({"pages":[{"name":"z"}]})")) && strstr(s_why, "骨組み") && k.pages == 0);
+    CHECK(merge(base, R"({"pages":[{"name":"a"},{"name":"a"}]})").empty() && strstr(s_why, "2 回"));
+    CHECK(merge(base, R"({"pages":[{"name":"a"}]})", 40).empty() && strstr(s_why, "長すぎる"));
+    CHECK(merge(base, R"({"pages":[1]})").empty() && s_why[0]);
 
     std::string lots;
     for (int i = 0; i < 1200; i++) {   // 同じ字は使い回されて小さくなるので、全部違う漢字にする
@@ -147,7 +192,9 @@ int main(int, char **argv) {
         std::string j = "{\"pictures\":" + pictures + ",\"text\":\"";
         for (char c : t) c == '\n' ? j += "\\n" : c == '"' ? j += "\\\"" : j += c;
         snprintf(buf, sizeof buf, "%s\"}", j.c_str());
-        return doc_read(k, o, js_parse(buf, strlen(buf)), w, h, d, s_has_font ? &s_font : nullptr, pool, sizeof pool, s_text, s_why, sizeof s_why);
+        const bool ok = doc_read(k, o, js_parse(buf, strlen(buf)), w, h, d, s_has_font ? &s_font : nullptr, pool, sizeof pool, s_text, s_why, sizeof s_why);
+        for (const char *u = s_text; ok && (u = strstr(u, "url(#")); u++) CHECK(strstr(s_text, ("id=\"" + std::string(u + 5, strcspn(u + 5, ")")) + "\"").c_str()));   // 最後のページ。使うグラデーションは、必ず定義がある
+        return ok;
     };
     auto turn_to = [&](int i) {
         d.svg.out_buf = (uint8_t *)k.page[i].ir, d.svg.out_len = k.page[i].ir_len, d.moves = k.page[i].moves;
@@ -170,12 +217,32 @@ int main(int, char **argv) {
         CHECK(turn_to(i));
         int bar = 0, low = 0;   // 上の帯は、読んだ所まで。番号のすぐ上の行には、何もない
         for (int x = 0; x < 800; x++) bar += s_fb[800 + x] != s_fb[800 * 479 + 799], low += s_fb[800 * 446 + x] != s_fb[800 * 479 + 799];
-        CHECK(abs(bar - 800 * (i + 1) / k.pages) <= 1 && low == 0);
+        CHECK((!i || abs(bar - 800 * (i + 1) / k.pages) <= 1) && low == 0);   // 表紙は、帯の右も色の面
     }
     many = "";
     for (int i = 0; i < 45; i++) many += "## 章\n" + lots.substr((size_t)i * 30, 360) + "\n";
     CHECK(!doc(many, 320, 240) && strstr(s_why, "長すぎる") && k.pages == 0);
     CHECK(!doc(" \n", 800, 480) && s_why[0]);
+    // 色: 章ごとに変わり、足りなければ初めに戻る。注意はいつも同じ色
+    const char *const TONE[] = {"#9B6BFF", "#FFB7D5", "#3FA9E0", "#9CF5AE", "#FF6A55", "#9B6BFF"};
+    std::string chapters;
+    for (const char *tone : TONE) {
+        chapters += "## 章\n---\n";
+        CHECK(doc(chapters + "! 注意 | 文", 800, 480) && strstr(s_text, ("stroke=\"" + std::string(tone)).c_str()) && strstr(s_text, "#F0B030"));
+    }
+    // パレット: 名前を選ぶと、背景、役目の名前で書いた色、文書の色が替わる。知らない名前や、名前がないときは、初めのもの
+    auto colors = [&](const char *palette, const char *svg) {
+        static char buf[2048];
+        snprintf(buf, sizeof buf, "{\"palette\":\"%s\",\"svg\":\"%s\"}", palette, svg);
+        return drawing_read(d, js_parse(buf, strlen(buf)), s_has_font ? &s_font : nullptr, s_ir, sizeof s_ir, s_text, s_why, sizeof s_why);
+    };
+    const char *const ROLES = "<svg viewBox='0 0 100 100'><rect id='b' width='9' height='9' fill='var(--c1)' style='stroke:var(--c2, red)'/><path d='M0 0H9V9' fill='var(--fade)'/><text fill='var(--nope)'>var(--c3)</text></svg>";
+    CHECK(colors("渚", ROLES) && strstr(s_text, "fill='#3FA9E0' style='stroke:#9CF5AE'") && strstr(s_text, "fill='url(#fade)'") && strstr(s_text, "fill='#F8F2FC'>var(--c3)<") && strstr(s_text, "fill=\"#0C1E2E\""));
+    CHECK(colors("渚", "<svg><rect fill='url(#deep)'/></svg>") && strstr(s_text, "id=\"deep\"") && strstr(s_text, "id=\"fade\"") && strstr(s_text, "id=\"fade4\""));
+    CHECK(colors("なし", ROLES) && strstr(s_text, "fill='#9B6BFF'") && strstr(s_text, "fill=\"#1B1030\""));
+    // 表紙だけのページは全面が、ほかのかたまりもあるページは上だけが、グラデーションになる
+    CHECK(doc("# 題", 800, 480) && turn_to(0) && s_fb[800 * 20 + 10] != s_fb[800 * 20 + 790] && s_fb[800 * 470 + 10] == s_fb[800 * 470 + 790]);
+    CHECK(doc("# 題 | 札 | 文\n% 1", 800, 480, R"([{"svg":"<svg viewBox='0 0 400 200'><text y='99' font-size='12'>字</text></svg>"}])") && k.pages == 2 && turn_to(0) && s_fb[800 * 470 + 10] != s_fb[800 * 470 + 790]);
     // 絵の窓: 絵は縮めて置かれ、動きの中心と動く先も合う。窓の外には出ない
     const std::string red_box = R"([{"svg":"<svg viewBox='0 0 100 100' width='9'><rect id='b' x='-50' y='40' width='70' height='20' fill='red'/></svg>","moves":[{"id":"b","move":"flow","seconds":2,"dx":50}]}])";
     CHECK(doc("% 1 | 題 | 説明\n- 箇条\n", 800, 480, red_box) && k.pages == 1 && k.page[0].moves == 1 && turn_to(0));

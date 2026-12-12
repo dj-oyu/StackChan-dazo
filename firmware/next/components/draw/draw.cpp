@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "document.h"
+#include "source.h"
 #include "esp_attr.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -29,15 +30,20 @@ struct Store {
     uint8_t ir[kIrMax], work_ir[kIrMax], slides[kIrMaxDeck], pkt[kPktMax];
     char b64[kB64Max], text[kSvgMax], pic[kPicMax];
     DocWork doc;
+    char again[kSayMax + 2 * kSlides], fresh[kSayMax];   // 話し直す文 / まだ話していないページの話す文
     svg_ttf_font_t font;
+    alignas(16) char source[4][kSource];   // スライドの元の中身（source.h）。受け取った最後のもの、見せているもの、話したもの、次に書く所。16 は jscan の 4.7
 };
 static Store *s;
 static bool s_font;                   // 画面の字と同じ区画 font を、<text> にも使う
 static struct { js_val input; char *why; size_t n; bool ok, deck; } s_job;   // draw_show から絵のタスクへ渡す仕事
 static TaskHandle_t s_task;
 static SemaphoreHandle_t s_done;      // s_job が終わった
+static int s_first;                   // draw_script の話す文が始まるページ
 static std::atomic<int> s_deck, s_turn;   // 最後のスライドの印の番号（'0'〜'9'。なければ 0）/ めくってほしいページ（なければ 0）
 static std::atomic<int> s_page, s_pages;   // 映しているスライドか文書のページ。どちらでもなければ 0 / 全部のページ
+static js_val s_draft, s_live;        // 受け取った最後の中身（変換できなかったページがあっても残す。次はここに足す）/ 見せているスライドの中身（スライドでなければ「ない」）
+static js_val s_told;                 // 最後に話したスライドの中身。足したあとは、これと違うページだけを話す
 static int s_have;                    // 今の絵の番目（1, 2, …）。なければ 0
 static std::atomic<int64_t> s_start;  // 動きの始まり
 static std::atomic<uint32_t> s_id;    // 今の絵の番号。まだ送っていなければ 0
@@ -47,6 +53,8 @@ static std::atomic<int64_t> s_heard;  // 最後に svglink が来た時刻。0 �
 
 static DrawPicture s_pic;             // 今の絵の写真。ここからの 3 つは、主のタスクだけが使う
 static DrawShot s_shot = SHOT_NONE;
+static int s_tap;                     // 触られて、めくった先のページ（なければ 0）。主のタスクだけが使う。次の行も同じ
+static bool s_second;                 // 最後のスライドは、2 周目に入っている
 static int64_t s_asked;               // 最後に頼んだ時刻
 
 static bool linked() {
@@ -81,6 +89,35 @@ static void put(const DrawPage &p, int page) {   // この絵を出す。送る�
     s_start = esp_timer_get_time();
 }
 
+static void waiting() {   // これから書くページがあれば、why に足す
+    char names[200];
+    const size_t o = strlen(s_job.why);
+    if (deck_waiting(s_draft, names, sizeof names)) snprintf(s_job.why + o, s_job.n - o, "svg がないので出していないページ: %s。", names);
+}
+
+// スライドの引数を、前の中身と合わせて変換する。だめなら、見せていたスライドを戻す
+static bool read_slides(svg_ttf_font_t *font) {
+    int to = 0;
+    while (s->source[to] == s_draft.p || s->source[to] == s_live.p || s->source[to] == s_told.p) to++;
+    const int32_t len = deck_merge(s_draft, s_job.input, s->source[to], kSource, s_job.why, s_job.n);
+    if (len < 0) return false;
+    s_draft = js_parse(s->source[to], (size_t)len);
+    s_deck = s_deck == '9' || !s_deck ? '0' : s_deck + 1;   // 前のスライドの話がまだ残っていても、取り違えない
+    auto read = [&](js_val all, char *why, size_t n) { return deck_read(s->deck, (char)(int)s_deck, all, s->work, font, s->slides, kIrMaxDeck, s->text, why, n); };
+    if (read(s_draft, s_job.why, s_job.n)) {
+        s_live = s_draft;
+        s_first = deck_fresh(s_live, s_told, (char)(int)s_deck, s->fresh, sizeof s->fresh);
+        s_second = js_type(s_told) != JS_NONE && strcmp(s->fresh, s->deck.say) != 0;   // 前に見せたページが混ざっている
+        return true;
+    }
+    waiting();
+    const size_t o = strlen(s_job.why);
+    snprintf(s_job.why + o, s_job.n - o, "書いたものは全部取ってあるので、続きは、書くページのほかは name だけでよい。");
+    char why[128];
+    if (js_type(s_live) != JS_NONE) read(s_live, why, sizeof why);
+    return false;
+}
+
 static bool read_job() {   // s_job の引数を読み、絵を出す
     const js_val pages = js_get(s_job.input, "pages");
     svg_ttf_font_t *font = s_font ? &s->font : nullptr;
@@ -88,19 +125,21 @@ static bool read_job() {   // s_job の引数を読み、絵を出す
     s_job.deck = js_type(pages) == JS_ARR;
     if (!s_job.deck && js_type(pages) == JS_STR) return snprintf(s_job.why, s_job.n, "pages が配列でなく文字列になっている。"), false;
     if (s_job.deck) {
-        const int mark = s_deck == '9' || !s_deck ? '0' : s_deck + 1;   // 前のスライドの話がまだ残っていても、取り違えない
-        s_deck = mark;
-        if (!deck_read(s->deck, (char)mark, s_job.input, s->work, font, s->slides, kIrMaxDeck, s->text, s_job.why, s_job.n)) return false;
-        snprintf(s_job.why, s_job.n, "スライド %d ページを用意し、1 ページ目を出した。say は、返事と一緒に読み上げる。", s->deck.pages);
-        page = 1;
+        if (!read_slides(font)) return false;
+        page = s_first ? s_first : 1;
+        snprintf(s_job.why, s_job.n, "スライドは全部で %d ページ。%d ページ目を出した。%s", s->deck.pages, (int)page,
+                 !s_first ? "話す文は前と同じなので、返事だけを読み上げる。" : s_second ? "新しいページと直したページの say だけを、返事と一緒に読み上げる。" : "say は、返事と一緒に読み上げる。");
+        waiting();
     } else if (js_type(js_get(s_job.input, "text")) == JS_STR) {
         s_job.deck = true;
+        s_live = {nullptr, 0}, s->fresh[0] = '\0';
         if (!doc_read(s->deck, s->doc, s_job.input, s_width, s_height, s->work, font, s->slides, kIrMaxDeck, s->text, s_job.why, s_job.n)) return false;
         snprintf(s_job.why, s_job.n, "文書を %d ページに組み、1 ページ目を出した。画面の右を触ると次、左を触ると前のページになる。", s->deck.pages);
         page = 1;
     } else if (js_int(js_get(s_job.input, "page"), &page)) {
+        if (!page && s->deck.pages && *s->deck.say) s_job.deck = s_second = true, page = 1, strlcpy(s->fresh, s->deck.say, sizeof s->fresh);   // 話す文も、もう一度渡す
         if (page < 1 || page > s->deck.pages) return snprintf(s_job.why, s_job.n, "そのページはない。今あるのは %d ページ。", s->deck.pages), false;
-        snprintf(s_job.why, s_job.n, "%d ページ目を出した。", (int)page);
+        snprintf(s_job.why, s_job.n, s_job.deck ? "初めのページを出した。前と同じ話だけを読み上げる。返事の文は読み上げない。" : "%d ページ目を出した。", (int)page);
     }
     if (page) return put(s->deck.page[page - 1], (int)page), true;
     if (!drawing_read(s->work, s_job.input, font, s->work_ir, kIrMax, s->text, s_job.why, s_job.n)) return false;
@@ -146,7 +185,7 @@ static void link_up(const char *line) {
     if (sscanf(line, "svglink %u %d %d", &shown, &w, &h) != 3 || w <= 0 || h <= 0) return;   // 大きさを名乗らない相手には出さない
     if (!s) {
         if (!s_done) s_done = xSemaphoreCreateBinary();
-        s = (Store *)heap_caps_calloc(1, sizeof *s, MALLOC_CAP_SPIRAM);
+        s = (Store *)heap_caps_aligned_calloc(16, 1, sizeof *s, MALLOC_CAP_SPIRAM);
         // flash に書かないので、スタックは PSRAM でよい。声（コア 1）を待たせないよう、低い優先度で動かす
         // SVG の変換もここでする。use の入れ子がいちばん深いと、スタックを 22 KB 使う（主のタスクは 12 KB）
         if (!s || !s_done || xTaskCreatePinnedToCoreWithCaps(task, "draw", 32768, nullptr, 2, &s_task, 0, MALLOC_CAP_SPIRAM) != pdPASS) {
@@ -176,6 +215,7 @@ DrawResult draw_show(js_val input, char *why, size_t n) {
     if (!linked()) return snprintf(why, n, "絵の画面がつながっていないので、絵は出せない。"), DRAW_NO_SCREEN;
     const int64_t t0 = esp_timer_get_time();
     s_job = {input, why, n, false, false};
+    s_tap = 0;
     xTaskNotifyGive(s_task);
     xSemaphoreTake(s_done, portMAX_DELAY);
     if (!s_job.ok) { ESP_LOGW(TAG, "絵を断った: %s", why); return DRAW_BAD; }
@@ -186,15 +226,33 @@ DrawResult draw_show(js_val input, char *why, size_t n) {
     return DRAW_OK;
 }
 
-const char *draw_script() { return s && s_job.ok && s_job.deck ? s->deck.say : ""; }
+const char *draw_script() { return s && s_job.ok && s_job.deck ? s->fresh : ""; }
 
-void draw_turn(int deck, int page) { if (deck && deck == s_deck) s_turn = page; }
+void draw_turn(int deck, int page) {
+    if (!deck || deck != s_deck) return;
+    s_turn = page;
+    s_told = s_live;
+}
 
-static void tap(const char *line) {   // 画面の左の 3 分の 1 なら前、ほかは次のページ
+const char *draw_tapped(int deck, bool can) {
+    const int to = s_tap;
+    s_tap = 0;
+    if (!to || !s_page) return nullptr;
+    const bool told = deck && deck == s_deck;
+    if (to > 0 && !told) return s_turn = to, nullptr;
+    if (!can || (to > 0 && !s_second)) return nullptr;
+    if (!deck_say(s->deck, to < 0 ? 1 : to, s->again, sizeof s->again)) return nullptr;
+    s_second = true;
+    s_turn = to < 0 ? 1 : to;
+    return s->again;
+}
+
+static void tap(const char *line) {   // 画面の左の 3 分の 1 なら前、ほかは次のページ。スライドの最後のページの右の 3 分の 1 は、話をもう一度
     int x;
     if (sscanf(line, "svgtap %d", &x) != 1 || !s_page) return;
     const int to = s_page + (x < s_width / 3 ? -1 : 1);
-    if (to >= 1 && to <= s_pages) s_turn = to;
+    if (to >= 1 && to <= s_pages) s_tap = to;
+    else if (to > s_pages && *s->deck.say && x >= s_width * 2 / 3) s_tap = -1;   // 初めから
 }
 
 static void ask() {   // 写真の続きを頼む

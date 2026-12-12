@@ -17,8 +17,9 @@ static constexpr size_t kReplyMax = 128 * 1024, kTelegramMax = 4095, kUserMax = 
 static constexpr size_t kChatMax = 256 * 1024, kTextMax = 16 * 1024, kChatSpare = 64 * 1024;   // 会話の置き場（頭・履歴・尻）と、返事の文。Web の結果も履歴に入る
 static BrainPorts s_ports;
 static const sc_world_t *s_w;
-static constexpr size_t kSpeechMax = 24 * 1024, kScriptMax = 8 * 1024;
+static constexpr size_t kSpeechMax = 24 * 1024, kScriptMax = 16 * 1024;
 static char *s_speech, *s_script;   // 読み上げる文（スライドの話す文と返事をつないだもの）/ このターンで出したスライドの話す文。なければ ""
+static bool s_again;                      // 前のスライドの見せ直し。話す文だけを読み、返事の文は付けない
 static Chat s_chat;
 
 static void *psram_alloc(size_t n) { return heap_caps_malloc_prefer(n, 2, MALLOC_CAP_SPIRAM, MALLOC_CAP_DEFAULT); }
@@ -167,6 +168,7 @@ static void start_turn() {
     s_turn = s_w->ag.phase == SC_AWAIT_LLM;
     s_asked = s_looking = false;
     if (s_script) *s_script = '\0';
+    s_again = false;
     if (!s_turn) return;
     ESP_LOGI(NOTE, "頼みごとを受けた（%s）", s_w->ag.source == SC_FROM_DEVICE ? "本体" : s_w->ag.source == SC_FROM_VOICE ? "声" : "Telegram");
     int w, h;
@@ -227,7 +229,7 @@ static void run_tool() {
     sc_event_t e = {};
     e.kind = SC_EV_RUN_TOOL;
     e.ran = c.tool == CHAT_UNKNOWN ? SC_TUNKNOWN : c.value < 0 ? SC_TBADARGS : SC_TOK;
-    static char drawn[256];
+    static char drawn[512];
     const char *jpeg = nullptr;
     size_t jpeg_len = 0;
     if (s_looking) {   // 写真が届くか、あきらめるまで、ここで待つ（主のタスクは止めない）
@@ -243,7 +245,10 @@ static void run_tool() {
         js_val name, input;
         const DrawResult r = chat_call(&s_chat, i, &name, &input) ? s_ports.draw(input, drawn, sizeof drawn) : DRAW_BAD;
         e.ran = r == DRAW_OK ? SC_TOK : r == DRAW_BAD ? SC_TBADARGS : SC_TUNKNOWN;
-        if (r == DRAW_OK && *s_ports.script() && s_script) strlcpy(s_script, s_ports.script(), kScriptMax);
+        if (r == DRAW_OK && *s_ports.script() && s_script) {
+            strlcpy(s_script, s_ports.script(), kScriptMax);
+            s_again = js_type(js_get(input, "page")) == JS_NUM;
+        }
         s_looking = r == DRAW_OK && js_is_true(js_get(input, "look"));
         if (s_looking) return;
     }
@@ -277,6 +282,7 @@ static const char *reply(bool marks) {
         if (*p == '\f' && !marks) { if (o > s_speech) *o++ = '\n'; p++; continue; }
         *o++ = *p;
     }
+    if (s_again) return *o = '\0', s_speech;
     *o++ = '\n';
     strlcpy(o, text, s_speech + kSpeechMax - o);
     return s_speech;

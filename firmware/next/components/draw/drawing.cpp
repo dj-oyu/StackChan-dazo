@@ -1,4 +1,5 @@
 #include "drawing.h"
+#include "source.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -161,9 +162,10 @@ bool plain_glyph(uint32_t c, float size, const svg_glyph_sink_t *sink, void *ctx
     return svg_ttf_glyph_provider(c, size, sink ? &PLAIN : nullptr, &p, advance, font);
 }
 
-bool drawing_svg(Drawing &d, char *text, svg_ttf_font_t *font, uint8_t *ir, size_t ir_cap, char *why, size_t n) {
+bool drawing_svg(Drawing &d, char *text, const Palette &p, svg_ttf_font_t *font, uint8_t *ir, size_t ir_cap, char *why, size_t n) {
     d.moves = 0;
     swap_signs(text);
+    if (!paint(text, kSvgMax, p)) return snprintf(why, n, "svg が長すぎる。もっと簡単な絵にする。"), false;
     svg_interpreter_init(&d.svg, ir, ir_cap);
     if (font) svg_interpreter_set_glyph_provider(&d.svg, plain_glyph, font);
     if (strstr(text, "<svg") && svg_interpreter_compile_svg(&d.svg, text, strlen(text))) return true;
@@ -181,15 +183,35 @@ bool drawing_moves(Drawing &d, js_val moves, float k, float x, float y, char *wh
     return true;
 }
 
-bool drawing_read(Drawing &d, js_val input, svg_ttf_font_t *font, uint8_t *ir, size_t ir_cap, char *text, char *why, size_t n) {
+// 右端の高さの中央に、もう一度話す印（くるっと巻いた矢印）を重ねる。隅は、相手の画面のホームボタンと重なる。長さは kAgain より短い
+constexpr size_t kAgain = 480;
+static void add_again(char *svg) {
+    char *const tag = strstr(svg, "<svg"), *end = nullptr;
+    for (char *q = svg; (q = strstr(q, "</svg>")); q++) end = q;
+    if (!tag || !end) return;
+    float v[4];
+    if (!view_box(tag, v)) v[0] = v[1] = 0, v[2] = 800, v[3] = 480;
+    const float u = fminf(v[2] / 800, v[3] / 480);
+    snprintf(end, kSvgMax - (size_t)(end - svg),
+             "<g transform=\"translate(%g %g) scale(%g)\"><circle r=\"34\" fill=\"var(--head)\" stroke=\"var(--ink)\" stroke-width=\"2\"/>"
+             "<path d=\"M2 -15A15 15 0 1 1 -15 0\" fill=\"none\" stroke=\"var(--ink)\" stroke-width=\"4\" stroke-linecap=\"round\"/>"
+             "<path d=\"M2 -25V-5L-11 -15Z\" fill=\"var(--ink)\"/></g></svg>", v[0] + v[2] - 48 * u, v[1] + v[3] / 2, u);
+}
+
+static bool read_picture(Drawing &d, js_val input, const Palette &p, bool again, svg_ttf_font_t *font, uint8_t *ir, size_t ir_cap, char *text, char *why, size_t n) {
     why[0] = '\0';
     const int32_t len = js_str(js_get(input, "svg"), text, kSvgMax);
     if (len <= 0) return snprintf(why, n, "svg がない。"), false;
     if ((size_t)len >= kSvgMax) return snprintf(why, n, "svg が長すぎる。もっと簡単な絵にする。"), false;
-    if (!drawing_svg(d, text, font, ir, ir_cap, why, n)) return false;
+    if (again && (size_t)len + kAgain < kSvgMax) add_again(text);
+    if (!drawing_svg(d, text, p, font, ir, ir_cap, why, n)) return false;
     if (!drawing_moves(d, js_get(input, "moves"), 1, 0, 0, why, n)) return false;
     if (!font && strstr(text, "<text")) snprintf(why, n, "text の文字は出ていない。");
     return true;
+}
+
+bool drawing_read(Drawing &d, js_val input, svg_ttf_font_t *font, uint8_t *ir, size_t ir_cap, char *text, char *why, size_t n) {
+    return read_picture(d, input, palette_of(input), false, font, ir, ir_cap, text, why, n);
 }
 
 DrawPage drawing_page(const Drawing &d) {
@@ -203,12 +225,16 @@ bool deck_read(Deck &k, char mark, js_val input, Drawing &work, svg_ttf_font_t *
     size_t used = 0, said = 0;
     int pages = 0;
     k.pages = 0;
+    char waiting[200];
+    const int wait = deck_waiting(input, waiting, sizeof waiting), all = js_count(js_get(input, "pages")) - wait;
+    if (!all && wait) return snprintf(why, n, "骨組みを預かった。画面に出せるページはまだないので、svg と say を書く。"), false;
     js_iter it = js_iter_begin(js_get(input, "pages"));
-    for (js_val v; js_next(&it, nullptr, &v); pages++) {
+    for (js_val v; js_next(&it, nullptr, &v);) {
+        if (!page_ready(v)) continue;
         if (pages == kSlides) return snprintf(why, n, "pages は %d ページまで。", kSlides), false;
         const size_t left = ir_cap - used;
         char reason[128];
-        if (!drawing_read(work, v, font, ir + used, left < IR_MAX_BUFFER_BYTES ? left : IR_MAX_BUFFER_BYTES, text, reason, sizeof reason))
+        if (!read_picture(work, v, palette_of(input), pages + 1 == all, font, ir + used, left < IR_MAX_BUFFER_BYTES ? left : IR_MAX_BUFFER_BYTES, text, reason, sizeof reason))
             return snprintf(why, n, "%d ページ目: %s", pages + 1, reason), false;
         k.page[pages] = drawing_page(work);
         used += (work.svg.out_len + 15) & ~(size_t)15;
@@ -220,9 +246,19 @@ bool deck_read(Deck &k, char mark, js_val input, Drawing &work, svg_ttf_font_t *
         for (char *c = say; *c; c++) if (*c == '\f') *c = ' ';   // 印と間違えない
         say[-2] = '\f', say[-1] = mark;
         said += 2 + (size_t)len;
+        pages++;
     }
     if (!pages) return snprintf(why, n, "pages がない。"), false;
     k.pages = pages;
+    return true;
+}
+
+bool deck_say(const Deck &k, int page, char *out, size_t cap) {
+    const char *from = k.say;
+    for (int i = 1; from && i < page; i++) from = strchr(from + 1, '\f');
+    if (!from || page < 1 || !*from || strlen(from) + 2 * (size_t)page > cap) return false;
+    for (int i = 1; i < page; i++) *out++ = k.say[0], *out++ = k.say[1];
+    strcpy(out, from);
     return true;
 }
 

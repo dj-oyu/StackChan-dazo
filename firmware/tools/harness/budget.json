@@ -25,8 +25,8 @@
     "firmware/next/components/face3d/face3d_data.cpp": 2020,
     "firmware/next/components/face3d/raster.cpp": 464,
     "firmware/next/components/face3d/rain.cpp": 570,
-    "firmware/next/components/zclaw/zc_json.c": 435,
-    "firmware/next/components/draw/document.cpp": 760,
+    "firmware/next/components/zclaw/zc_json.c": 441,
+    "firmware/next/components/draw/document.cpp": 777,
     "firmware/next/components/jscan/jscan.c": 560,
     "firmware/test/host/jscan_test.cpp": 580,
     "firmware/next/components/mu/src/mu_core.c": 956,
@@ -43,7 +43,7 @@
       "max_files": 5
     },
     "firmware/test/host": {
-      "max_lines": 5660,
+      "max_lines": 5755,
       "max_files": 33
     },
     "firmware/tools/harness": {
@@ -59,7 +59,7 @@
       "max_files": 49
     },
     "firmware/next/components/zclaw": {
-      "max_lines": 1195,
+      "max_lines": 1201,
       "max_files": 10
     },
     "firmware/next/components/face3d": {
@@ -79,8 +79,8 @@
       "max_files": 3
     },
     "firmware/next/components/draw": {
-      "max_lines": 1440,
-      "max_files": 8
+      "max_lines": 1751,
+      "max_files": 12
     },
     "firmware/next/components/jscan": {
       "max_lines": 1403,
@@ -274,6 +274,10 @@
     "2026-12-12: スライドの道具 robot_slides（ユーザーと決めた、SVG の使い道の 1 つ目）。ページごとの絵と話す文を受け取り、話す文の頭に印（\\f と資料の番号 1 字）を付けて返事とつなぎ、読み上げが印を越えたらページをめくる。字幕の印の仕組み（voice/caption.h）に乗せたので、状態と遷移は増やしていない。drawing.cpp に deck_read（PC で試せる）、draw.cpp に put・draw_turn、brain.cpp に reply（話す文と返事をつなぐ）、tts.cpp に voice_page。zc_json.c は道具の説明とスキーマで 400 行を 7 行超えた。next/components/draw 392 → 497、zclaw 1151 → 1167、test/host 5577 → 5614",
     "2026-12-12: 絵のテーマカラー（ユーザーの希望: バイオレットと桜色、背景にも色）を画面の話に 1 行足した。robot_draw と robot_slides を strict にし（本物の Claude の 1 回目の引数が読めず、作り直しで 23 秒よけいに待ったため）、pages が配列でないときの断り方を 1 行足した。zc_json.c 407 → 408、zclaw 1167 → 1168、draw 497 → 498",
     "2026-12-12: 文書の道具 robot_doc（ユーザーと決めた、SVG の使い道の 2 つ目。見た目はユーザーの添付した文書にならう）。Claude は行の頭の印で中身だけを書き、字の幅を測って折り返し、ページに分け、SVG を作るのは本体の document.cpp・document.h（+2 ファイル・505 行。印ごとの形を 1 つずつ描くので 400 行を超えた）。できたページはスライドと同じ置き場に入れるので、状態と遷移は増やしていない。ページは画面を触ってめくる（svgtap）。zc_json.c 408 → 430、zclaw 1168 → 1190、draw 498 → 1030、test/host 5614 → 5642",
-    "2026-12-12: 文書の組版を作り込んだ（ユーザー: 余白が目立ちすぎる、違う大きさの画面でもなんとか読めるように、SVG を差し込む窓がほしい）。かたまりを 4 通りの詰め具合で測り、空きの少ないページの分け方を選ぶ pages.cpp・pages.h（+2 ファイル・59 行）、余りの高さの配り方、画面の広さに合わせた字の大きさ、絵の窓（pictures と「% 番号」）、字の線を減らす plain_glyph。document.cpp 505 → 760、draw 1030 → 1440、zc_json.c 430 → 435、zclaw 1190 → 1195、test/host 5642 → 5660"
+    "2026-12-12: 文書の組版を作り込んだ（ユーザー: 余白が目立ちすぎる、違う大きさの画面でもなんとか読めるように、SVG を差し込む窓がほしい）。かたまりを 4 通りの詰め具合で測り、空きの少ないページの分け方を選ぶ pages.cpp・pages.h（+2 ファイル・59 行）、余りの高さの配り方、画面の広さに合わせた字の大きさ、絵の窓（pictures と「% 番号」）、字の線を減らす plain_glyph。document.cpp 505 → 760、draw 1030 → 1440、zc_json.c 430 → 435、zclaw 1190 → 1195、test/host 5642 → 5660",
+    "2026-12-12: 色を増やした（ユーザーの希望）。バイオレットと桜色に、空・若葉・山吹・珊瑚と、グラデーションの組を足した。文書では章ごとに色を変え、表紙の面・章の線・上の帯をグラデーションにした。Claude への指示にも色の値を書いた。zc_json.c 435 → 438、zclaw 1195 → 1198、document.cpp 760 → 777、draw 1440 → 1458、test/host 5660 → 5670",
+    "2026-12-12: Claude はパレットの名前を選ぶだけにした（ユーザーの希望）。色の値と背景は本体が当てはめる palette.cpp・palette.h（+2 ファイル・95 行ほど）。絵・スライド・文書で同じ仕組みを使う。draw 1458 → 1547、zc_json.c 438 → 439、zclaw 1198 → 1199、test/host 5670 → 5690（省ける引数の数の上限を超えると Claude が全部 400 で断るので、そのテストも足した）",
+    "2026-12-12: スライドの最後のページに、触ると初めから話し直す印を重ね、2 周目は話の途中でもめくれるようにした（ユーザーの希望）。音は持たず、残してある話す文から合成し直す。draw 1547 → 1595、test/host 5690 → 5715",
+    "2026-12-12: スライドの元の中身を名前つきで残し、ページ単位で足し・直しできるようにした（ユーザーの希望: 内容を広げやすい設計）。合わせるのは source.cpp・source.h（+2 ファイル）。命令を増やさず、pages をいつも完成形の並びにした。骨組みだけのページを預かることと、足したページだけを話すことを含む。draw 1595 → 1751、zc_json.c 439 → 441、zclaw 1199 → 1201、test/host 5715 → 5755"
   ]
 }

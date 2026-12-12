@@ -332,6 +332,24 @@ static void speak_tick() {
     if ((e.kind == SC_EV_ANNOUNCE_END && voice_busy()) || !sc_can(mode_world(), &e)) return;
     apply(&e);
 }
+
+static bool announce(const char *text) {   // 通知として積む（読み上げは speak_tick）
+    sc_event_t e = {};
+    e.kind = SC_EV_NOTICE;
+    const int32_t queued = mode_world()->queue;
+    apply(&e);
+    return mode_world()->queue > queued && voice_push(text);
+}
+
+static void slides_tick() {   // スライドは、話に合わせてめくる。隣の画面が触られたら、話す文から合成し直す（音は取っておかない）
+    int deck, page;
+    sc_event_t e;
+    const bool told = voice_page(&deck, &page), can = replay_tap(mode_world(), &e);
+    if (const char *script = draw_tapped(told ? deck : 0, can)) {
+        if (e.kind != SC_EV_NOTICE) apply(&e);
+        if (!announce(script)) ESP_LOGW("main", "スライドを話し直せない");
+    } else if (told) draw_turn(deck, page);
+}
 #endif
 
 static void touched(bool down, int x, int y, int64_t t) {   // x, y は液晶の座標
@@ -405,12 +423,8 @@ static void console_line(char *line) {
         }
         return;
     }
-    if (strncmp(line, "say ", 4) == 0) {   // 読み上げを試す: say <文>。外から届いた通知として積む（読み上げは speak_tick）
-        sc_event_t e = {};
-        e.kind = SC_EV_NOTICE;
-        int32_t queued = mode_world()->queue;
-        apply(&e);
-        printf("{\"say\":\"%s\"}\n", mode_world()->queue > queued && voice_push(strcmp(line + 4, "slides") ? line + 4 : draw_script()) ? "ok" : "busy"), fflush(stdout);
+    if (strncmp(line, "say ", 4) == 0) {   // 読み上げを試す: say <文>
+        printf("{\"say\":\"%s\"}\n", announce(strcmp(line + 4, "slides") ? line + 4 : draw_script()) ? "ok" : "busy"), fflush(stdout);
         return;
     }
 #endif
@@ -546,8 +560,7 @@ extern "C" void app_main(void) {
         draw_tick();
 #if !CONFIG_SC_BOARD_QEMU
         speak_tick();
-        int deck, page;
-        if (voice_page(&deck, &page)) draw_turn(deck, page);   // スライドは、話に合わせてめくる
+        slides_tick();
 #endif
         for (size_t got = 0; got < sizeof line; got++) {   // 1 周は顔の 1 枚より長くかかるので、届いている分は続けて読む
             uint8_t c;

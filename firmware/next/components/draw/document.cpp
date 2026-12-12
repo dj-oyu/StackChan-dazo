@@ -5,9 +5,9 @@
 #include <stdlib.h>
 #include <string.h>
 
-// 色。背景は深い紫、飾りはバイオレットと桜色（ユーザーの希望）。形は、ユーザーの好みの HTML 文書に倣う: 角は丸めない、太い線、大きな数字
-static const char *const BG = "#1B1030", *const PANEL = "#281947", *const HEAD = "#36225F", *const LINE = "#4C3879", *const VIOLET = "#9B6BFF",
-    *const SAKURA = "#FFB7D5", *const INK = "#F8F2FC", *const MUTED = "#D2C6E4", *const FAINT = "#A092BD";
+// 色は役目の名前で書き、本当の色はページを組んだあとに palette.cpp が当てはめる。形は、ユーザーの好みの HTML 文書に倣う: 角は丸めない、太い線、大きな数字
+static const char *const PANEL = "var(--panel)", *const HEAD = "var(--head)", *const LINE = "var(--line)", *const MAIN = "var(--c1)", *const SUB = "var(--c2)", *const INK = "var(--ink)",
+    *const MUTED = "var(--dim)", *const FAINT = "var(--faint)", *const AMBER = "var(--warn)", *const GLOW = "var(--glow)", *const TONE[kTones] = {MAIN, SUB, "var(--c3)", "var(--c4)", "var(--c5)"};   // TONE は、章や数字のカードに順に使う色
 
 static constexpr float kLeft = 28, kTop = 26, kFoot = 42;   // 余白。下には、題とページの番号が入る
 static constexpr int kFields = 8;
@@ -16,7 +16,7 @@ static constexpr int kIrPage = 60 * 1024;   // 1 ページの IR の見積もり
 struct Str { const char *p, *end; };
 struct Look { float size, line; const char *color, *strong; bool bold; };   // 字の大きさ、行の高さ、色、** で囲んだ字の色
 static const Look BODY = {19, 31, INK, "#FFFFFF", false}, SMALL = {16, 25, MUTED, INK, false}, NOTE = {14, 22, FAINT, FAINT, false},
-    NAME = {19, 28, INK, SAKURA, true}, LABEL = {14, 20, SAKURA, SAKURA, true}, CELL = {16, 24, INK, SAKURA, false};
+    NAME = {19, 28, INK, SUB, true}, LABEL = {14, 20, SUB, SUB, true}, CELL = {16, 24, INK, SUB, false};
 
 struct Doc {
     DocWork *o;
@@ -42,6 +42,8 @@ struct Doc {
 static float lead(float t) { return 1 + 0.13f * fminf(t, 1) + 0.04f * fmaxf(t - 1, 0); }
 static float air(float t) { return 1 + (t < 0 ? 0.55f : 0.9f) * t; }
 static float padding(float t) { return 1 + 0.35f * fminf(t, 1) + 1.1f * fmaxf(t - 1, 0); }
+static int tone_no(const Doc &d) { return d.chapter ? (d.chapter - 1) % kTones : 0; }
+static const char *tone(const Doc &d) { return TONE[tone_no(d)]; }   // 今の章の色
 static float bottom(const Doc &d) { return d.height - kFoot; }
 static float inner(const Doc &d) { return d.width - 2 * kLeft; }
 static float high(const Doc &d, const Look &l) { return l.line * d.lead; }   // 1 行の高さ
@@ -195,6 +197,18 @@ static float balanced(const Doc &d, float w, Str s, const Look &l) {   // 見出
     return w;
 }
 
+static void page_foot(Doc &d, bool number, const char *color = SUB) {   // どこまで読んだかの帯と、ページ番号
+    if (d.pages < 2) return;
+    box(d, 0, 0, d.width * d.page / d.pages, 4, "var(--fade)");
+    if (!number) return;
+    char no[32];
+    const int n = snprintf(no, sizeof no, "%d / %d", d.page, d.pages);
+    const float was = d.lead;
+    d.lead = 1;
+    line(d, kLeft, d.height - 27, {no, no + n}, {LABEL.size, LABEL.line, color, color, true}, false);
+    if (d.page > 1 && d.title.p) line(d, kLeft + 64, d.height - 27, {d.title.p, line_end(d, d.title.p, d.title.end, NOTE.size, inner(d) - 64)}, NOTE, false);
+    d.lead = was;
+}
 static void start_page(Doc &d) {
     d.page++;
     d.y = kTop;
@@ -202,16 +216,7 @@ static void start_page(Doc &d) {
     const PageFit &f = d.o->page[d.page - 1];
     d.lead = lead(f.t), d.air = air(f.t), d.pad = padding(f.t);
     put(d, "<svg viewBox=\"0 0 %g %g\">", d.width, d.height);
-    box(d, 0, 0, d.width, d.height, BG);
-    if (d.pages < 2) return;
-    box(d, 0, 0, d.width * d.page / d.pages, 4, VIOLET);   // どこまで読んだか
-    char no[32];
-    const int n = snprintf(no, sizeof no, "%d / %d", d.page, d.pages);
-    const float was = d.lead;
-    d.lead = 1;
-    line(d, kLeft, d.height - 27, {no, no + n}, LABEL, false);
-    if (d.page > 1 && d.title.p) line(d, kLeft + 64, d.height - 27, {d.title.p, line_end(d, d.title.p, d.title.end, NOTE.size, inner(d) - 64)}, NOTE, false);
-    d.lead = was;
+    page_foot(d, true);
 }
 // 次のかたまりからページが替わるなら、先に替える。行の高さや余白はページごとに違うので、かたまりの高さを計算する前に呼ぶ
 static void ready(Doc &d) {
@@ -273,19 +278,23 @@ static void cover(Doc &d, Str s) {   // # 題名 | 小さな札 | 言いたい�
     Str f[3];
     fields(s, f, 3);
     if (!d.title.p) d.title = f[0];
-    Look big = {fminf(68, d.height * 0.16f), 0, INK, VIOLET, true};
+    const Look label = {LABEL.size, LABEL.line, GLOW, GLOW, true};
+    Look big = {fminf(68, d.height * 0.16f), 0, INK, GLOW, true};
     const float w = measure(d, f[0], big.size);
     if (w > inner(d)) big.size = fmaxf(w > 2 * inner(d) ? 30 : 34, floorf(big.size * inner(d) / w));
     big.line = big.size * 1.25f;
-    const Look claim = {fminf(26, big.size * 0.7f), 39, INK, SAKURA, true};
+    const Look claim = {fminf(26, big.size * 0.7f), 39, INK, GLOW, true};
     const float cw = balanced(d, inner(d), f[2], claim), bw = balanced(d, inner(d), f[0], big);
     piece(d, -6, weigh(d, s));
-    if (d.want && d.n == 1 && d.pages > 1 && d.o->page[1].first == 1)   // 表紙だけのページは、上下のまん中に置く
-        d.y += fmaxf(0, bottom(d) - d.y - 22 - text(d, 0, 0, inner(d), f[1], LABEL, false) - text(d, 0, 0, bw, f[0], big, false) - text(d, 0, 0, cw, f[2], claim, false)) / 2;
-    d.y += text(d, kLeft, d.y, inner(d), f[1], LABEL, true);
+    const bool top = d.n == 1, alone = d.want && top && d.pages > 1 && d.o->page[1].first == 1;
+    const float h = 6 + 10 * d.air + text(d, 0, 0, inner(d), f[1], LABEL, false) + text(d, 0, 0, bw, f[0], big, false) + text(d, 0, 0, cw, f[2], claim, false);
+    if (top) box(d, 0, 0, d.width, alone ? d.height : d.y + h, "var(--deep)");
+    if (top) page_foot(d, alone, GLOW);   // 上の面で隠れた分
+    if (alone) d.y += fmaxf(0, bottom(d) - d.y - h - 6) / 2;   // 表紙だけのページは、上下のまん中に置く
+    d.y += text(d, kLeft, d.y, inner(d), f[1], label, true);
     d.y += text(d, kLeft, d.y, bw, f[0], big, true) + 6;
     d.y += text(d, kLeft, d.y, cw, f[2], claim, true) + 10 * d.air;
-    box(d, 0, d.y, d.width, 6, VIOLET);
+    box(d, 0, d.y, d.width, 6, "var(--fade)");
     d.y += 6;
     gap(d, 16);
 }
@@ -294,16 +303,18 @@ static void chapter(Doc &d, Str s) {   // ## 見出し | 小さな札
     ready(d);
     Str f[2];
     fields(s, f, 2);
-    const Look name = {26, 37, INK, SAKURA, true};
+    const Look name = {26, 37, INK, SUB, true};
     char no[16];
     const int n = snprintf(no, sizeof no, "%02d", ++d.chapter);
     const float x = kLeft + 78, w = balanced(d, inner(d) - 78, f[0], name);
     const float h = text(d, 0, 0, w, f[1], LABEL, false) + text(d, 0, 0, w, f[0], name, false);
     gap(d, 18);
     piece(d, -4, weigh(d, s) + 200);
-    box(d, kLeft, d.y, inner(d), 2, INK);
-    put(d, "<text x=\"%g\" y=\"%.1f\" font-size=\"54\" fill=\"none\" stroke=\"%s\" stroke-width=\"2\">%.*s</text>", kLeft, d.y + 56, VIOLET, n, no);
-    const float top = d.y + 10 + fmaxf(52 - h, 0) / 2, y = top + text(d, x, top, w, f[1], LABEL, true);
+    char fade[24];
+    snprintf(fade, sizeof fade, tone_no(d) ? "url(#fade%d)" : "url(#fade)", tone_no(d));
+    box(d, kLeft, d.y, inner(d), 3, fade);
+    put(d, "<text x=\"%g\" y=\"%.1f\" font-size=\"54\" fill=\"none\" stroke=\"%s\" stroke-width=\"2\">%.*s</text>", kLeft, d.y + 56, tone(d), n, no);
+    const float top = d.y + 10 + fmaxf(52 - h, 0) / 2, y = top + text(d, x, top, w, f[1], {LABEL.size, LABEL.line, tone(d), tone(d), true}, true);
     text(d, x, y, w, f[0], name, true);
     d.y += 20 + fmaxf(h, 52);
     d.glue = true;   // 見出しだけをページの下に残さない
@@ -316,14 +327,14 @@ static void paragraph(Doc &d, Str s, const Look &l) {
     if (close && close - s.p < 24) indent = measure(d, tag, 14) + 24, s.p = close + 1;
     flow(d, s, kLeft, inner(d), l, 0, indent, [&](float h, bool first, bool) {
         if (!first || !indent) return;
-        put(d, "<rect x=\"%.1f\" y=\"%.1f\" width=\"%.1f\" height=\"20\" fill=\"none\" stroke=\"%s\"/>", kLeft + .5f, d.y + h / 2 - 10, indent - 10, SAKURA);
-        line(d, kLeft + 7, d.y, tag, {14, l.line, SAKURA, SAKURA, true}, false);
+        put(d, "<rect x=\"%.1f\" y=\"%.1f\" width=\"%.1f\" height=\"20\" fill=\"none\" stroke=\"%s\"/>", kLeft + .5f, d.y + h / 2 - 10, indent - 10, SUB);
+        line(d, kLeft + 7, d.y, tag, {14, l.line, SUB, SUB, true}, false);
     });
     gap(d, 10);
 }
 
 static void bullet(Doc &d, Str s, float cost, const Look &l = BODY) {
-    flow(d, s, kLeft + 26, inner(d) - 26, l, cost, 0, [&](float h, bool first, bool) { if (first) box(d, kLeft + 4, d.y + h / 2 - 4, 8, 8, VIOLET); });
+    flow(d, s, kLeft + 26, inner(d) - 26, l, cost, 0, [&](float h, bool first, bool) { if (first) box(d, kLeft + 4, d.y + h / 2 - 4, 8, 8, tone(d)); });
     gap(d, 6);
 }
 
@@ -331,16 +342,16 @@ static void boxed(Doc &d, Str s, bool warn) {   // ! 見出し | 文（太い枠
     ready(d);
     Str f[2] = {s, s};
     if (warn) fields(s, f, 2); else f[0].p = f[0].end;
-    const Look name = {19, 30, SAKURA, SAKURA, true}, body = {19, 31, warn ? MUTED : INK, warn ? INK : "#FFFFFF", false};
+    const Look name = {19, 30, AMBER, AMBER, true}, body = {19, 31, warn ? MUTED : INK, warn ? INK : "#FFFFFF", false};
     const float x = kLeft + 22, w = inner(d) - 44, pad = 12 * d.pad;
     auto strip = [&](float y, float h, bool first, bool last) {   // 継ぎ目が見えないよう、下へ 1 だけ重ねる
         const float side = warn ? 2 : 6, right = kLeft + inner(d);
         box(d, kLeft + side, y, inner(d) - side - (warn ? 2 : 0), h + !last, PANEL);
-        box(d, kLeft, y, side, h + !last, warn ? VIOLET : SAKURA);
+        box(d, kLeft, y, side, h + !last, warn ? AMBER : SUB);
         if (!warn) return;
-        box(d, right - 2, y, 2, h + !last, VIOLET);
-        if (first) box(d, kLeft, y, inner(d), 2, VIOLET);
-        if (last) box(d, kLeft, y + h - 2, inner(d), 2, VIOLET);
+        box(d, right - 2, y, 2, h + !last, AMBER);
+        if (first) box(d, kLeft, y, inner(d), 2, AMBER);
+        if (last) box(d, kLeft, y + h - 2, inner(d), 2, AMBER);
     };
     gap(d, 4);
     const bool alone = skip(f[1].p, f[1].end) >= f[1].end;
@@ -364,7 +375,7 @@ static void event(Doc &d, Str s, bool more) {   // @ 日付 | 出来事 | 文
     const bool turn = piece(d, more ? 1.5f : 0, weigh(d, s) / 2);
     const float up = more && !turn ? d.skipped : -4;   // 前の出来事と線でつなぐ
     box(d, kLeft + 7, d.y - up, 3, h + up + 1, LINE);
-    box(d, kLeft + 2, d.y + high(d, LABEL) / 2 - 6, 13, 13, VIOLET);
+    box(d, kLeft + 2, d.y + high(d, LABEL) / 2 - 6, 13, 13, tone(d));
     const float y = d.y + text(d, x, d.y, w, f[0], LABEL, true);
     text(d, x, y, w, f[1], NAME, true);
     d.y += h;
@@ -383,7 +394,7 @@ static void step(Doc &d, Str s, bool more) {   // 1. やること | 説明
     const float top = d.y;
     char no[16];
     const int n = snprintf(no, sizeof no, "%02d", ++d.step);
-    line(d, kLeft, d.y + (high(d, NAME) - 38 * d.lead) / 2 + 2, {no, no + n}, {34, 38, VIOLET, VIOLET, true}, false);
+    line(d, kLeft, d.y + (high(d, NAME) - 38 * d.lead) / 2 + 2, {no, no + n}, {34, 38, tone(d), tone(d), true}, false);
     d.y += text(d, x, d.y, w, f[0], NAME, true);
     d.glue = true;
     flow(d, f[1], x, w, SMALL, 0, 0, [](float, bool, bool) {});
@@ -392,8 +403,8 @@ static void step(Doc &d, Str s, bool more) {   // 1. やること | 説明
     gap(d, 12);
 }
 
-static float number_cell(Doc &d, float x, float y, float w, const Str *f, bool draw) {   // = 数 | 単位 | 名前 | 説明
-    Look big = {50, 54, INK, SAKURA, true}, unit = {20, 54, SAKURA, SAKURA, true};
+static float number_cell(Doc &d, float x, float y, float w, const Str *f, const char *color, bool draw) {   // = 数 | 単位 | 名前 | 説明
+    Look big = {50, 54, INK, SUB, true}, unit = {20, 54, color, color, true};
     const float nw = measure(d, f[0], big.size), uw = measure(d, f[1], unit.size);
     if (nw + uw + 8 > w) big.size = fmaxf(20, big.size * (w - uw - 8) / nw);
     if (draw) {
@@ -402,14 +413,14 @@ static float number_cell(Doc &d, float x, float y, float w, const Str *f, bool d
         line(d, x + measure(d, f[0], big.size) + 7, y, f[1], unit, false);
     }
     float h = 56 * d.lead;
-    h += text(d, x, y + h, w, f[2], {16, 24, INK, SAKURA, true}, draw);
+    h += text(d, x, y + h, w, f[2], {16, 24, INK, SUB, true}, draw);
     return h + text(d, x, y + h, w, f[3], NOTE, draw);
 }
-static float word_cell(Doc &d, float x, float y, float w, const Str *f, bool draw) {   // : 言葉 | 小さな札 | 説明
+static float word_cell(Doc &d, float x, float y, float w, const Str *f, const char *, bool draw) {   // : 言葉 | 小さな札 | 説明
     const float nw = measure(d, f[0], NAME.size) + 12;
     const bool beside = nw + measure(d, f[1], LABEL.size) <= w;
     float h = text(d, x, y, w, f[0], NAME, draw);
-    if (beside) { if (draw) line(d, x + nw, y + 1, f[1], {LABEL.size, NAME.line, SAKURA, SAKURA, true}, false); }
+    if (beside) { if (draw) line(d, x + nw, y + 1, f[1], {LABEL.size, NAME.line, SUB, SUB, true}, false); }
     else h += text(d, x, y + h, w, f[1], LABEL, draw);
     return h + text(d, x, y + h, w, f[2], SMALL, draw);
 }
@@ -428,7 +439,7 @@ static void grid(Doc &d, const Str *cell, int n, bool numbers) {   // ます目�
         int bytes = 0;
         for (int k = 0; k < here; k++) {
             fields(cell[i + k], f[k], numbers ? 4 : 3);
-            h = fmaxf(h, draw(d, 0, 0, (n > cols && here == cols ? w : cw) - 34, f[k], false));
+            h = fmaxf(h, draw(d, 0, 0, (n > cols && here == cols ? w : cw) - 34, f[k], INK, false));
             bytes += weigh(d, cell[i + k]);
         }
         piece(d, i ? 6 : 0, bytes);
@@ -438,7 +449,7 @@ static void grid(Doc &d, const Str *cell, int n, bool numbers) {   // ます目�
         for (int k = 0; k < here; k++) {
             const float x = kLeft + 2 + k * cw;
             box(d, x, d.y + 2, cw - 2, h - 2, PANEL);
-            draw(d, x + 15, d.y + pad, cw - 34, f[k], true);
+            draw(d, x + 15, d.y + pad, cw - 34, f[k], TONE[(i + k + 1) % kTones], true);
         }
         d.y += h;
     }
@@ -454,7 +465,7 @@ static int row_cells(Str s, Str *f) {   // | a | b |
 }
 static void table(Doc &d, const Str *row, int n) {   // 1 行目は見出し。ページが替わったら、見出しをもう一度出す
     Str f[kFields];
-    Look body = CELL, head = {16, 24, INK, SAKURA, true};
+    Look body = CELL, head = {16, 24, INK, SUB, true};
     float w[kFields], least[kFields], total, need, side;
     const float all = inner(d) - 4;
     const int cols = row_cells(row[0], f);
@@ -481,7 +492,7 @@ static void table(Doc &d, const Str *row, int n) {   // 1 行目は見出し。�
         if (!show) return h;
         box(d, kLeft, d.y, inner(d), h + 2, LINE);
         box(d, kLeft + 2, d.y + (i ? 0 : 2), inner(d) - 4, h - (i ? 1 : 2), i ? PANEL : HEAD);
-        if (!i) box(d, kLeft + 2, d.y + h - 2, inner(d) - 4, 2, VIOLET);
+        if (!i) box(d, kLeft + 2, d.y + h - 2, inner(d) - 4, 2, tone(d));
         for (int c = 0; c < cols; x += w[c++]) text(d, x + side + 1, d.y + pad, w[c] - 2 * side, f[c], l, true);
         d.y += h;
         return h;
@@ -517,7 +528,7 @@ static void figure(Doc &d, Str s, const Str *point, int points) {   // % 絵の�
         h += text(d, x, y + h, w, f[2], words, draw);
         for (int i = 0; i < points; i++) {
             h += 5 * d.air;
-            if (draw) box(d, x + 2, y + h + high(d, words) / 2 - 4, 7, 7, VIOLET);
+            if (draw) box(d, x + 2, y + h + high(d, words) / 2 - 4, 7, 7, tone(d));
             h += text(d, x + 20, y + h, w - 20, point[i], words, draw);
         }
         return h;
@@ -628,25 +639,13 @@ static void layout(Doc &d, int want) {   // want ページ目を out に書く�
 }
 
 static bool set_picture(DocPicture &p, const char *svg, size_t n) {   // <svg …>…</svg> を、タグの中の属性と中身に分ける
-    const char *end = svg + n, *tag = strstr(svg, "<svg"), *body = tag ? tag + 4 : nullptr;
-    if (!tag) return false;
-    for (char quote = 0; body < end && (quote || *body != '>'); body++)
-        if (quote ? *body == quote : *body == '"' || *body == '\'') quote = quote ? 0 : *body;
-    if (body >= end || body[-1] == '/') return false;
+    const char *end = svg + n, *tag = strstr(svg, "<svg"), *body = tag ? tag_end(tag) : nullptr;
+    if (!body || body[-1] == '/') return false;
     p.tag = tag + 4, p.body = body + 1, p.end = end;
     for (const char *q = p.body; (q = strstr(q, "</svg>")); q++) p.end = q;
     p.x = p.y = 0, p.w = 800, p.h = 480, p.small = 99;
-    const char *box = strstr(p.tag, "viewBox");
-    if (box && box < body && (box = strpbrk(box, "\"'")) && box < body) {
-        float v[4];
-        int got = 0;
-        for (char *stop; got < 4; got++, box = stop) {
-            box += strspn(box, "\"', ");
-            v[got] = strtof(box, &stop);
-            if (stop == box) break;
-        }
-        if (got == 4 && v[2] > 0 && v[3] > 0) p.x = v[0], p.y = v[1], p.w = v[2], p.h = v[3];
-    }
+    float v[4];
+    if (view_box(tag, v)) p.x = v[0], p.y = v[1], p.w = v[2], p.h = v[3];
     if (strstr(p.body, "<text")) p.small = 16;
     bool first = true;
     for (const char *q = svg; (q = strstr(q, "font-size")) && q < p.end;) {
@@ -663,7 +662,7 @@ static bool same_ids(const DocPicture &a, const DocPicture &b) {   // 同じ id 
     }
     return false;
 }
-static bool read_pictures(DocWork &o, js_val list, Drawing &work, svg_ttf_font_t *font, uint8_t *ir, size_t ir_cap, char *svg, char *why, size_t n) {
+static bool read_pictures(DocWork &o, js_val list, const Palette &look, Drawing &work, svg_ttf_font_t *font, uint8_t *ir, size_t ir_cap, char *svg, char *why, size_t n) {
     size_t used = 0;
     int i = 0, moves = 0;
     o.most = 2;
@@ -678,7 +677,7 @@ static bool read_pictures(DocWork &o, js_val list, Drawing &work, svg_ttf_font_t
             swap_signs(at);
             strcpy(svg, at);
             p.moves = js_get(v, "moves");
-            ok = drawing_svg(work, svg, font, ir, ir_cap < IR_MAX_BUFFER_BYTES ? ir_cap : IR_MAX_BUFFER_BYTES, reason, sizeof reason) && drawing_moves(work, p.moves, 1, 0, 0, reason, sizeof reason);
+            ok = drawing_svg(work, svg, look, font, ir, ir_cap < IR_MAX_BUFFER_BYTES ? ir_cap : IR_MAX_BUFFER_BYTES, reason, sizeof reason) && drawing_moves(work, p.moves, 1, 0, 0, reason, sizeof reason);
             if (ok && !set_picture(p, at, strlen(at))) ok = false, snprintf(reason, sizeof reason, "svg を読めない。");
         }
         if (!ok) return snprintf(why, n, "%d 枚目の絵: %s", i + 1, reason), false;
@@ -728,7 +727,7 @@ bool doc_read(Deck &k, DocWork &o, js_val input, int w, int h, Drawing &work, sv
     swap_signs(o.text);
     memset(o.picture, 0, sizeof o.picture);
     memset(o.line, 0, sizeof o.line);   // 前の文書の行が残っている
-    if (!read_pictures(o, js_get(input, "pictures"), work, font, ir, ir_cap, svg, why, n)) return false;
+    if (!read_pictures(o, js_get(input, "pictures"), palette_of(input), work, font, ir, ir_cap, svg, why, n)) return false;
     Doc d = {};
     d.o = &o;
     d.font = font;
@@ -739,9 +738,9 @@ bool doc_read(Deck &k, DocWork &o, js_val input, int w, int h, Drawing &work, sv
         if (d.pages > kPages) return snprintf(why, n, "文書が長すぎる。%d ページになった（%d ページまで）。", d.pages, kPages), false;
         layout(d, p);
         const size_t left = ir_cap - used;
-        const bool fits = d.len < kSvgMax && drawing_svg(work, svg, font, ir + used, left < IR_MAX_BUFFER_BYTES ? left : IR_MAX_BUFFER_BYTES, why, n);
+        const bool fits = d.len < kSvgMax - kPaint && drawing_svg(work, svg, palette_of(input), font, ir + used, left < IR_MAX_BUFFER_BYTES ? left : IR_MAX_BUFFER_BYTES, why, n);
         if (!fits) {   // IR が見積もりより大きかった。このページのかたまりを重く見て、分け直す
-            if (d.len < kSvgMax && work.svg.last_error != SVG_ERR_IR_OVERFLOW) return false;
+            if (d.len < kSvgMax - kPaint && work.svg.last_error != SVG_ERR_IR_OVERFLOW) return false;
             if (left < IR_MAX_BUFFER_BYTES || ++tries > 12) return snprintf(why, n, "文書が長すぎる。文を減らす。"), false;
             const int last = p < d.pages ? o.page[p].first : d.n;
             for (int i = o.page[p - 1].first; i < last; i++) o.piece[i].bytes += o.piece[i].bytes / 4;

@@ -22,7 +22,7 @@ QEMU（ESP32-S3）と実機（M5Stack CoreS3 + StackChan の胴体）で動き�
 | `main/net/` | 実機の通信。Wi-Fi と設定（`net.cpp`）、ブラウザのページと映像（`web.cpp`）、Telegram の写真（`tg.cpp`）、Tailscale（`tailnet.cpp`） |
 | `main/brain/` | エージェント。`brain.cpp` が今の状態を見て通信とツールを進める。Claude とやりとりする JSON を作って読むのは `components/zclaw/zc_json.c`（PC で試せる） |
 | `components/zclaw/` | zclaw（`next/zclaw/`。下の「実機で動かす」で取る）の通信・Telegram・回数制限を使う口と、会話の組み立て（`zc_json.c`）。記憶と定期実行の道具もビルドに入っているが、まだ呼ばない（[docs/zclaw-boundary.md](../docs/zclaw-boundary.md) の段 2） |
-| `components/draw/` | 絵の道具 `robot_draw`・`robot_slides`・`robot_doc`。SVG と動きの表を読む `drawing.cpp`、文書を組む `document.cpp` とページの分け方を選ぶ `pages.cpp`（どれも PC で試せる）、隣の画面に送る `draw.cpp`。下の「絵を出す」 |
+| `components/draw/` | 絵の道具 `robot_draw`・`robot_slides`・`robot_doc`。SVG と動きの表を読む `drawing.cpp`、文書を組む `document.cpp` とページの分け方を選ぶ `pages.cpp`、色の `palette.cpp`、スライドの元の中身を合わせる `source.cpp`（どれも PC で試せる）、隣の画面に送る `draw.cpp`。下の「絵を出す」 |
 | `main/voice/` | 声。読み上げ `tts.cpp`、文字起こし `stt.cpp` `listen.cpp`、Realtime `realtime.cpp` `rt.cpp`（CoreS3 だけ）。ウェイクワード（`voice_wakenet`）は空の実装で、`voice.cpp` が `dev: wakenet=<値>` をログに出すだけ。QEMU は `voice.cpp` の空の実装 |
 | `main/robot/` | `motion.cpp` が顔と首の動きを決め、`robot.cpp` が持ち主に合わせて両方に伝える（下の「動きを足す」）。人の追跡とビートは、まだ `dev: tracker=<値>` `dev: beat=<値>` をログに出すだけ。LED にはドライバーがなく、持ち主だけが決まる |
 
@@ -89,7 +89,7 @@ uv run firmware/next/svg_bridge.py COM9
 
 PC の窓に絵が出る。`--to <Guition の COM>` で Guition へも送る。Claude を使わずに試すときは `--draw <robot_draw の引数の JSON>`。
 
-**スライド**（`robot_slides`）は、ページごとに絵と話す文の組を受け取る（6 ページまで）。全部のページを先に変換し、1 ページ目をすぐ出す。話す文は返事とつないで読み上げ、声が次のページの文に入る 0.2 秒前にめくる。見本は次のとおりで、Claude は使わない。
+**スライド**（`robot_slides`）は、ページごとに絵と話す文の組を受け取る（12 ページまで）。元の中身（SVG のまま）は名前つきで本体に残り、続けて呼べば足したり直したりできる。`pages` はいつも完成形の並びで、変えないページは `name` だけ、直すページは `name` と替える項目だけを書く（`source.cpp`。どの項目も中を見ずに写すので、項目を足してもそのまま使える）。まちがいのあるページがあっても、ほかのページは残り、画面は前のスライドのまま。`svg` のないページは「これから書くページ」として預かるので、骨組みを先に並べ、何回かに分けて中身を書ける。足したり直したりしたあとは、新しいページと直したページだけを話す（足したスライドは 2 周目と数える）。全部のページを先に変換し、1 ページ目をすぐ出す。話す文は返事とつないで読み上げ、声が次のページの文に入る 0.2 秒前にめくる。最後のページの右端の中央には、巻いた矢印の印を重ねてあり、その側（右の 3 分の 1）を触ると、同じ話を初めからもう一度する。1 周目は、触ってもめくらず話に合わせるが、2 周目は話の途中でもめくれて、めくった先のページから話し直す。音は取っておかず、残してある話す文から合成し直すので、Claude にも聞かない。「もう一回見せて」と頼まれたら、Claude は `page` に 0 を渡し、本体は元の話だけを読む（返事の文は付けない）。くり返し見るように促す文は、Claude に渡さない（ユーザーの方針: 1 周で全部伝わるほうがよい）。見本は次のとおりで、Claude は使わない。
 
 ```powershell
 uv run firmware/next/svg_bridge.py COM9 --draw firmware/next/slides_example.json
@@ -101,6 +101,7 @@ uv run firmware/next/svg_bridge.py COM9 --draw firmware/next/slides_example.json
 - 画面の大きさ: 広さに合わせて字の大きさを決める。PC では 320×240 から 1280×800 まで、縦長も含めて見た。小さな画面では、ページの数が増える。
 - 絵の窓: `pictures` の SVG を、横に文を並べるか、横いっぱいに置く。`moves` で動かせる。
 - 字の形は、画面で見分けられない範囲で線を減らしてから IR にする（`plain_glyph`）。スライドと絵にも効く。
+- 色: 章ごとに色が変わり、数字のカードは 1 枚ずつ違う色になる。注意はいつも山吹色。表紙の面、章の線、上の帯はグラデーションにする。本文の背景は単色のまま（画面が 16 ビット色なので、暗い色どうしのグラデーションは縞になって濁る）。
 
 読み上げるのは返事の要点だけで、ページは画面の右を触ると次、左の 3 分の 1 を触ると前へ進む。見本は次のとおりで、Claude は使わない。
 
@@ -108,7 +109,7 @@ uv run firmware/next/svg_bridge.py COM9 --draw firmware/next/slides_example.json
 uv run firmware/next/svg_bridge.py COM9 --draw firmware/next/doc_example.json
 ```
 
-テーマカラー（バイオレットと桜色、背景にも色）は、画面の話と一緒に Claude に伝える（`zc_json.c` の `SCREEN`）。声を使わずに本物の Claude に頼むときは、USB の口に `ask <文>` と送る（Claude の料金がかかる）。
+**色**は、Claude がパレットの名前（すみれ、渚、夕焼け、葡萄、夜空）を `palette` で 1 つ選ぶだけ。背景は本体が塗り、SVG の中の `var(--c1)` のような役目の名前を、本体が本当の色に替える（`palette.cpp`。色の見え方が違う人にも見分けやすい組を計算で選んだので、1 色だけ変えるときは見比べ直す）。ふだんは、テーマカラーのバイオレットと桜色の「すみれ」。パレットを足すときは、`palette.cpp` の表と `zc_json.c` の `PALETTE_SCHEMA`・`SCREEN` の 3 か所に書く。声を使わずに本物の Claude に頼むときは、USB の口に `ask <文>` と送る（Claude の料金がかかる）。
 
 細かい絵では、Claude が `look` を付けて、画面に出た絵の写真を自分で見て直す。写真は隣の画面が撮った JPEG（Guition の P4 の回路で作る）で、StackChan が `{"shot":…}` で少しずつ取り寄せ、ツールの結果に付ける。会話の履歴に残るので、写真のある会話は早めに忘れる。手で試すときは `--draw` に `--look <保存先.jpg>` を足す。
 

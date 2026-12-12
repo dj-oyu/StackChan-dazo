@@ -121,3 +121,10 @@ bool touch_event(const sc_world_t *w, bool down, int x, int y, int64_t t, sc_eve
     s.used = down && t - s.t0 > kScreenHoldUs && held(w, e) && sc_can(w, e);
     return s.used || (end && tapped(w, e) && sc_can(w, e));
 }
+
+bool replay_tap(const sc_world_t *w, sc_event_t *e) {
+    *e = {};
+    e->how = SC_END_TOUCH;
+    e->kind = w->mode == SC_ANNOUNCE ? SC_EV_ANNOUNCE_END : w->mode == SC_VCHAT ? SC_EV_TALK_END : SC_EV_NOTICE;
+    return w->screen == SC_AVATAR && w->kbd == SC_KOFF && w->ag.phase == SC_READY && (e->kind != SC_EV_NOTICE || w->mode == SC_IDLE);
+}
