@@ -3,6 +3,7 @@
 //   相手（next/svg_bridge.py）は 1 秒ごとに「svglink <映している絵の番号> <横> <縦>」を送る。大きさは相手の画面の画素の数で、こちらには書かない。番号は SCENE_FULL のパケットの crc32（まだなければ 0）。
 //   番号が今の絵と違えば、絵を初めから送り直す（あとからつないだとき、途中で欠けたとき）。3 秒来なければ、つながっていないとみなす。
 //   {"shot":<何文字目から>} と頼むと、画面の写真（JPEG を base64 にした文字）の一部を「svgshot …」の行（drawing.h の picture_take）で返す。0 で撮り直す
+//   動く絵は {"shot":0,"at":[<ms>,<ms>,<ms>,<ms>]} と頼む。相手は、映ってからその時刻の 4 つの絵を半分の大きさにして、左上から順に並べた 1 枚を撮る
 //   画面が触られると、相手は「svgtap <x> <y>」を送る。スライドか文書を映していれば、ページをめくる（スライドは、話している間は話の方に合わせる）。話し直すときは draw_tapped
 #pragma once
 #include <stddef.h>
@@ -21,7 +22,7 @@ void draw_turn(int deck, int page);
 //   1 周目を話している間は、めくらない（話の方に合わせる）。can は、いま話し直してよいか（replay_tap）。だめなら、画面もそのまま
 const char *draw_tapped(int deck, bool can);
 // 最後に出した絵が画面に映ったところの写真。WAIT の間は、毎回呼んで待つ（呼ぶと進む）。OK なら jpeg に base64 の文字（次の draw_show まで読める）。主のタスクから呼ぶ
-enum DrawShot { SHOT_WAIT, SHOT_OK, SHOT_NONE };   // 待っている / 撮れた / 撮れなかった
+enum DrawShot { SHOT_WAIT, SHOT_OK, SHOT_NONE, SHOT_MOMENTS };   // 待っている / 撮れた / 撮れなかった / 0.3、1.6、3.1、5.3 秒の 4 つの瞬間を 1 枚にして撮れた
 DrawShot draw_shot(const char **jpeg, size_t *n);
 // つながっている画面の大きさ。つながっていなければ 0
 void draw_screen(int *w, int *h);

@@ -19,7 +19,7 @@
 static const char *TAG = "draw";
 static constexpr size_t kIrMax = IR_MAX_BUFFER_BYTES, kPktMax = kIrMax + sizeof(ir_packet_header_t), kB64Max = (kPktMax + 2) / 3 * 4 + 1;
 static constexpr size_t kPicMax = 64 * 1024;
-static constexpr int64_t kLinkUs = 3000 * 1000, kResendUs = 2500 * 1000, kAskUs = 500 * 1000, kShotUs = 12 * 1000 * 1000;
+static constexpr int64_t kLinkUs = 3000 * 1000, kResendUs = 2500 * 1000, kAskUs = 500 * 1000, kShotUs = 20 * 1000 * 1000;
 static constexpr int kTickMs = 33;
 
 // 置き場は全部 PSRAM に、画面が初めてつながったときに 1 回だけ取る
@@ -27,7 +27,8 @@ struct Store {
     DrawPage now;                     // 今の絵。IR は ir にある
     Drawing work;                     // 変換している途中の絵（だめなら今の絵を残す）
     Deck deck;                        // 最後のスライドか文書。IR は slides にある
-    uint8_t ir[kIrMax], work_ir[kIrMax], slides[kIrMaxDeck], pkt[kPktMax];
+    svg_anim_timeline_t motion;       // 今の絵の動き
+    uint8_t ir[kIrMax], work_ir[kIrMax + sizeof(svg_anim_timeline_t)], slides[kIrMaxDeck], pkt[kPktMax];
     char b64[kB64Max], text[kSvgMax], pic[kPicMax];
     DocWork doc;
     char again[kSayMax + 2 * kSlides], fresh[kSayMax];   // 話し直す文 / まだ話していないページの話す文
@@ -72,16 +73,21 @@ static uint32_t send(ir_packet_type_t type, const void *payload, size_t n) {   /
     return h.crc32;
 }
 
-static void send_moves(float t) {
-    for (int i = 0; i < s->now.moves; i++) {
-        ir_node_xform_payload_t p = {s->now.move[i].node, 0, drawing_at(s->now.move[i], t)};
-        send(IR_PKT_NODE_XFORM, &p, sizeof p);
-    }
+static bool send_packet(const uint8_t *p, size_t n, void *) {
+    size_t out = 0;
+    if (mbedtls_base64_encode((unsigned char *)s->b64, kB64Max, &out, p, n)) return false;
+    printf("{\"svg\":\"%s\"}\n", s->b64);
+    return true;
+}
+
+static void send_moves(float ms, bool all) {   // 前に送ったときから変わった部品だけを送る（all なら全部）
+    svg_anim_step(&s->motion, ms, all, false, s->pkt, kPktMax, send_packet, nullptr);
 }
 
 static void put(const DrawPage &p, int page) {   // この絵を出す。送るのは task
     s->now = p;
     memcpy(s->ir, p.ir, p.ir_len);
+    drawing_motion(p, s->motion);
     s->now.ir = s->ir;
     s_page = page, s_pages = page ? s->deck.pages : 0;
     s_have++;
@@ -143,7 +149,9 @@ static bool read_job() {   // s_job の引数を読み、絵を出す
     }
     if (page) return put(s->deck.page[page - 1], (int)page), true;
     if (!drawing_read(s->work, s_job.input, font, s->work_ir, kIrMax, s->text, s_job.why, s_job.n)) return false;
-    put(drawing_page(s->work), 0);
+    DrawPage one;
+    if (!drawing_page(s->work, sizeof s->work_ir, &one)) return snprintf(s_job.why, s_job.n, "絵が複雑すぎる。"), false;
+    put(one, 0);
     snprintf(s_job.why + strlen(s_job.why), s_job.n - strlen(s_job.why), "絵を画面に出した。");
     return true;
 }
@@ -164,16 +172,16 @@ static void task(void *) {
         }
         if (!linked()) { sent = 0; continue; }
         const int64_t now = esp_timer_get_time();
-        const float t = (float)((now - s_start) % (3600LL * 1000000)) * 1e-6f;   // 1 時間で折り返す（float の細かさを保つ）
+        const float ms = (float)((now - s_start) % (3600LL * 1000000)) * 1e-3f;   // 1 時間で折り返す（float の細かさを保つ）
         if (s_have && (sent != s_have || (s_shown != id && now - sent_at > kResendUs))) {
             id = send(IR_PKT_SCENE_FULL, s->now.ir, s->now.ir_len);
-            send_moves(t);
+            send_moves(ms, true);
             send(IR_PKT_FRAME_COMMIT, nullptr, 0);
             fflush(stdout);
             sent = s_have, sent_at = esp_timer_get_time(), s_id = id;
-            ESP_LOGI(TAG, "絵を送った（IR %u B、動き %d 個、%d ms）", (unsigned)s->now.ir_len, s->now.moves, (int)((sent_at - now) / 1000));
-        } else if (s_have && s->now.moves) {
-            send_moves(t);
+            ESP_LOGI(TAG, "絵を送った（IR %u B、動く部品 %u 個、%d ms）", (unsigned)s->now.ir_len, (unsigned)s->now.nodes, (int)((sent_at - now) / 1000));
+        } else if (s_have && s->now.nodes) {
+            send_moves(ms, false);
             fflush(stdout);
         }
     }
@@ -255,8 +263,9 @@ static void tap(const char *line) {   // 画面の左の 3 分の 1 なら前、
     else if (to > s_pages && *s->deck.say && x >= s_width * 2 / 3) s_tap = -1;   // 初めから
 }
 
-static void ask() {   // 写真の続きを頼む
-    printf("{\"shot\":%u}\n", (unsigned)s_pic.len);
+static void ask() {   // 写真の続きを頼む。動く絵は、4 つの瞬間を 1 枚にしてもらう（ms。draw.h の SHOT_MOMENTS と、それを説明する brain.cpp の文も同じ）
+    if (!s_pic.len && s->now.tracks) printf("{\"shot\":0,\"at\":[300,1600,3100,5300]}\n");
+    else printf("{\"shot\":%u}\n", (unsigned)s_pic.len);
     fflush(stdout);
     s_asked = esp_timer_get_time();
 }
@@ -278,7 +287,7 @@ static void shot_line(const char *line) {
     if (step == PICTURE_MORE) ask();
     if (step == PICTURE_NONE) s_shot = SHOT_NONE;
     if (step != PICTURE_DONE) return;
-    s_shot = SHOT_OK;
+    s_shot = s->now.tracks ? SHOT_MOMENTS : SHOT_OK;
     ESP_LOGI(TAG, "画面の写真が届いた（base64 で %u 字、絵を出してから %d ms）", (unsigned)s_pic.len, (int)((esp_timer_get_time() - s_start) / 1000));
 }
 

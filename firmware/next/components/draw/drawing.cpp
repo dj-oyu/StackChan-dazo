@@ -6,77 +6,7 @@
 #include <string.h>
 #include "ir_framing.h"
 
-static constexpr float kPi = 3.14159265f;
 static constexpr float kPlain = 0.007f, kPlainMost = 0.16f;   // 字の形で許すずれ。字の大きさに対する割合と、上限
-
-static bool number(js_val v, float *out) {
-    char s[32];
-    if (js_type(v) != JS_NUM || v.n >= sizeof s) return false;
-    memcpy(s, v.p, v.n);
-    s[v.n] = '\0';
-    *out = strtof(s, nullptr);
-    return fabsf(*out) <= 30000;   // Q16.16 に収まる
-}
-
-// node の、動かす前の行列。IR を命令ごとに飛ばして探す
-static bool base_of(const uint8_t *ir, size_t n, uint16_t node, float out[6]) {
-    for (size_t i = 0; i < n;) {
-        size_t skip;
-        switch (ir[i++]) {
-        case IR_OP_SET_VIEWBOX: skip = 16; break;
-        case IR_OP_BEGIN_NODE: skip = sizeof node + sizeof(ir_matrix2d_t); break;
-        case IR_OP_PUSH_CLIP: skip = 1; break;
-        case IR_OP_SET_FILL: skip = 5; break;
-        case IR_OP_SET_STROKE_STYLE: skip = 6; break;
-        case IR_OP_SET_FILL_GRAD: case IR_OP_SET_FILL_RADIAL_GRAD:   // 最後の 1 バイトが色の数。そのあとに、位置と色が続く
-            skip = ir[i - 1] == IR_OP_SET_FILL_GRAD ? 18 : 34;
-            if (skip <= n - i) skip += ir[i + skip - 1] * 8u;
-            break;
-        case IR_OP_REL_MOVE_TO: case IR_OP_REL_LINE_TO: skip = 4; break;
-        case IR_OP_SET_STROKE: case IR_OP_MOVE_TO: case IR_OP_LINE_TO: case IR_OP_REL_QUAD_TO: skip = 8; break;
-        case IR_OP_REL_CUBIC_TO: case IR_OP_REPLAY_PATH: skip = 12; break;
-        case IR_OP_QUAD_TO: skip = 16; break;
-        case IR_OP_CUBIC_TO: skip = 24; break;
-        case IR_OP_END_NODE: case IR_OP_POP_CLIP: case IR_OP_CLOSE_PATH: case IR_OP_DRAW_PATH: skip = 0; break;
-        default: return false;
-        }
-        if (skip > n - i) return false;
-        if (ir[i - 1] == IR_OP_BEGIN_NODE && memcmp(ir + i, &node, sizeof node) == 0) {
-            int32_t q[6];
-            memcpy(q, ir + i + sizeof node, sizeof q);
-            for (int k = 0; k < 6; k++) out[k] = Q16_16_TO_FLOAT(q[k]);
-            return true;
-        }
-        i += skip;
-    }
-    return false;
-}
-
-static bool read_move(Drawing &d, js_val v, char *why, size_t n) {
-    static const char *const NAMES[MOVE_KINDS] = {"spin", "swing", "slide", "flow", "blink"};
-    DrawMove m = {};
-    char id[SVG_MAX_ID_NAME_LEN] = "";
-    js_str(js_get(v, "id"), id, sizeof id);
-    js_val kind = js_get(v, "move");
-    int k = 0;
-    while (k < MOVE_KINDS && !js_str_eq(kind, NAMES[k])) k++;
-    if (k == MOVE_KINDS) return snprintf(why, n, "moves の move は spin、swing、slide、flow、blink のどれか。"), false;
-    m.kind = (MoveKind)k;
-    m.node = svg_interpreter_find_node_id(&d.svg, id);
-    if (!m.node || !base_of(d.svg.out_buf, d.svg.out_len, m.node, m.base)) return snprintf(why, n, "svg の中に id「%s」がない（使える id は %u 個まで）。", id, (unsigned)SVG_MAX_ID_ENTRIES), false;
-    for (int i = 0; i < d.moves; i++)
-        if (d.move[i].node == m.node) return snprintf(why, n, "id「%s」に動きが 2 つある。1 つにする。", id), false;
-    if (!number(js_get(v, "seconds"), &m.seconds) || m.seconds < 0.2f) return snprintf(why, n, "id「%s」の seconds は 0.2 以上の数にする。", id), false;
-    const bool turns = m.kind == MOVE_SPIN || m.kind == MOVE_SWING, goes = m.kind == MOVE_SLIDE || m.kind == MOVE_FLOW;
-    if (turns && (!number(js_get(v, "cx"), &m.cx) || !number(js_get(v, "cy"), &m.cy))) return snprintf(why, n, "id「%s」の回る中心 cx と cy がない。", id), false;
-    if (turns && !number(js_get(v, "degrees"), &m.degrees)) m.degrees = m.kind == MOVE_SPIN ? 360 : 20;
-    if (goes) {
-        const bool x = number(js_get(v, "dx"), &m.dx), y = number(js_get(v, "dy"), &m.dy);   // 片方だけなら、もう片方は 0
-        if (!x && !y) return snprintf(why, n, "id「%s」の動く先 dx と dy がない。", id), false;
-    }
-    d.move[d.moves++] = m;
-    return true;
-}
 
 void swap_signs(char *s) {   // 画面のフォントにない記号を、形の近い字に替える（長くならない）
     static const struct { const char *from, *to; } SIGNS[] = {{"−", "-"}, {"–", "-"}, {"—", "-"}, {"•", "・"}, {"～", "〜"}, {"≤", "≦"}, {"≥", "≧"}};
@@ -163,24 +93,13 @@ bool plain_glyph(uint32_t c, float size, const svg_glyph_sink_t *sink, void *ctx
 }
 
 bool drawing_svg(Drawing &d, char *text, const Palette &p, svg_ttf_font_t *font, uint8_t *ir, size_t ir_cap, char *why, size_t n) {
-    d.moves = 0;
     swap_signs(text);
     if (!paint(text, kSvgMax, p)) return snprintf(why, n, "svg が長すぎる。もっと簡単な絵にする。"), false;
     svg_interpreter_init(&d.svg, ir, ir_cap);
+    svg_interpreter_set_anim_timeline(&d.svg, &d.motion);
     if (font) svg_interpreter_set_glyph_provider(&d.svg, plain_glyph, font);
     if (strstr(text, "<svg") && svg_interpreter_compile_svg(&d.svg, text, strlen(text))) return true;
     return snprintf(why, n, d.svg.last_error == SVG_ERR_IR_OVERFLOW ? "絵が複雑すぎる。文字か図形を減らす。" : "svg を読めない。"), false;
-}
-
-bool drawing_moves(Drawing &d, js_val moves, float k, float x, float y, char *why, size_t n) {
-    js_iter it = js_iter_begin(moves);
-    for (js_val v; js_next(&it, nullptr, &v);) {
-        if (d.moves == kMoves) return snprintf(why, n, "moves は %d 個まで。", kMoves), false;
-        if (!read_move(d, v, why, n)) return false;
-        DrawMove &m = d.move[d.moves - 1];
-        m.cx = m.cx * k + x, m.cy = m.cy * k + y, m.dx *= k, m.dy *= k;
-    }
-    return true;
 }
 
 // 右端の高さの中央に、もう一度話す印（くるっと巻いた矢印）を重ねる。隅は、相手の画面のホームボタンと重なる。長さは kAgain より短い
@@ -198,6 +117,16 @@ static void add_again(char *svg) {
              "<path d=\"M2 -25V-5L-11 -15Z\" fill=\"var(--ink)\"/></g></svg>", v[0] + v[2] - 48 * u, v[1] + v[3] / 2, u);
 }
 
+// 書いたとおりに出ない所を言う。黙って出ないと、描いた側は気づけない
+static void drawing_notes(const Drawing &d, const char *text, char *why, size_t n) {
+    static const char *const LOST[] = {"<pattern", "<filter", "<textPath", "<image", "<foreignObject", "@keyframes", "transform-box", "mix-blend-mode", "paint-order", "vector-effect", "writing-mode"};
+    size_t at = 0;
+    for (const char *w : LOST) if (strstr(text, w) && at < n) at += (size_t)snprintf(why + at, n - at, at ? "、%s" : "効いていないもの: %s", w + (*w == '<' || *w == ' '));
+    if (at && at < n) at += (size_t)snprintf(why + at, n - at, "。");
+    const unsigned lost = (unsigned)(d.motion.dropped_nodes + d.motion.dropped_tracks + d.motion.dropped_keys);
+    if (lost && at < n) snprintf(why + at, n - at, "動かないアニメーションが %u 個ある（動く部品は %u、動きは %u、1 つの動きの値は %u まで）。", lost, SVG_ANIM_MAX_NODES, SVG_ANIM_MAX_TRACKS, SVG_ANIM_MAX_KEYS);
+}
+
 static bool read_picture(Drawing &d, js_val input, const Palette &p, bool again, svg_ttf_font_t *font, uint8_t *ir, size_t ir_cap, char *text, char *why, size_t n) {
     why[0] = '\0';
     const int32_t len = js_str(js_get(input, "svg"), text, kSvgMax);
@@ -205,8 +134,8 @@ static bool read_picture(Drawing &d, js_val input, const Palette &p, bool again,
     if ((size_t)len >= kSvgMax) return snprintf(why, n, "svg が長すぎる。もっと簡単な絵にする。"), false;
     if (again && (size_t)len + kAgain < kSvgMax) add_again(text);
     if (!drawing_svg(d, text, p, font, ir, ir_cap, why, n)) return false;
-    if (!drawing_moves(d, js_get(input, "moves"), 1, 0, 0, why, n)) return false;
     if (!font && strstr(text, "<text")) snprintf(why, n, "text の文字は出ていない。");
+    else drawing_notes(d, text, why, n);
     return true;
 }
 
@@ -214,11 +143,27 @@ bool drawing_read(Drawing &d, js_val input, svg_ttf_font_t *font, uint8_t *ir, s
     return read_picture(d, input, palette_of(input), false, font, ir, ir_cap, text, why, n);
 }
 
-DrawPage drawing_page(const Drawing &d) {
-    DrawPage p;
-    p.ir = d.svg.out_buf, p.ir_len = d.svg.out_len, p.moves = d.moves;
-    memcpy(p.move, d.move, sizeof p.move);
-    return p;
+// 動きの表は、使った分だけを IR のすぐ後ろに詰める（1 枚の表は 60 KB あり、ページの数だけは持てない）
+bool drawing_page(const Drawing &d, size_t cap, DrawPage *p) {
+    const svg_anim_timeline_t &m = d.motion;
+    p->ir = d.svg.out_buf, p->ir_len = d.svg.out_len;
+    p->nodes = (uint16_t)m.node_count, p->tracks = (uint16_t)m.track_count, p->paths = (uint16_t)m.motion_path_count;
+    uint8_t *at = d.svg.out_buf + d.svg.out_len;
+    p->size = p->ir_len + p->nodes * sizeof *m.nodes + p->tracks * sizeof *m.tracks + p->paths * sizeof *m.motion_paths;
+    if (p->size > cap) return false;
+    memcpy(at, m.nodes, p->nodes * sizeof *m.nodes), at += p->nodes * sizeof *m.nodes;
+    memcpy(at, m.tracks, p->tracks * sizeof *m.tracks), at += p->tracks * sizeof *m.tracks;
+    memcpy(at, m.motion_paths, p->paths * sizeof *m.motion_paths);
+    return true;
+}
+
+void drawing_motion(const DrawPage &p, svg_anim_timeline_t &m) {
+    svg_anim_timeline_reset(&m);
+    const uint8_t *at = p.ir + p.ir_len;
+    memcpy(m.nodes, at, p.nodes * sizeof *m.nodes), at += p.nodes * sizeof *m.nodes;
+    memcpy(m.tracks, at, p.tracks * sizeof *m.tracks), at += p.tracks * sizeof *m.tracks;
+    memcpy(m.motion_paths, at, p.paths * sizeof *m.motion_paths);
+    m.node_count = p.nodes, m.track_count = p.tracks, m.motion_path_count = p.paths;
 }
 
 bool deck_read(Deck &k, char mark, js_val input, Drawing &work, svg_ttf_font_t *font, uint8_t *ir, size_t ir_cap, char *text, char *why, size_t n) {
@@ -236,8 +181,8 @@ bool deck_read(Deck &k, char mark, js_val input, Drawing &work, svg_ttf_font_t *
         char reason[128];
         if (!read_picture(work, v, palette_of(input), pages + 1 == all, font, ir + used, left < IR_MAX_BUFFER_BYTES ? left : IR_MAX_BUFFER_BYTES, text, reason, sizeof reason))
             return snprintf(why, n, "%d ページ目: %s", pages + 1, reason), false;
-        k.page[pages] = drawing_page(work);
-        used += (work.svg.out_len + 15) & ~(size_t)15;
+        if (!drawing_page(work, left, &k.page[pages])) return snprintf(why, n, "%d ページ目: 全部のページを合わせると、絵が複雑すぎる。", pages + 1), false;
+        used += (k.page[pages].size + 15) & ~(size_t)15;
         if (used > ir_cap) used = ir_cap;
         char *say = k.say + said + 2;
         const int32_t len = said + 3 < kSayMax ? js_str(js_get(v, "say"), say, kSayMax - said - 2) : (int32_t)kSayMax;
@@ -260,33 +205,6 @@ bool deck_say(const Deck &k, int page, char *out, size_t cap) {
     for (int i = 1; i < page; i++) *out++ = k.say[0], *out++ = k.say[1];
     strcpy(out, from);
     return true;
-}
-
-static int32_t q16(float f) { return f > 32767 ? INT32_MAX : f < -32767 ? -INT32_MAX : (int32_t)lrintf(f * 65536); }
-
-ir_matrix2d_t drawing_at(const DrawMove &m, float t) {
-    const float turn = t / m.seconds, phase = turn - floorf(turn), wave = sinf(phase * 2 * kPi);
-    const float *b = m.base;
-    float c = 1, s = 0, tx = 0, ty = 0;   // 動き。このあと、元の行列の左から掛ける
-    switch (m.kind) {
-    case MOVE_SPIN: case MOVE_SWING: {
-        const float a = m.degrees * (m.kind == MOVE_SPIN ? phase : wave) * kPi / 180;
-        c = cosf(a), s = sinf(a);
-        tx = m.cx - c * m.cx + s * m.cy, ty = m.cy - s * m.cx - c * m.cy;
-        break;
-    }
-    case MOVE_SLIDE: case MOVE_FLOW: {
-        const float k = m.kind == MOVE_FLOW ? phase : (1 - cosf(phase * 2 * kPi)) / 2;
-        tx = m.dx * k, ty = m.dy * k;
-        break;
-    }
-    default: tx = phase < 0.5f ? 0 : 30000;   // 点滅: 消えている間は画面の外に置く（大きさを 0 にすると、線の太さの点が残る）
-    }
-    ir_matrix2d_t r;
-    r.a = q16(c * b[0] - s * b[1]), r.b = q16(s * b[0] + c * b[1]);
-    r.c = q16(c * b[2] - s * b[3]), r.d = q16(s * b[2] + c * b[3]);
-    r.tx = q16(c * b[4] - s * b[5] + tx), r.ty = q16(s * b[4] + c * b[5] + ty);
-    return r;
 }
 
 PictureStep picture_take(DrawPicture &p, const char *line) {

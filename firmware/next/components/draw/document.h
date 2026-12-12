@@ -6,7 +6,7 @@
 constexpr int kPictures = 6, kGlyphs = 2048, kLines = 2048;
 struct DocGlyph { uint32_t code; float advance; int bytes; };   // 字の幅（大きさ 1 のとき）と、IR の大きさ。測るのが遅いので覚えておく
 struct DocLine { const char *p, *end, *cut; float size, w; };    // 折り返しの結果（p から end までを幅 w に入れると、cut で切れる）。詰め具合を変えて何度も測るので覚えておく
-struct DocPicture { const char *tag, *body, *end; float x, y, w, h, small; int bytes; js_val moves; bool used; };   // <svg の中の属性 / 中身 / viewBox / いちばん小さな字
+struct DocPicture { const char *tag, *body, *end; float x, y, w, h, small; int bytes; bool used; };   // <svg の中の属性 / 中身 / viewBox / いちばん小さな字
 struct DocWork {   // 作業場所。大きいので、呼ぶ側が PSRAM に取る
     char text[24 * 1024], pictures[64 * 1024];
     Piece piece[kPieces];

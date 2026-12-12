@@ -10,12 +10,13 @@
 #define MINT "#9CF5AE"
 #define CORAL "#FF6A55"
 #define AMBER "#F0B030"   // 注意の色。どのパレットでも同じ
+// 名前は見分けるためだけのもの。Claude には実際の色の値を渡す（zc_json.c の PALETTE_TABLE。draw_test が、ここと同じかを確かめる）
 static const Palette PALETTES[] = {
-    {"すみれ", "#1B1030", "#281947", "#36225F", "#4C3879", {"#4B2BA8", "#B04A86"}, SAKURA, {VIOLET, SAKURA, SKY, MINT, CORAL}},
-    {"渚", "#0C1E2E", "#122C3E", "#1A3E54", "#2F6175", {"#14508C", "#1C7A70"}, MINT, {SKY, MINT, VIOLET, SAKURA, CORAL}},
-    {"夕焼け", "#2A1018", "#3A1722", "#552533", "#7D3C48", {"#8C2A4C", "#B8502E"}, SAKURA, {CORAL, SAKURA, SKY, MINT, VIOLET}},
-    {"葡萄", "#250E2B", "#351640", "#4C2459", "#70407A", {"#5A1F78", "#A83A6A"}, SAKURA, {SAKURA, VIOLET, SKY, MINT, CORAL}},
-    {"夜空", "#0F1834", "#182448", "#253768", "#3D5288", {"#1C2F7A", "#5E2F96"}, SAKURA, {VIOLET, SKY, SAKURA, CORAL, MINT}},
+    {"violet", "#1B1030", "#281947", "#36225F", "#4C3879", {"#4B2BA8", "#B04A86"}, SAKURA, {VIOLET, SAKURA, SKY, MINT, CORAL}},
+    {"teal", "#0C1E2E", "#122C3E", "#1A3E54", "#2F6175", {"#14508C", "#1C7A70"}, MINT, {SKY, MINT, VIOLET, SAKURA, CORAL}},
+    {"maroon", "#2A1018", "#3A1722", "#552533", "#7D3C48", {"#8C2A4C", "#B8502E"}, SAKURA, {CORAL, SAKURA, SKY, MINT, VIOLET}},
+    {"plum", "#250E2B", "#351640", "#4C2459", "#70407A", {"#5A1F78", "#A83A6A"}, SAKURA, {SAKURA, VIOLET, SKY, MINT, CORAL}},
+    {"navy", "#0F1834", "#182448", "#253768", "#3D5288", {"#1C2F7A", "#5E2F96"}, SAKURA, {VIOLET, SKY, SAKURA, CORAL, MINT}},
 };
 
 const Palette &palette_of(js_val input) {
