@@ -14,18 +14,6 @@
 #include "mu_debug.h"
 #include "mu_priv.h"
 
-void *mu_calloc(size_t n, size_t size)
-{
-    void *p = heap_caps_calloc(n, size, MALLOC_CAP_SPIRAM);
-    return p ? p : calloc(n, size);
-}
-
-void *mu_malloc(size_t size)
-{
-    void *p = heap_caps_malloc(size, MALLOC_CAP_SPIRAM);
-    return p ? p : malloc(size);
-}
-
 // Keeps a block where it is (realloc moves it within its kind of memory).
 void *mu_realloc(void *p, size_t size)
 {
@@ -946,7 +934,7 @@ esp_err_t mu_init(const mu_config_t *cfg)
     // both cores; mu_draw.c leaves it out on chips without it).
     // It uses under 2 KB of stack (debug console "perf": mu_stack_free).
 #if CONFIG_IDF_TARGET_ESP32S31
-    if (cfg->task_core != 1) g_mu_pie = false;
+    g_mu_pie = cfg->task_core == 1;
 #endif
     int core = cfg->task_core < 0 || cfg->task_core >= portNUM_PROCESSORS ? tskNO_AFFINITY : cfg->task_core;
     int prio = cfg->task_prio > 0 ? cfg->task_prio : 5;

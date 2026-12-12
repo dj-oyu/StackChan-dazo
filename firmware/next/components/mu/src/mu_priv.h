@@ -3,6 +3,7 @@
 // Between mu_core.c, mu_disp.c and mu_dma.c.
 
 #include "mu_debug.h"
+#include "mu_internal/mu_alloc.h"
 
 #define MU_MAX_DIRTY 24
 
@@ -32,8 +33,4 @@ void mu_dma_copy(int c, const uint16_t *src, int src_w, int src_h, uint16_t *dst
 // Waits until channel c's copy is done; spins (a full strip takes ~230 us).
 void mu_dma_wait(int c);
 
-// Memory for objects, timers, labels and glyphs: PSRAM if there is any, else
-// wherever malloc finds it.
-void *mu_calloc(size_t n, size_t size);
-void *mu_malloc(size_t size);
 void *mu_realloc(void *p, size_t size);

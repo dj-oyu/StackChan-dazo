@@ -16,7 +16,6 @@ extern int g_mu_swap;
 // Fetches a test text's glyphs through the cache three times and prints the
 // times ("OK fontbench ...").
 void mu_font_bench(mu_font_t f);
-void mu_font_stats(uint32_t *glyphs, uint32_t *bytes, uint32_t *misses);
 
 // Redraw everything now (on the engine task); returns microseconds.
 uint32_t mu_redraw_all_now(void);
