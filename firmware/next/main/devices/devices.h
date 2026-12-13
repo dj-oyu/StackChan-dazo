@@ -9,6 +9,7 @@
 
 void devices_init();
 void devices_display(bool on);
+int devices_battery();   // 電池の残量（0〜100 %）。電池がないか、読めなければ -1。I2C で読むので、何秒かに 1 回だけ呼ぶ
 // mu の帯（液晶の幅 × kBandRows 行を 2 本。1 本を送る間に、もう 1 本を描く）。画素は RGB565 で、上位バイトが先
 #if CONFIG_SC_BOARD_MOSAICO
 static constexpr int kBandRows = 8;   // BSP が QSPI の 1 回の転送を 8 行（480 × 8 × 2 B）までにしている

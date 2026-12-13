@@ -90,6 +90,15 @@ static void backlight(int percent) {
     wr(s_axp, 0x90, v | 0x80);
 }
 
+// 残量は AXP2101 が電圧と電流から見積もっている。電池がない（0x00 のビット 3）ときの値は当てにならない
+int devices_battery() {
+    uint8_t reg = 0x00, status = 0, percent = 0;
+    if (i2c_master_transmit_receive(s_axp, &reg, 1, &status, 1, 100) != ESP_OK || !(status & 0x08)) return -1;
+    reg = 0xA4;
+    if (i2c_master_transmit_receive(s_axp, &reg, 1, &percent, 1, 100) != ESP_OK || percent > 100) return -1;
+    return percent;
+}
+
 // 胴体の PY32: ピン 0 が「VM EN」（サーボの電源）
 static void body_init() {
     for (int i = 0; i < 6; i++) {
