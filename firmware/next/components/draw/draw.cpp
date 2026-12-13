@@ -5,6 +5,8 @@
 #include <string.h>
 #include "document.h"
 #include "source.h"
+#include "driver/gpio.h"
+#include "driver/uart.h"
 #include "esp_attr.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -17,10 +19,12 @@
 #include "mbedtls/base64.h"
 
 static const char *TAG = "draw";
-static constexpr size_t kIrMax = IR_MAX_BUFFER_BYTES, kPktMax = kIrMax + sizeof(ir_packet_header_t), kB64Max = (kPktMax + 2) / 3 * 4 + 1;
+static constexpr size_t kIrMax = IR_MAX_BUFFER_BYTES, kPktMax = kIrMax + sizeof(ir_packet_header_t), kB64Max = (kPktMax + 2) / 3 * 4 + 16;   // {"svg":"…"} と改行も入る
 static constexpr size_t kPicMax = 64 * 1024;
 static constexpr int64_t kLinkUs = 3000 * 1000, kResendUs = 2500 * 1000, kAskUs = 500 * 1000, kShotUs = 20 * 1000 * 1000;
 static constexpr int kTickMs = 33;
+static constexpr uart_port_t kWire = UART_NUM_2;   // UART1 はサーボ
+static constexpr int kWireBaud = 2000000;          // 相手（Guition の p4_drawing.c）と同じ
 
 // 置き場は全部 PSRAM に、画面が初めてつながったときに 1 回だけ取る
 struct Store {
@@ -51,6 +55,7 @@ static std::atomic<uint32_t> s_id;    // 今の絵の番号。まだ送ってい
 static std::atomic<uint32_t> s_shown; // 相手が映している絵
 static std::atomic<int> s_width, s_height;   // 相手の画面の大きさ
 static std::atomic<int64_t> s_heard;  // 最後に svglink が来た時刻。0 は、まだ来ていない
+static std::atomic<int64_t> s_wire_heard;    // そのうち、UART の線から来たもの。線が生きていれば、送るのも線へ
 
 static DrawPicture s_pic;             // 今の絵の写真。ここからの 3 つは、主のタスクだけが使う
 static DrawShot s_shot = SHOT_NONE;
@@ -58,27 +63,33 @@ static int s_tap;                     // 触られて、めくった先のペー
 static bool s_second;                 // 最後のスライドは、2 周目に入っている
 static int64_t s_asked;               // 最後に頼んだ時刻
 
-static bool linked() {
-    const int64_t at = s_heard;
-    return at && esp_timer_get_time() - at < kLinkUs;
+static bool fresh(int64_t at) { return at && esp_timer_get_time() - at < kLinkUs; }
+static bool linked() { return fresh(s_heard); }
+
+static void say_line(const char *line, size_t n) {   // 相手に 1 行送る。改行も line に入れる。1 回で渡すので、ほかのタスクの行と混ざらない
+    if (fresh(s_wire_heard)) uart_write_bytes(kWire, line, n);
+    else fwrite(line, 1, n, stdout);
+}
+
+static bool say_packet(const uint8_t *p, size_t len) {
+    static const char head[] = "{\"svg\":\"";
+    size_t out = 0;
+    memcpy(s->b64, head, sizeof head - 1);
+    if (mbedtls_base64_encode((unsigned char *)s->b64 + sizeof head - 1, kB64Max - sizeof head - 3, &out, p, len)) return false;
+    memcpy(s->b64 + sizeof head - 1 + out, "\"}\n", 3);
+    say_line(s->b64, sizeof head - 1 + out + 3);
+    return true;
 }
 
 static uint32_t send(ir_packet_type_t type, const void *payload, size_t n) {   // 送ったパケットの crc32
     const size_t len = ir_packet_pack(s->pkt, kPktMax, type, 0, (const uint8_t *)payload, n);
-    size_t out = 0;
-    if (!len || mbedtls_base64_encode((unsigned char *)s->b64, kB64Max, &out, s->pkt, len)) return 0;
-    printf("{\"svg\":\"%s\"}\n", s->b64);
+    if (!len || !say_packet(s->pkt, len)) return 0;
     ir_packet_header_t h;
     memcpy(&h, s->pkt, sizeof h);
     return h.crc32;
 }
 
-static bool send_packet(const uint8_t *p, size_t n, void *) {
-    size_t out = 0;
-    if (mbedtls_base64_encode((unsigned char *)s->b64, kB64Max, &out, p, n)) return false;
-    printf("{\"svg\":\"%s\"}\n", s->b64);
-    return true;
-}
+static bool send_packet(const uint8_t *p, size_t n, void *) { return say_packet(p, n); }
 
 static void send_moves(float ms, bool all) {   // 前に送ったときから変わった部品だけを送る（all なら全部）
     svg_anim_step(&s->motion, ms, all, false, s->pkt, kPktMax, send_packet, nullptr);
@@ -264,8 +275,10 @@ static void tap(const char *line) {   // 画面の左の 3 分の 1 なら前、
 }
 
 static void ask() {   // 写真の続きを頼む。動く絵は、4 つの瞬間を 1 枚にしてもらう（ms。draw.h の SHOT_MOMENTS と、それを説明する brain.cpp の文も同じ）
-    if (!s_pic.len && s->now.tracks) printf("{\"shot\":0,\"at\":[300,1600,3100,5300]}\n");
-    else printf("{\"shot\":%u}\n", (unsigned)s_pic.len);
+    char line[48];
+    if (!s_pic.len && s->now.tracks) strcpy(line, "{\"shot\":0,\"at\":[300,1600,3100,5300]}\n");
+    else snprintf(line, sizeof line, "{\"shot\":%u}\n", (unsigned)s_pic.len);
+    say_line(line, strlen(line));
     fflush(stdout);
     s_asked = esp_timer_get_time();
 }
@@ -291,10 +304,45 @@ static void shot_line(const char *line) {
     ESP_LOGI(TAG, "画面の写真が届いた（base64 で %u 字、絵を出してから %d ms）", (unsigned)s_pic.len, (int)((esp_timer_get_time() - s_start) / 1000));
 }
 
-bool draw_command(const char *line) {
+static bool screen_line(const char *line) {   // 画面から来た行なら true
     if (strncmp(line, "svglink ", 8) == 0) return link_up(line), true;
     if (strncmp(line, "svgshot ", 8) == 0) return shot_line(line), true;
     if (strncmp(line, "svgtap ", 7) == 0) return tap(line), true;
+    return false;
+}
+
+void draw_wire_start(int tx, int rx) {
+    uart_config_t c = {};
+    c.baud_rate = kWireBaud;
+    c.data_bits = UART_DATA_8_BITS;
+    c.source_clk = UART_SCLK_DEFAULT;
+    c.stop_bits = UART_STOP_BITS_1;
+    if (uart_driver_install(kWire, 1024, 0, 0, nullptr, 0) != ESP_OK || uart_param_config(kWire, &c) != ESP_OK ||
+        uart_set_pin(kWire, tx, rx, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE) != ESP_OK) ESP_LOGE(TAG, "画面への UART を始められない");
+    uart_set_rx_full_threshold(kWire, 32);   // FIFO の 128 バイトのうち。既定の 120 では、割り込みが 0.04 ms 遅れるとあふれる
+    gpio_pullup_en((gpio_num_t)rx);   // 線がないときに浮かせない
+}
+
+void draw_wire_poll() {
+    static char line[512];   // svgshot の 1 行は 500 字まで
+    static size_t n;
+    const int64_t until = esp_timer_get_time() + 40 * 1000;
+    for (char c; esp_timer_get_time() < until && uart_read_bytes(kWire, &c, 1, s_shot == SHOT_WAIT && s_pic.len ? pdMS_TO_TICKS(10) : 0) == 1;) {   // 写真は何十行にもなるので、続きを少し待つ
+        if (c != '\n') {
+            if (n < sizeof line) line[n++] = c;   // 長すぎる行は捨てる
+            continue;
+        }
+        if (n < sizeof line) {
+            line[n] = '\0';
+            if (strncmp(line, "svglink ", 8) == 0) s_wire_heard = esp_timer_get_time();
+            screen_line(line);
+        }
+        n = 0;
+    }
+}
+
+bool draw_command(const char *line) {
+    if (screen_line(line)) return true;
     if (strcmp(line, "drawshot") == 0) {
         const char *jpeg;
         size_t len;
