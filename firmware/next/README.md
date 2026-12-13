@@ -161,6 +161,8 @@ pwsh -File firmware/next/flash_mosaico.ps1
 
 ビルドは `build_mosaico` に作ります。書き込みは板の USB-C からです。動いているファームに USB の CDC（`devices/mosaico_usb.c`）があれば、ダウンロードモードへ自分で切り替えます（`mosaico_flash.py`）。初めてのときは、BOOT を押しながら USB-C を挿してから実行します。ログはその CDC に出ます（`-Monitor 秒`。0 で見ない）。
 
+ダウンロードモードへの自動の切り替えは、およそ半分の確率で USB が戻らなくなります。アプリが動いていれば、切り替えの要らない `python firmware/next/mosaico_usb_send.py flash` を使ってください。USB が消えたら、POWER を押して電源を切り（電池で動き続けて、USB-C の抜き挿しでは切れないことがあります）、BOOT を押しながら POWER を押します。
+
 - 板は Kconfig の `SC_BOARD_MOSAICO` で、ESP32-S31 なら自動で選ばれます（`sdkconfig.defaults.mosaico`）
 - 顔は液晶の大きさ（480×480、1.6 倍）で描き、手も出します。手のしぐさは動きごとに決めます（`robot/motion.cpp` の `kClips`。考える → あご、喜ぶ → 頬、怒る → 構えて突く など）。CoreS3 の 240 行では手が切れるので、出しません
 - 2D の画面（設定・キーボード・ログ・吹き出し）は 320×240 の座標のまま、1.5 倍に広げて描きます（`apps/text.h` の `band_at`）。上下に 60 行ずつ余ります。タッチは 320×240 の座標に直してから渡します

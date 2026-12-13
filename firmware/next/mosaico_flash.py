@@ -17,7 +17,9 @@ Run it from an ESP-IDF shell:
   python mosaico_flash.py build_mosaico [--port COM7] [--monitor 10]
 
 The first time (factory firmware, or an app without usb_console), put the
-board in download mode by hand: hold BOOT while plugging the USB-C in.
+board in download mode by hand: switch it off with POWER, then hold BOOT while
+pressing POWER. The battery can keep the board on, so replugging the USB-C may not be enough.
+To update a running app, mosaico_usb_send.py flash needs no download mode.
 """
 
 import argparse
@@ -110,8 +112,9 @@ def main():
         time.sleep(1.5)  # the old port goes away before the ROM's comes up
         port = wait_port(a.port, 10)
         if not port or not rom_answers(port):
-            sys.exit("the board did not come back in download mode (no usb_console in this app?). "
-                     "Hold BOOT while plugging in the USB-C, then run this again")
+            sys.exit("the board did not come back in download mode (this happens about half the time). "
+                     "Press POWER to switch it off (the battery keeps it on without USB), hold BOOT while "
+                     "pressing POWER again, then run this again")
 
     print(f"{port}: flashing {build}")
     cwd = os.getcwd()
