@@ -159,11 +159,26 @@ const uint8_t *devices_dict(size_t *bytes) {
 }
 
 // ---------- 電池（残量計 BQ27220） ----------
-int devices_battery() {
-    bsp_battery_status_t s = {};
-    constexpr uint16_t kPresent = 1 << 3;   // BatteryStatus の BATTPRES
-    if (bsp_battery_read(&s) != ESP_OK || !(s.status_flags & kPresent) || s.voltage_mv <= 0 || s.state_of_charge > 100) return -1;   // 読めなかった値は 0 になる
-    return s.state_of_charge;
+// BSP の bsp_battery_read は 15 項目を 1 つずつ読んで約 17 ms かかり、顔が 1 枚遅れるので、要る所だけを自分で続けて読む（設定は bsp_battery_init に任せる）。
+// 充電の IC（TP4057）の様子は読めないので、電池の電流で見分ける。外の電源で動いていれば、電池からは流れ出ない
+bool devices_battery(BatteryState *out) {
+    static i2c_master_dev_handle_t gauge;
+    if (!gauge) {
+        i2c_device_config_t c = {};
+        c.device_address = BSP_BATTERY_I2C_ADDR, c.scl_speed_hz = BSP_BATTERY_I2C_SPEED_HZ;
+        if (!bsp_i2c_get_handle() || i2c_master_bus_add_device(bsp_i2c_get_handle(), &c, &gauge) != ESP_OK) return false;
+    }
+    constexpr uint16_t kPresent = 1 << 3, kFull = 1 << 9;   // BatteryStatus の BATTPRES と FC
+    constexpr int kIdleMa = 3;                              // これより小さい電流は 0 とみなす
+    const uint8_t run = 0x08, soc = 0x2C;                   // 0x08 から電圧・BatteryStatus・電流、0x2C が残量（どれも 2 バイト、下位が先）
+    uint8_t r[6], p[2];
+    if (i2c_master_transmit_receive(gauge, &run, 1, r, sizeof r, 50) != ESP_OK || i2c_master_transmit_receive(gauge, &soc, 1, p, sizeof p, 50) != ESP_OK) return false;
+    const uint16_t status = r[2] | r[3] << 8;
+    const int ma = (int16_t)(r[4] | r[5] << 8), percent = p[0] | p[1] << 8;
+    if (!(status & kPresent) || percent > 100) return false;
+    const bool full = ma >= -kIdleMa && ((status & kFull) || percent == 100);
+    *out = {percent, !full && ma > kIdleMa, full};
+    return true;
 }
 
 // ---------- ない部品 ----------

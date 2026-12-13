@@ -277,6 +277,7 @@ void face3d_update(const FaceInput &in, float dt) {
     raster_flat(B_SWEAT, 150, 215, 255);
     raster_flat(B_RED, 235, 45, 60);
     raster_flat(B_HEART, 255, 80, 130);
+    raster_flat(B_BOLT, 255, 214, 40);
 
     hands_draw(in, dt, in.yaw, in.pitch, roll, rot);   // 手は顔より手前にあることが多いので、先に塗る
 
@@ -304,6 +305,7 @@ void face3d_update(const FaceInput &in, float dt) {
     }
     draw_mouth(in);
     marks_draw(in.mark, dt, in.hood);   // 半透明は、あとから足したものが上に重なる（照れ線を頬の赤みの上に）
+    charge_draw(in.charge, dt, s_edge);
     if (in.shadow > 0.02f && in.blink < 1) {   // 呼吸 1 回の間に、3 回ゆれる
         const float power = clamp(in.shadow * 1.15f, 0, 1) * (1 - in.blink) * (0.9f + 0.1f * sinf(s_time * kBreath * 3));
         for (int side = -1; side <= 1; side += 2) draw_glow(side, in, power);

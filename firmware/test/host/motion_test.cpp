@@ -360,10 +360,10 @@ int main() {
     // 電池の残量は、入れた値がそのまま頭の目盛りに届く。入れる前は満タン
     {
         Motion m = {};
-        CHECK(motion_face(m).battery == 1);
-        m.battery = 0.4f;
+        CHECK(motion_face(m).battery == 1 && motion_face(m).charge == CHARGE_NONE);
+        m.battery = 0.4f, m.charge = CHARGE_ON;
         motion_step(m, 0.02f);
-        CHECK(motion_face(m).battery == 0.4f);
+        CHECK(motion_face(m).battery == 0.4f && motion_face(m).charge == CHARGE_ON);
     }
     printf("motion: %s\n", s_bad ? "NG" : "ok");
     return s_bad != 0;

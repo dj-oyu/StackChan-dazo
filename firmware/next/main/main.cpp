@@ -92,18 +92,21 @@ static void start_log() {
 }
 
 #if !CONFIG_SC_BOARD_QEMU
-// 電池の残量を、アバターの頭の目盛りに出す。読めなければ、前の残量のまま
+// 電池の残量と充電の様子を、アバターの頭の目盛りに出す。読めなければ、前のまま。電源の抜き挿しが見てすぐ分かるように、2 秒ごとに読む
 static void battery_tick() {
+    static const char *const kName[CHARGES] = {"none", "charging", "full"};
     static int64_t next;
-    static int last = -1;
+    static int last = -1, last_charge = -1;
     const int64_t now = esp_timer_get_time();
     if (now < next) return;
-    next = now + 10 * 1000 * 1000;
-    const int percent = devices_battery();
-    if (percent < 0 || percent == last) return;
-    ESP_LOGI("main", "battery=%d", percent);
-    last = percent;
-    robot_battery(percent / 100.0f);
+    next = now + 2 * 1000 * 1000;
+    BatteryState b;
+    if (!devices_battery(&b)) return;
+    const FaceCharge charge = b.charging ? CHARGE_ON : b.full ? CHARGE_FULL : CHARGE_NONE;
+    if (b.percent == last && charge == last_charge) return;
+    ESP_LOGI("main", "battery=%d charge=%s", b.percent, kName[charge]);
+    last = b.percent, last_charge = charge;
+    robot_battery(b.percent / 100.0f, charge);
 }
 #endif
 
@@ -414,7 +417,13 @@ static void console_line(char *line) {
     }
     if (strncmp(line, "muprio ", 7) == 0) { vTaskPrioritySet(xTaskGetHandle("mu"), atoi(line + 7)); printf("{\"muprio\":%d}\n", (int)uxTaskPriorityGet(xTaskGetHandle("mu"))); return; }   // 描く優先度を試す
     if (strncmp(line, "muswap", 6) == 0) { if (line[6]) g_mu_swap = atoi(line + 7); printf("{\"muswap\":%d}\n", g_mu_swap); return; }   // 液晶へ送る前のバイトの入れ替え（mu_debug.h）
-    if (strcmp(line, "battery") == 0) { printf("{\"battery\":%d}\n", devices_battery()), fflush(stdout); return; }   // 電池の残量（-1 は分からない）
+    if (strcmp(line, "battery") == 0) {   // 電池の残量（-1 は分からない）と充電の様子、読むのにかかった時間
+        BatteryState b = {-1, false, false};
+        const int64_t t0 = esp_timer_get_time();
+        devices_battery(&b);
+        printf("{\"battery\":%d,\"charging\":%d,\"full\":%d,\"us\":%d}\n", b.percent, b.charging, b.full, (int)(esp_timer_get_time() - t0)), fflush(stdout);
+        return;
+    }
     if (strcmp(line, "reboot") == 0) esp_restart();   // provision.ps1 が設定を書いたあと（esptool の reset では、ESP-Mosaico はダウンロードモードに入ったまま）
 #if defined(__XTENSA__)   // PIE は ESP32-S3 だけ（ESP-Mosaico の ESP32-S31 は RISC-V）
     if (strncmp(line, "rain", 4) == 0) { extern int g_rain_test; g_rain_test = atoi(line + 4); printf("{\"rain\":%d}\n", g_rain_test); return; }   // 試験用: 考え中の文字の雨（0 消す・1 地の文・2 コード入り）

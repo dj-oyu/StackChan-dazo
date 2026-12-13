@@ -7,6 +7,7 @@
 //   render <出力フォルダー> morph   表情から表情への移り変わり（全部の組み合わせ）と、まばたき・口・暗くなるエモートに飛びがないかの検査
 //   render <出力フォルダー> hands   手のしぐさ 9 種と、構え（FISTS）からの突きの 4 こま
 //   render <出力フォルダー> marks   漫符 7 種（表情と組み合わせて）と、動きの途中のこま
+//   render <出力フォルダー> charge  電池の目盛りに重ねる充電の印（残量・向き・フードを変えて）
 //   render <出力フォルダー> partial face3d_changed_rows の行だけ描き直した絵が、毎回全部描いた絵と同じかの検査
 #include <time.h>
 #include <math.h>
@@ -230,6 +231,20 @@ static void marks(const char *dir, FaceInput base) {
         }
 }
 
+static void charge(const char *dir, FaceInput base) {
+    static const char *kIcon[CHARGES] = {"none", "on", "full"};
+    char name[48];
+    for (int c = 0; c < CHARGES; c++)
+        for (int v = 0; v < 4; v++) {   // 正面・左を見上げる・右を見下ろす・フード姿
+            FaceInput in = base;
+            in.charge = (FaceCharge)c;
+            in.battery = c == CHARGE_ON ? 0.25f * (v + 1) : c == CHARGE_FULL ? 1 : 0.3f;
+            in.yaw = v == 1 ? -0.43f : v == 2 ? 0.43f : 0, in.pitch = v == 1 ? -0.3f : v == 2 ? 0.3f : 0, in.hood = v == 3;
+            snprintf(name, sizeof name, "charge_%s_%d", kIcon[c], v);
+            save(dir, name, in);
+        }
+}
+
 // 実機の mu のように、変わった行だけを偶数の行から 8 行ずつ描き直して液晶の代わりに重ね、毎回全部描いた絵と比べる。
 // 10 fps で、しぐさ・表情・漫符・向き・暗くなるエモート・フードを順に変える
 static int partial(FaceInput base) {
@@ -241,6 +256,7 @@ static int partial(FaceInput base) {
         in.gesture = (FaceGesture)(f / 60 % GESTURES);
         in.emotion = (FaceEmotion)(f / 45 % FACE_EMOTIONS);
         in.mark = (FaceMark)(f / 50 % MARKS);
+        in.charge = (FaceCharge)(f / 70 % CHARGES);
         in.yaw = 0.4f * sinf(f * 0.05f), in.pitch = 0.15f * sinf(f * 0.031f), in.roll = 0.1f * sinf(f * 0.023f);
         in.mouth = f % 7 < 3 ? 0.6f : 0, in.blink = f % 40 == 0 ? 1 : 0;
         in.shadow = f >= 600 && f < 660 ? (f - 600) / 60.0f : 0, in.hood = f >= 700 && f < 800;
@@ -275,6 +291,7 @@ static int bands(FaceInput in) {
         in.gesture = (FaceGesture)(f / 4 % GESTURES);
         in.emotion = (FaceEmotion)(f / 7 % FACE_EMOTIONS);
         in.mark = (FaceMark)(f / 8 % MARKS);
+        in.charge = (FaceCharge)(f / 9 % CHARGES);
         in.yaw = 0.43f * sinf(f * 0.13f);
         in.pitch = 0.4f * cosf(f * 0.19f);
         in.mouth = f % 5 * 0.25f;
@@ -345,6 +362,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(argv[2], "hands")) hands(argv[1], base);
     else if (!strcmp(argv[2], "partial")) result = partial(base);
     else if (!strcmp(argv[2], "marks")) marks(argv[1], base);
+    else if (!strcmp(argv[2], "charge")) charge(argv[1], base);
     else sheet(argv[1], base);
     printf("最大: 頂点 %d 三角形 %d\n", s_max_verts, s_max_tris);
     return result;

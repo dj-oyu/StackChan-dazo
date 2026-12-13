@@ -35,6 +35,9 @@ enum FaceGesture { GESTURE_NONE, GESTURE_REST, GESTURE_WAVE, GESTURE_CHEEKS, GES
 // 漫符（marks.cpp）。頭のまわりに浮かぶか、頬に貼る
 enum FaceMark { MARK_NONE, MARK_SWEAT, MARK_ANGER, MARK_HEART, MARK_SHY, MARK_DIZZY, MARK_SLEEP, MARK_NOTE, MARKS };
 
+// 電池の目盛りに重ねるアイコン（marks.cpp）。充電中は稲妻、満充電はチェック
+enum FaceCharge { CHARGE_NONE, CHARGE_ON, CHARGE_FULL, CHARGES };
+
 struct FaceInput {
     FaceEmotion emotion;
     float yaw, pitch, roll;   // 頭の向き（ラジアン）。右・下・右へ傾ける向きが正
@@ -42,6 +45,7 @@ struct FaceInput {
     float mouth;              // 口の開き 0..1（音声の大きさを入れる）
     float blink;              // まばたき 0..1（1 で閉じる）
     float battery;            // 頭の電池の残量 0..1（目盛りは 4 段階）
+    FaceCharge charge;        // 目盛りに重ねる充電の印（0 = なし）。替えると、前のものが消えてから出てくる
     float shadow;             // 暗くなるエモート 0..1（1 でシルエット。目の光や柄は光って残り、瞳の光が顔に映る）
     bool hood;                // ハッカーの服を着る
     float blush;              // 頬の赤みを、表情の赤みに足す 0..1
