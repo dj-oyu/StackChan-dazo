@@ -10,4 +10,4 @@ idf_component_register(
     INCLUDE_DIRS "include"
     PRIV_INCLUDE_DIRS "${v}/interpreter" "${v}/protocol"
     REQUIRES jscan
-    PRIV_REQUIRES esp_partition esp_timer mbedtls)
+    PRIV_REQUIRES esp_driver_gpio esp_driver_uart esp_partition esp_timer mbedtls)

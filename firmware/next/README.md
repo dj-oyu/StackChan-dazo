@@ -81,7 +81,18 @@ pwsh -File firmware/next/provision.ps1 -Port COM9
 ### 絵を出す
 
 Claude が書いた SVG を、本体で中間の形（IR）に変えて、隣の画面に送る。動きは標準の SVG アニメーション（`animate` など）で書き、本体が時刻ごとの位置・色・形を計算して、変わった部品だけを送り続ける。変換と描く側は [esp32-dual-svg-renderer](https://github.com/dj-oyu/esp32-dual-svg-renderer)。
-いまの送り先は USB の口で、PC が中継する。画面は 1 秒ごとに自分の大きさを名乗る。**Claude に画面の話と `robot_draw`・`robot_slides`・`robot_doc` を渡すのは、画面がつながっているときだけ**で、大きさも名乗ったものを書く。つながっているかは頼みごとの始めに見て、新しくつながっていたら、新しい会話にする。
+送り先は、直につないだ UART の線か、PC が中継する USB の口。画面は 1 秒ごとに自分の大きさを名乗る。**Claude に画面の話と `robot_draw`・`robot_slides`・`robot_doc` を渡すのは、画面がつながっているときだけ**で、大きさも名乗ったものを書く。つながっているかは頼みごとの始めに見て、新しくつながっていたら、新しい会話にする。
+
+**Guition と直につなぐ**（2 Mbps、3.3 V、3 本）。送信と受信は互いちがいにつなぐ。5 V はつながず、電源は別々に取る。
+
+| つなぐもの | StackChan の PORT.C | ESP-Mosaico の右ヘッダー H1 | Guition の JP1 |
+|---|---|---|---|
+| 本体 → 画面 | 黄（G17） | 2 番（GPIO46） | 12 番（GPIO30） |
+| 画面 → 本体 | 白（G18） | 4 番（GPIO47） | 14 番（GPIO29） |
+| GND | 黒 | 20 番 | 16 番 |
+| つながない | 赤（5 V） | 17〜19 番（5 V と 3.3 V） | 1〜4・18 番（3.3 V と 5 V） |
+
+線から画面の名乗りが来ている間は線へ送り、来ていなければ USB の口へ出す。PC で中継するときは次のとおり。
 
 ```powershell
 uv run firmware/next/svg_bridge.py COM9

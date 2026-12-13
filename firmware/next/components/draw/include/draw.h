@@ -1,6 +1,6 @@
 // 絵の道具（robot_draw・robot_slides・robot_doc）。SVG を変換して隣の画面に送り、動きの表があれば、部品の位置を送り続ける。
-//   今の送り先は USB の口。1 行に 1 パケット: {"svg":"<IR のパケットを base64 にしたもの>"}
-//   相手（next/svg_bridge.py）は 1 秒ごとに「svglink <映している絵の番号> <横> <縦>」を送る。大きさは相手の画面の画素の数で、こちらには書かない。番号は SCENE_FULL のパケットの crc32（まだなければ 0）。
+//   送り先は、UART の線で svglink が来ていれば線、なければ USB の口（PC が中継する）。1 行に 1 パケット: {"svg":"<IR のパケットを base64 にしたもの>"}
+//   相手（Guition。中継なら next/svg_bridge.py）は 1 秒ごとに「svglink <映している絵の番号> <横> <縦>」を送る。大きさは相手の画面の画素の数で、こちらには書かない。番号は SCENE_FULL のパケットの crc32（まだなければ 0）。
 //   番号が今の絵と違えば、絵を初めから送り直す（あとからつないだとき、途中で欠けたとき）。3 秒来なければ、つながっていないとみなす。
 //   {"shot":<何文字目から>} と頼むと、画面の写真（JPEG を base64 にした文字）の一部を「svgshot …」の行（drawing.h の picture_take）で返す。0 で撮り直す
 //   動く絵は {"shot":0,"at":[<ms>,<ms>,<ms>,<ms>]} と頼む。相手は、映ってからその時刻の 4 つの絵を半分の大きさにして、左上から順に並べた 1 枚を撮る
@@ -26,6 +26,9 @@ enum DrawShot { SHOT_WAIT, SHOT_OK, SHOT_NONE, SHOT_MOMENTS };   // 待ってい
 DrawShot draw_shot(const char **jpeg, size_t *n);
 // つながっている画面の大きさ。つながっていなければ 0
 void draw_screen(int *w, int *h);
+// 画面と直につなぐ UART を始める。2 Mbps。poll は主のタスクから、くり返し呼ぶ
+void draw_wire_start(int tx, int rx);
+void draw_wire_poll();
 // USB の口の 1 行が、ここの命令なら true: svglink・svgshot・svgtap（上のとおり）/ draw <道具の引数の JSON>・drawshot（手で試す）。主のタスクから呼ぶ
 constexpr size_t kDrawLine = 16 * 1024;   // 1 行の長さの上限
 bool draw_command(const char *line);
