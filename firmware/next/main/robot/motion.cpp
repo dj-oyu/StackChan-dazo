@@ -282,7 +282,7 @@ FaceInput motion_face(const Motion &m) {
     in.shadow = m.shadow;
     in.roll = m.roll * kRad;
     in.blush = m.blush;
-    in.battery = m.battery;
+    in.battery = m.battery, in.charge = m.charge;
     in.mouth = m.mouth;
     if (m.blink_t < kBlinkSec) in.blink = sinf(3.14159265f * m.blink_t / kBlinkSec);
     // 手は 480 行の画面（ESP-Mosaico）だけ。CoreS3 の 240 行では、手の多くが画面の下に切れる

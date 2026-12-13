@@ -162,4 +162,42 @@ void marks_draw(FaceMark mark, float dt, bool hood) {
     }
 }
 
-void marks_reset() { s_mark = MARK_NONE, s_t = s_fade = 0; }
+// ---------- 充電の印（頭の電池の目盛りに重ねる） ----------
+static FaceCharge s_charge;
+static float s_ct, s_cfade;
+
+// 中心 c から全部の角が見える 6 角形を、暗い縁取りと中身で塗る。縁取りの外側は、幅 edge でぼかす
+static void badge(Vec c, const float (*pts)[2], float k, float border, float edge, int mat, float alpha) {
+    static constexpr int kN = 6;
+    int in[kN], mid[kN], out[kN], line[kN];
+    for (int i = 0; i < kN; i++) {
+        const float *p = pts[i], *u = pts[(i + kN - 1) % kN], *v = pts[(i + 1) % kN];
+        float ax = p[0] - u[0], ay = p[1] - u[1], bx = v[0] - p[0], by = v[1] - p[1];
+        const float a = 1 / sqrtf(ax * ax + ay * ay), b = 1 / sqrtf(bx * bx + by * by);
+        const float nx = ay * a + by * b, ny = -ax * a - bx * b, m = fminf(2 / (nx * nx + ny * ny), 1.1f);   // 角の二等分線の向き。とがった角は伸ばしすぎない
+        auto at = [&](float d, float w) { return raster_put({c.x + p[0] * k + nx * m * d, c.y + p[1] * k + ny * m * d, c.z}, w); };
+        in[i] = at(0, alpha), line[i] = at(0, alpha), mid[i] = at(border, alpha), out[i] = at(border + edge, 0);
+    }
+    for (int i = 0; i < kN; i++) {
+        const int j = (i + 1) % kN;
+        raster_tri(line[i], mid[i], mid[j], B_LINE, true), raster_tri(line[i], mid[j], line[j], B_LINE, true);
+        raster_tri(mid[i], out[i], out[j], B_LINE, true), raster_tri(mid[i], out[j], mid[j], B_LINE, true);
+    }
+    const int o = raster_put(c, alpha);
+    for (int i = 0; i < kN; i++) raster_tri(o, in[i], in[(i + 1) % kN], mat, true);
+}
+
+void charge_draw(FaceCharge charge, float dt, float edge) {
+    static constexpr float kBolt[6][2] = {{3, -14}, {1.2f, -2.5f}, {8, -2.5f}, {-3, 14}, {-1.2f, 2.5f}, {-8, 2.5f}};
+    static constexpr float kCheck[6][2] = {{8, -10.5f}, {11.5f, -7}, {-3, 7.5f}, {-11, -0.5f}, {-7.5f, -4}, {-3, 0.5f}};
+    if (charge != s_charge && s_cfade > 0 && s_charge != CHARGE_NONE) s_cfade = fmaxf(0, s_cfade - dt / 0.15f);
+    else if (charge != s_charge) s_charge = charge, s_ct = 0;
+    else s_cfade = fminf(1, s_cfade + dt / 0.25f);
+    s_ct = fmodf(s_ct + dt, 1.6f);
+    if (s_cfade <= 0 || s_charge == CHARGE_NONE) return;
+    const Vec c = {-7, -97, 20};   // 目盛りの真ん中（face3d_data.cpp の v_level1〜4）の、少し手前
+    if (s_charge == CHARGE_ON) badge(c, kBolt, 1 + 0.07f * sinf(s_ct / 1.6f * 2 * kPi), 2, edge, B_BOLT, 255 * s_cfade);   // ゆっくり脈打つ
+    else badge(c, kCheck, 1, 2, edge, B_SHINE, 255 * s_cfade);
+}
+
+void marks_reset() { s_mark = MARK_NONE, s_t = s_fade = 0, s_charge = CHARGE_NONE, s_ct = s_cfade = 0; }

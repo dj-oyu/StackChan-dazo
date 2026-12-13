@@ -91,12 +91,14 @@ static void backlight(int percent) {
 }
 
 // 残量は AXP2101 が電圧と電流から見積もっている。電池がない（0x00 のビット 3）ときの値は当てにならない
-int devices_battery() {
-    uint8_t reg = 0x00, status = 0, percent = 0;
-    if (i2c_master_transmit_receive(s_axp, &reg, 1, &status, 1, 100) != ESP_OK || !(status & 0x08)) return -1;
+bool devices_battery(BatteryState *out) {
+    uint8_t reg = 0x00, st[2] = {}, percent = 0;
+    if (i2c_master_transmit_receive(s_axp, &reg, 1, st, 2, 100) != ESP_OK || !(st[0] & 0x08)) return false;
     reg = 0xA4;
-    if (i2c_master_transmit_receive(s_axp, &reg, 1, &percent, 1, 100) != ESP_OK || percent > 100) return -1;
-    return percent;
+    if (i2c_master_transmit_receive(s_axp, &reg, 1, &percent, 1, 100) != ESP_OK || percent > 100) return false;
+    const bool full = (st[0] & 0x20) && ((st[1] & 7) == 4 || percent == 100);   // 0x00 のビット 5 は USB の電源、0x01 のビット 0〜2 は充電の段（4 が完了）
+    *out = {percent, !full && (st[1] >> 5 & 3) == 1, full};                     // ビット 5〜6 は電池の電流の向き（1 が充電）
+    return true;
 }
 
 // 胴体の PY32: ピン 0 が「VM EN」（サーボの電源）

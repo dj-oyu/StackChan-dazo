@@ -33,6 +33,7 @@ build/render.exe build/out sheet
 build/render.exe build/out morph
 build/render.exe build/out hands
 build/render.exe build/out marks
+build/render.exe build/out charge
 build/render.exe build/out angles
 build/render.exe build/out partial
 build/render.exe . bands
