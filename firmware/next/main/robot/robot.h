@@ -15,6 +15,7 @@ void robot_status(MotionStatus status);   // 声の会話の段を顔に出す�
 void robot_play(int i);             // エージェントに頼まれた動き（motion_name の番号）を 1 回する
 void robot_wear(bool hood);          // 服装（普段の姿か、ハッカーの服）
 void robot_mouth(float level);      // 読み上げの声の大きさ 0..1（黙っている間は 0）。robot_tick の前に毎回入れると、口が開け閉めする
+void robot_battery(float level);    // 電池の残量 0..1。頭の 4 段の目盛りに出す
 bool robot_acting();                // 頼まれた動きの途中か
 // 遠隔操作で首を少し動かす（1 上 2 下 3 左 4 右）。首の持ち主が Remote のときだけ
 void robot_head_nudge(int dir);

@@ -39,6 +39,7 @@ struct Motion {
     float add_roll = 0, add_blush = 0;   // 今の気持ちの動きに重ねる、頭の傾き（度）と頬の赤み
     float blink_t, blink_gap = 4;   // 前のまばたきからの秒数と、次までの秒数
     bool hood;                // ハッカーの服を着る
+    float battery = 1;                // 電池の残量 0..1（頭の目盛りに出す。分からない間は満タン）
     float voice = 0, mouth = 0;       // 今の声の大きさと、口の開き
     float syl_left = 0, syl_len = 1, syl_k = 1;   // 口の開け閉め 1 回分（音節のつもり）の残りと長さと大きさ
     uint32_t rng = 1;                 // 口の音節・待機の間・まばたきを決める乱数（robot がときどきハードの乱数を種にする）

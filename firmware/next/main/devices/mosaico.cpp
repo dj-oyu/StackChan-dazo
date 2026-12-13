@@ -158,6 +158,14 @@ const uint8_t *devices_dict(size_t *bytes) {
     return (const uint8_t *)base;
 }
 
+// ---------- 電池（残量計 BQ27220） ----------
+int devices_battery() {
+    bsp_battery_status_t s = {};
+    constexpr uint16_t kPresent = 1 << 3;   // BatteryStatus の BATTPRES
+    if (bsp_battery_read(&s) != ESP_OK || !(s.status_flags & kPresent) || s.voltage_mv <= 0 || s.state_of_charge > 100) return -1;   // 読めなかった値は 0 になる
+    return s.state_of_charge;
+}
+
 // ---------- ない部品 ----------
 void devices_camera(bool on) { ESP_LOGI(TAG, "camera=%d（カメラはない）", on); }
 size_t devices_camera_jpeg(uint8_t *) { return 0; }
@@ -266,6 +274,7 @@ void devices_init() {
     lcd_init();
     touch_init();
     audio_init();
+    if (bsp_battery_init() != ESP_OK) ESP_LOGW(TAG, "電池の残量計が見つからない");
     // 落ちたときの panic の表示は UART0 にしか出ない（USB の CDC には出ない）ので、前のリセットの理由だけでもここに出す
     static const char *const kReason[] = {"unknown", "poweron", "ext", "sw", "panic", "int_wdt", "task_wdt", "wdt", "deepsleep", "brownout", "sdio", "usb", "jtag", "efuse", "pwr_glitch", "cpu_lockup"};
     const esp_reset_reason_t r = esp_reset_reason();

@@ -45,6 +45,7 @@ void robot_wear(bool hood) {
     s_motion.hood = hood;
 }
 void robot_mouth(float level) { motion_voice(s_motion, level); }
+void robot_battery(float level) { s_motion.battery = level; }
 bool robot_acting() { return motion_acting(s_motion); }
 
 void robot_head_nudge(int dir) {

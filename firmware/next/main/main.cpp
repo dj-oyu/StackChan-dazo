@@ -91,6 +91,22 @@ static void start_log() {
     ESP_LOG_LEVEL(level, LOG_NOTE, "起動した（%s）", why);
 }
 
+#if !CONFIG_SC_BOARD_QEMU
+// 電池の残量を、アバターの頭の目盛りに出す。読めなければ、前の残量のまま
+static void battery_tick() {
+    static int64_t next;
+    static int last = -1;
+    const int64_t now = esp_timer_get_time();
+    if (now < next) return;
+    next = now + 10 * 1000 * 1000;
+    const int percent = devices_battery();
+    if (percent < 0 || percent == last) return;
+    ESP_LOGI("main", "battery=%d", percent);
+    last = percent;
+    robot_battery(percent / 100.0f);
+}
+#endif
+
 // つながった・切れた・メモリが足りないことを、要点に残す
 static void note_tick(const sc_world_t *w) {
     static bool wifi, internet, tailnet;
@@ -398,6 +414,7 @@ static void console_line(char *line) {
     }
     if (strncmp(line, "muprio ", 7) == 0) { vTaskPrioritySet(xTaskGetHandle("mu"), atoi(line + 7)); printf("{\"muprio\":%d}\n", (int)uxTaskPriorityGet(xTaskGetHandle("mu"))); return; }   // 描く優先度を試す
     if (strncmp(line, "muswap", 6) == 0) { if (line[6]) g_mu_swap = atoi(line + 7); printf("{\"muswap\":%d}\n", g_mu_swap); return; }   // 液晶へ送る前のバイトの入れ替え（mu_debug.h）
+    if (strcmp(line, "battery") == 0) { printf("{\"battery\":%d}\n", devices_battery()), fflush(stdout); return; }   // 電池の残量（-1 は分からない）
     if (strcmp(line, "reboot") == 0) esp_restart();   // provision.ps1 が設定を書いたあと（esptool の reset では、ESP-Mosaico はダウンロードモードに入ったまま）
 #if defined(__XTENSA__)   // PIE は ESP32-S3 だけ（ESP-Mosaico の ESP32-S31 は RISC-V）
     if (strncmp(line, "rain", 4) == 0) { extern int g_rain_test; g_rain_test = atoi(line + 4); printf("{\"rain\":%d}\n", g_rain_test); return; }   // 試験用: 考え中の文字の雨（0 消す・1 地の文・2 コード入り）
@@ -528,6 +545,7 @@ extern "C" void app_main(void) {
         note_tick(w);
 #if !CONFIG_SC_BOARD_QEMU   // QEMU のテストはトレースどおりのイベントだけを流すので、時間で起きることは止めておく
         sentry_tick(w);
+        battery_tick();
         bool tailnet = net_tailnet_up();   // 通知の取りこぼしがないよう、状態どうしを見比べる
         if (w->internet && tailnet != w->tailnet) {
             sc_event_t t = {};

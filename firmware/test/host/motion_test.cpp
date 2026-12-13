@@ -357,6 +357,14 @@ int main() {
         motion_status(m, STATUS_NONE);    // 会話が終われば、今までどおり
         CHECK(m.clip == MOTION_STILL);
     }
+    // 電池の残量は、入れた値がそのまま頭の目盛りに届く。入れる前は満タン
+    {
+        Motion m = {};
+        CHECK(motion_face(m).battery == 1);
+        m.battery = 0.4f;
+        motion_step(m, 0.02f);
+        CHECK(motion_face(m).battery == 0.4f);
+    }
     printf("motion: %s\n", s_bad ? "NG" : "ok");
     return s_bad != 0;
 }
