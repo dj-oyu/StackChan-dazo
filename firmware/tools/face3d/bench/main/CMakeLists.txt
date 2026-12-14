@@ -1,5 +1,5 @@
 set(c "${CMAKE_CURRENT_LIST_DIR}/../../../../next/components/face3d")
-idf_component_register(SRCS "probe.cpp" "${c}/face3d.cpp" "${c}/face3d_data.cpp" "${c}/hands.cpp" "${c}/marks.cpp" "${c}/raster.cpp" INCLUDE_DIRS "${c}/include" "${c}")
+idf_component_register(SRCS "probe.cpp" "${c}/face3d.cpp" "${c}/face3d_data.cpp" "${c}/hands.cpp" "${c}/marks.cpp" "${c}/raster.cpp" INCLUDE_DIRS "${c}/include" "${c}" "${c}/../lipsync/include")
 target_compile_options(${COMPONENT_LIB} PRIVATE -O3 -Wno-missing-braces -Wno-missing-field-initializers)
 if(IDF_TARGET STREQUAL "esp32s31")
 target_compile_definitions(${COMPONENT_LIB} PUBLIC FACE3D_W=480 FACE3D_H=480 FACE3D_CX=240 FACE3D_CY=246 FACE3D_SCALE=1.6f)

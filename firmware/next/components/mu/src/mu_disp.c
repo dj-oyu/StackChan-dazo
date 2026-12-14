@@ -246,6 +246,9 @@ static void strip_copy(int k, int w, int h, uint16_t *dst, int dx, int dy)
 // esp_lcd_panel_draw_bitmap; one strip is drawn while the other is sent.
 
 static bool s_gram;
+static int s_watch = -1;  // mu_watch_row
+void mu_watch_row(int y) { s_watch = y; }
+
 static esp_lcd_panel_io_handle_t s_io;
 static bool s_swap;
 static int s_align = 1;
@@ -397,6 +400,7 @@ static void gram_frame(const mu_area_t *areas, int n, void (*render)(const mu_dc
                 if (s_io) __atomic_fetch_sub(&s_inflight, 1, __ATOMIC_RELAXED);
                 if (errors++ < 5) ESP_LOGW(TAG, "draw_bitmap %d,%d %dx%d: %s", a.x1, y, w, h, esp_err_to_name(err));
             }
+            if (s_watch >= y && s_watch < y + h) st->watched = esp_timer_get_time();
         }
     }
     s_frames++;
@@ -545,6 +549,7 @@ void mu_disp_frame(const mu_area_t *areas, int n, void (*render)(const mu_dc_t *
         const mu_area_t *a = &todo[i];
         int w = mu_w(a), rows = s_strip_px / w;
         px += (uint32_t)w * mu_h(a);
+        if (s_watch >= a->y1 && s_watch <= a->y2) st->watched = 1;  // the time is known when it is shown
         for (int y = a->y1; y <= a->y2; y += rows) {
             int h = a->y2 - y + 1 < rows ? a->y2 - y + 1 : rows;
             strip_wait(k);
@@ -575,6 +580,7 @@ void mu_disp_frame(const mu_area_t *areas, int n, void (*render)(const mu_dc_t *
     st->copy_us = (uint32_t)(t1 - t0);
     st->render_us = (uint32_t)render_us;
     st->wait_us = (uint32_t)(esp_timer_get_time() - t2);
+    if (st->watched) st->watched = esp_timer_get_time();
     st->px = px;
     st->areas = n;
 }

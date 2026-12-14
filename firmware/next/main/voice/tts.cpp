@@ -50,6 +50,7 @@ static constexpr uint32_t kRing = 1u << 19;   // 約 24 秒
 static int16_t *s_ring;
 EXT_RAM_BSS_ATTR static uint8_t s_level[kRing / SAAN_HOP];     // 256 サンプルごとの声の大きさ（口の開き具合）
 EXT_RAM_BSS_ATTR static LipFrame s_lips[kRing / SAAN_HOP];     // 同じ刻みの口（形は音素、開きは声の大きさ）
+static LipTape s_tape = {s_lips, kRing / SAAN_HOP, SAAN_HOP, SAAN_SR};
 static constexpr int kTrack = 2048;           // 1 文の口の並びの上限（約 24 秒。350 ids で 10 秒ほど）
 EXT_RAM_BSS_ATTR static LipFrame s_track[kTrack];   // 合成中の文の口の並び
 static int s_track_n;                         // その長さ（長すぎて作れなければ 0。声の大きさと乱数で動かす）
@@ -128,12 +129,7 @@ static void store(const float *x, int n, int frame) {   // frame は、文の何
         const uint32_t at = (s_head + i) / SAAN_HOP % (kRing / SAAN_HOP);
         s_level[at] = (uint8_t)(lv > 1 ? 255 : lv * 255);
         const int k = frame + i / SAAN_HOP;
-        static float peak = 0.2f;
-        peak = lips_peak(peak, lv, (float)SAAN_HOP / SAAN_SR);
-        FaceMouth m = k < s_track_n ? lips_unpack(s_track[k]) : FaceMouth{};
-        lips_loud(m, lv / peak);
-        if (k < s_track_n) s_lips[at] = lips_pack(m);
-        else s_lips[at].v[0] = -1;   // 形が分からない
+        lip_tape_put(s_tape, s_head + i, k < s_track_n ? &s_track[k] : nullptr, lv);
     }
     for (int i = 0; i < n; i++) {
         float v = x[i] * 32767.0f;
@@ -222,20 +218,7 @@ bool voice_lips(float lead, float until, FaceMouth *m) {
     portEXIT_CRITICAL(&s_mux);
     const int64_t pos = (esp_timer_get_time() - from_at) * SAAN_SR / 1000000;   // 鳴り始めてからのサンプル数
     if (pos >= (int32_t)(ready - from)) return false;   // 鳴り終わった
-    const FaceMouth now = *m;
-    float best = -1;
-    const int64_t end = pos + (int64_t)(until * SAAN_SR);
-    for (int64_t at = pos + (int64_t)(lead * SAAN_SR); best < 0 || at < end; at += SAAN_HOP) {
-        FaceMouth f = {};   // 最後の音の先は、表情の口
-        if (at < (int32_t)(ready - from)) {
-            const uint32_t i = (from + (uint32_t)(at > 0 ? at : 0)) / SAAN_HOP % (kRing / SAAN_HOP);
-            if (s_lips[i].v[0] < 0) return false;
-            f = lips_unpack(s_lips[i]);
-        }
-        const float d = lips_distance(f, now);
-        if (d > best) best = d, *m = f;
-    }
-    return true;
+    return lip_tape_pick(s_tape, from, pos + (int64_t)(lead * SAAN_SR), pos + (int64_t)(until * SAAN_SR), (int32_t)(ready - from), m);
 }
 
 // 1 文の読み（カタカナ）を、外の文字の液晶に流す。辞書の「読み」の列（9 列目）を並べ、読みのない語は表層のまま。
@@ -288,7 +271,7 @@ static bool speak_piece(const char *s, size_t n) {
         ESP_LOGE(TAG, "合成を始められない: %.*s", (int)n, s);
         return true;
     }
-    s_track_n = lips_track(s_ids, st.d_hat, n_ids, s_track, kTrack);   // 音と同じ刻みの口の並び（長さは合成が決めたもの）
+    s_track_n = lips_track(kSanoTtsPhones, s_ids, st.d_hat, n_ids, s_track, kTrack);   // 音と同じ刻みの口の並び（長さは合成が決めたもの）
     const float *x = nullptr;
     int32_t got = 0;
     int frames = 0;

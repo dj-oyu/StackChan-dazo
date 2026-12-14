@@ -22,6 +22,7 @@
 #include "esp_timer.h"
 #include "face3d.h"
 #include "jscan_cls.h"
+#include "lip_aim.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "mode.h"
@@ -170,14 +171,9 @@ static constexpr int64_t kFaceUs = 100 * 1000;   // 顔は 10 fps まで。実�
 static int s_talk_fps = 30;       // 声が鳴っている間の口（日本語の 1 拍は 100〜150 ms なので、10 fps では追えない）
 static int s_body_fps = 10;       // そのうち、画面を全部描き直すこま。残りは口の行だけ
 static int64_t s_next_mouth;
-static constexpr int kSoundUs = 7000;   // 音が、読み上げの時計（voice_lips）より遅れて出る分。I2S の DMA が送り終えた時刻で測った
 static bool s_use_lips = true;    // 読み上げの口を、音素に合わせるか（false なら Realtime と同じ乱数）
 static int64_t s_talk_until;      // 声が鳴り終わって、少しの間まで
-static float s_lead = 0.04f;      // 読み上げの口を、音よりこれだけ先に動かす（秒）。人の口も声より先に動き、遅れて見えるほうが目立つ（実機で 0・40・80 ms を見比べて決めた）
-// 口の形を決めてから液晶に出し終えるまでの時間（ならしたもの。[0] 口だけの 1 枚、[1] 全部の 1 枚）。この分だけ先の音の形にする
-static int64_t s_posed_at, s_lag_us[2] = {20000, 40000}, s_hold_us = 35000;   // s_hold_us は、1 枚の口が見えている長さ
-static float s_aimed;             // 今の 1 枚の、先取りした秒数
-static bool s_full;               // 今の 1 枚は、全部か、口だけか
+static LipAim s_aim = {.sound_us = 7000};   // 口と画面の時刻合わせ。音は、読み上げの時計（voice_lips）より 7 ms 遅れて出る（I2S の DMA が送り終えた時刻で測った）
 static mu_obj_t *s_screen;        // 液晶いっぱい。描き直すときはいつも全部なので、mu の帯はいつも液晶の幅
 static int64_t s_update_us;       // 顔の頂点の計算にかかった時間（100 枚分）
 
@@ -195,27 +191,6 @@ static void draw_screen(mu_obj_t *, const mu_dc_t *dc, const mu_area_t *) {
     }
 }
 
-// 1 枚が液晶に出た。口の遅れを覚え、声が鳴り終わったら、その間の速さと、口と音のずれ（前の 1 枚が見えていた間の真ん中で比べる。正なら口が遅い）をログに出す
-static void talk_drawn() {
-    static int64_t from, last, gap, meant;
-    static float off, worst;
-    static int n;
-    const int64_t took = esp_timer_get_time() - s_posed_at, now = s_posed_at + (s_full ? took * 7 / 10 : took);   // 上から順に出るので、全部の 1 枚では、口は途中（7 割のあたり）で見える
-    s_lag_us[s_full] += (now - s_posed_at - s_lag_us[s_full]) / 8;
-    if (now < s_talk_until) {
-        if (!n++) from = now, gap = 0, off = worst = 0;
-        else {
-            const float err = ((last + now) / 2 - meant) * 1e-3f;
-            gap = std::max(gap, now - last), off += err, worst = fmaxf(worst, fabsf(err));
-            s_hold_us += (now - last - s_hold_us) / 8;
-        }
-        last = now, meant = s_posed_at + (int64_t)(s_aimed * 1e6f) + kSoundUs;
-    } else if (n) {
-        if (n > 10) ESP_LOGI("main", "talk: 口 %.1f fps（いちばん空いたところ %d ms）、音より平均 %+.0f ms（最大 %.0f ms）", (n - 1) * 1e6f / (last - from), (int)(gap / 1000), off / (n - 1), worst);
-        n = 0;
-    }
-}
-
 // mu が 1 枚描き終えるたびに（mu のタスクで、鍵を持って）呼ぶ
 static void drawn(const mu_frame_stats_t *f, void *) {
     static int64_t busy, render, px;
@@ -225,7 +200,10 @@ static void drawn(const mu_frame_stats_t *f, void *) {
         return;
     }
     busy += f->total_us, render += f->render_us, px += f->px;
-    talk_drawn();
+    LipReport r;
+    if (f->watched && lip_seen(s_aim, f->watched, f->watched < s_talk_until, &r))
+        ESP_LOGI("main", "talk: 口 %.1f fps（いちばん空いたところ %d ms）、音より平均 %+.0f ms（最大 %.0f ms）。口が見えるまで %d ms、全部描く 1 枚では %d ms", r.fps, r.gap_ms,
+                 r.off_ms, r.worst_ms, (int)(s_aim.lag_us[0] / 1000), (int)(s_aim.lag_us[1] / 1000));
     if (++frames < 100) return;
     ESP_LOGI("main", "face: 1 枚 %d us（描く %d us、送り待ち %d us、画面の %d%%。ほかに頂点の計算 %d us）", (int)(busy / frames),
              (int)(render / frames), (int)((busy - render) / frames), (int)(px * 100 / frames / (kPanelW * kPanelH)), (int)(s_update_us / frames));
@@ -239,6 +217,7 @@ static void screen_init() {
     s_screen->flags |= MU_OPAQUE;
     mu_screen_load(scr);
     mu_add_frame_hook(drawn, nullptr);
+    mu_watch_row(kPanelH * 7 / 10);   // 口のあたり。口だけを描いた後は、その口の行
 }
 
 static void show() {
@@ -250,12 +229,10 @@ static void show() {
 }
 
 // これから描く 1 枚の口を、それが見えている間に鳴る音の形にする
-static void aim_mouth(bool full) {
+static void aim_mouth(int64_t now, bool full) {
     static FaceMouth shown;
-    s_full = full;
-    const float from = (s_lag_us[full] - kSoundUs) * 1e-6f + s_lead, hold = s_hold_us * 1e-6f;
-    s_aimed = from + hold / 2;
-    if (s_use_lips && voice_lips(from, from + hold, &shown)) robot_mouth(shown);
+    const LipWindow w = lip_aim(s_aim, now, full);
+    if (s_use_lips && voice_lips(w.from, w.until, &shown)) robot_mouth(shown);
 }
 
 // 描く時刻なら、mu に 1 枚描かせる。2D の画面は、たまったイベントを全部受けてから 1 回だけ描く
@@ -266,9 +243,9 @@ static void draw_tick() {
     if (s_face_on && !s_dirty && t < s_next_draw && t < s_talk_until && t >= s_next_mouth) {   // 間のこま: 口だけ
         int y0, y1;
         s_next_mouth = std::max(s_next_mouth + 1000000 / s_talk_fps, t);
-        s_posed_at = t;
-        aim_mouth(false);
+        aim_mouth(t, false);
         robot_face_mouth(&y0, &y1);
+        mu_watch_row(y1 - 1);   // 口のいちばん下が液晶に出たら、見えた
         s_update_us += esp_timer_get_time() - t;
         const mu_area_t rows = {0, (int16_t)y0, kPanelW - 1, (int16_t)(y1 - 1)};
         if (y1 > y0) mu_obj_invalidate_area(&rows);
@@ -281,12 +258,11 @@ static void draw_tick() {
     const int64_t every = t < s_talk_until ? 1000000 / s_body_fps : kFaceUs;
     s_next_mouth = t + 1000000 / s_talk_fps;
     s_next_draw = s_next_draw + every > t ? s_next_draw + every : t + every;
-    s_posed_at = t;
     float dt = (float)(t - last) * 1e-6f, at;   // at: 字幕の文のどこまで声が来たか
     last = t;
     EXT_RAM_BSS_ATTR static char cap[512];   // 読み上げている文（字幕。喋っていなければ空）
     const bool flow = (voice_caption(cap, sizeof cap, &at), ui_set_caption(cap, at, t));   // 字幕が流れている（流れ切った次の 1 枚も）
-    aim_mouth(true);
+    aim_mouth(t, true);
     robot_face_update(dt < 0.2f ? dt : 0.2f);   // しばらく止まっていたときは、続きからゆっくり動かす
     s_update_us += esp_timer_get_time() - t;
     int y0, y1;   // 待機で画面の表示が変わらなければ、顔の変わった行だけ描き直す（字幕は流れるので全部）
@@ -491,9 +467,9 @@ static void console_line(char *line) {
         return;
     }
     if (strncmp(line, "lips ", 5) == 0) {   // 口パクを試す: lips <1 音素 / 0 乱数> <口の fps> <音より先に動かす ms> <全体の fps>
-        int on = 1, lead = (int)lroundf(s_lead * 1000);
+        int on = 1, lead = (int)lroundf(s_aim.lead * 1000);
         sscanf(line + 5, "%d %d %d %d", &on, &s_talk_fps, &lead, &s_body_fps);
-        s_use_lips = on, s_lead = lead * 1e-3f, s_talk_fps = std::max(s_talk_fps, 1), s_body_fps = std::max(s_body_fps, 1);
+        s_use_lips = on, s_aim.lead = lead * 1e-3f, s_talk_fps = std::max(s_talk_fps, 1), s_body_fps = std::max(s_body_fps, 1);
         printf("{\"lips\":%d,\"fps\":%d,\"lead\":%d,\"body\":%d}\n", on, s_talk_fps, lead, s_body_fps), fflush(stdout);
         return;
     }

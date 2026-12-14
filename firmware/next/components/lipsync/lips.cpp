@@ -14,39 +14,24 @@ FaceMouth lips_unpack(const LipFrame &f) {
 }
 
 // ---------- 読み上げ: 音素の並びから ----------
-// 音素ごとの口。子音は、次の母音の口から shape へ mix だけ寄せる。口の開け閉めは、ほとんど声の大きさ（lips_loud）がするので、
-// 子音の形は控えめでよい（強く寄せると、声が出ているのに口が閉じて見える時間が長くなる）。唇を合わせる音だけは閉じきる
-struct Phone { uint8_t shape; float mix; };
-static constexpr int kFirst = 10, kPhones = 57;   // 10 より前は、区切り（0）と文の初め・終わり・アクセントの印
-static constexpr Phone kPhone[kPhones - kFirst] = {
-    {MOUTH_A, 1}, {MOUTH_I, 1}, {MOUTH_U, 1}, {MOUTH_E, 1}, {MOUTH_O, 1},                             // a i u e o
-    {MOUTH_A, 0.5f}, {MOUTH_I, 0.5f}, {MOUTH_U, 0.5f}, {MOUTH_E, 0.5f}, {MOUTH_O, 0.5f},              // 声にならない母音（です の u など）
-    {MOUTH_M, 1}, {MOUTH_N, 0.8f}, {MOUTH_N, 0.8f}, {MOUTH_N, 0.8f}, {MOUTH_N, 0.7f},                 // ん（ま行の前は唇を合わせる）、っ
-    {MOUTH_N, 0.3f}, {MOUTH_I, 0.4f}, {MOUTH_W, 0.4f}, {MOUTH_N, 0.3f}, {MOUTH_I, 0.4f}, {MOUTH_W, 0.4f},   // k ky kw g gy gw
-    {MOUTH_R, 0.5f}, {MOUTH_R, 0.5f}, {MOUTH_R, 0.5f}, {MOUTH_R, 0.5f},                               // t ty d dy
-    {MOUTH_M, 1}, {MOUTH_M, 1}, {MOUTH_M, 1}, {MOUTH_M, 1},                                           // p py b by
-    {MOUTH_S, 0.5f}, {MOUTH_S, 0.5f}, {MOUTH_S, 0.5f}, {MOUTH_S, 0.5f}, {MOUTH_S, 0.5f}, {MOUTH_S, 0.5f},   // ch ts s sh z j
-    {MOUTH_W, 0.5f}, {MOUTH_N, 0.2f}, {MOUTH_I, 0.4f}, {MOUTH_W, 0.5f},                               // f h hy v
-    {MOUTH_R, 0.5f}, {MOUTH_R, 0.5f}, {MOUTH_M, 1}, {MOUTH_M, 1}, {MOUTH_R, 0.45f}, {MOUTH_R, 0.45f},   // n ny m my r ry
-    {MOUTH_W, 0.6f}, {MOUTH_I, 0.4f},                                                                 // w y
-};
-static constexpr int kVowels = kFirst + 10;
+static bool sounds(const LipPhones &set, int32_t id) { return id >= set.first && id < set.first + set.count; }
 
-static FaceMouth phone_mouth(const int32_t *ids, int n, int i) {
-    const Phone &p = kPhone[ids[i] - kFirst];
-    if (ids[i] < kFirst + 5) return kMouths[p.shape];
-    if (ids[i] < kVowels) return mouth_mix(kMouths[MOUTH_N], kMouths[p.shape], p.mix);
+static FaceMouth phone_mouth(const LipPhones &set, const int32_t *ids, int n, int i) {
+    const int k = ids[i] - set.first, vowels = set.vowels + set.weak;
+    const LipPhone &p = set.phone[k];
+    if (k < set.vowels) return kMouths[p.shape];
+    if (k < vowels) return mouth_mix(kMouths[MOUTH_N], kMouths[p.shape], p.mix);
     int next = MOUTH_N;   // 次の母音（なければ閉じる）
     for (int j = i + 1; j < n && j < i + 8; j++)
-        if (ids[j] >= kFirst && ids[j] < kVowels) { next = kPhone[ids[j] - kFirst].shape; break; }
+        if (ids[j] >= set.first && ids[j] < set.first + vowels) { next = set.phone[ids[j] - set.first].shape; break; }
     return mouth_mix(kMouths[next], kMouths[p.shape], p.mix);
 }
 
-int lips_track(const int32_t *ids, const int32_t *frames, int n, LipFrame *out, int cap) {
+int lips_track(const LipPhones &set, const int32_t *ids, const int32_t *frames, int n, LipFrame *out, int cap) {
     int total = 0;
     for (int i = 0; i < n; i++) total += frames[i];
     if (total > cap) return 0;
-    // 音素と音素の間の区切り（とアクセントの印）は、次の音の始まり。実際の音の切れ目は、音素の番号が始まるより平均 35 ms 早く、
+    // 音素と音素の間の区切り（とアクセントの印）は、次の音の始まり。sanoTTS の実際の音の切れ目は、音素の番号が始まるより平均 35 ms 早く、
     // 区切りの頭から半ばにあった。長い区切りは、間（ま）か文の初め・終わりなので、口を表情に戻し、次の音の kLead だけ前から作り始める
     static constexpr int kLead = 4, kHold = 3;
     const LipFrame rest = lips_pack(kMouths[MOUTH_REST]);
@@ -54,8 +39,8 @@ int lips_track(const int32_t *ids, const int32_t *frames, int n, LipFrame *out, 
     int at = 0;
     for (int i = 0; i < n;) {
         int gap = 0, j = i;
-        while (j < n && (ids[j] < kFirst || ids[j] >= kPhones)) gap += frames[j++];
-        const LipFrame next = j < n ? lips_pack(phone_mouth(ids, n, j)) : rest;
+        while (j < n && !sounds(set, ids[j])) gap += frames[j++];
+        const LipFrame next = j < n ? lips_pack(phone_mouth(set, ids, n, j)) : rest;
         const bool pause = gap > kLead + kHold + 3 || i == 0 || j == n;
         for (int f = 0; f < gap; f++) out[at++] = !pause ? (f < gap / 2 ? now : next) : f >= gap - kLead ? next : f < kHold ? now : rest;
         if (j < n) for (int f = 0; f < frames[j]; f++) out[at++] = next;
@@ -85,7 +70,33 @@ float lips_distance(const FaceMouth &a, const FaceMouth &b) {
     return sqrtf(o * o + w * w + r * r + t * t + g * g);
 }
 
-// ---------- Realtime: 声の大きさと乱数から ----------
+// ---------- 鳴る音と同じ刻みの、口の記録 ----------
+void lip_tape_put(LipTape &t, uint32_t at, const LipFrame *shape, float level) {
+    t.peak = lips_peak(t.peak, level, (float)t.hop / t.rate);
+    LipFrame &f = t.ring[at / t.hop % t.frames];
+    if (!shape) { f.v[0] = -1; return; }   // 開きは負にならないので、形が分からない印に使う
+    FaceMouth m = lips_unpack(*shape);
+    lips_loud(m, level / t.peak);
+    f = lips_pack(m);
+}
+
+bool lip_tape_pick(const LipTape &t, uint32_t start, int64_t from, int64_t until, int64_t end, FaceMouth *m) {
+    const FaceMouth now = *m;
+    float best = -1;
+    for (int64_t at = from; best < 0 || at < until; at += t.hop) {
+        FaceMouth f = {};   // 最後の音の先は、表情の口
+        if (at < end) {
+            const LipFrame &tape = t.ring[(start + (uint32_t)(at > 0 ? at : 0)) / t.hop % t.frames];
+            if (tape.v[0] < 0) return false;
+            f = lips_unpack(tape);
+        }
+        const float d = lips_distance(f, now);
+        if (d > best) best = d, *m = f;
+    }
+    return true;
+}
+
+// ---------- 音素が分からない声: 声の大きさと乱数から ----------
 static float rnd(Babble &b) {
     b.rng = b.rng * 1664525u + 1013904223u;
     return (float)(b.rng >> 8) / 16777216.0f;
