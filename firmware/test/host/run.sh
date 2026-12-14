@@ -147,6 +147,12 @@ pids+=("$!:ml_filter")
  zig c++ -std=c++17 -O1 -g -Wall -Wextra -Werror -I"$agent/main" -I"$core/include" "$agent/main/apps/touch.cpp" "$here/touch_test.cpp" "$out/t_core.o" "$out/t_kbd.o" -o "$out/touch_test.exe" && "$out/touch_test.exe") >"$log/touch.txt" 2>&1 &
 pids+=("$!:touch")
 
+# 顔の上に重ねる物（入力欄・吹き出し）が変わったら、画面の全部を描き直すか。描く側は、描いた物の並びを覚えるだけの代わり
+(for c in sc_core kbd; do zig cc -std=c11 -O1 -I"$core/include" -c "$core/$c.c" -o "$out/u_$c.o" || exit 1; done &&
+ zig c++ -std=c++17 -O1 -g -Wall -Wextra -Werror -D'strlcpy(d,s,n)=snprintf(d,n,"%s",s)' -I"$here/shim" -I"$agent/zclaw/test/host" -I"$agent/main" -I"$core/include" \
+   "$agent/main/apps/ui.cpp" "$here/ui_test.cpp" "$out/u_sc_core.o" "$out/u_kbd.o" -o "$out/ui_test.exe" && "$out/ui_test.exe") >"$log/ui.txt" 2>&1 &
+pids+=("$!:ui")
+
 # 文字起こしの前後（log-Mel・話し終わりの検出・CTC の読み出し）。モデル（esp-dl）は実機だけ
 (zig c++ -std=c++17 -O1 -g -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-trap=undefined -I"$agent/main" "$agent/main/voice/listen.cpp" "$here/listen_test.cpp" -o "$out/listen_test.exe" && "$out/listen_test.exe") >"$log/listen.txt" 2>&1 &
 pids+=("$!:listen")
