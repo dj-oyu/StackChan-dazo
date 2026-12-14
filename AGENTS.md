@@ -1,7 +1,7 @@
 # AGENTS.md — StackChan（firmware/agent）
 
 本体だけで動くエージェントの StackChan。将来は電子工作のお供にする（隣の画面に図や動く絵を出して説明する）。
-今開発しているのは `firmware/agent/`（CoreS3 と ESP-Mosaico）。`firmware/main/` と `xiaozhi-esp32/` は旧ファーム、`app/` `server/` `remote/` `hardware/` は元の M5Stack のもの。
+今開発しているのは `firmware/agent/`（CoreS3 と ESP-Mosaico）。旧ファーム（xiaozhi 版）はタグ `old-firmware` にある。`app/` `server/` `remote/` `hardware/` は元の M5Stack のもの。
 
 ## 1. 公理
 1. **状態の正本は仕様。** 状態と遷移は `firmware/spec/stackchan.qnt` にだけ書き、C（`components/sc_core`）はそれを写す。棄却: 各画面・各機能が自分で状態を持つ（停止と開始の競合が見えなくなるため）。

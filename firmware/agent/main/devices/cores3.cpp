@@ -1,5 +1,5 @@
-// 実機: M5Stack CoreS3 + StackChan の胴体。ピン・番地・レジスターは元のファーム（main/hal/board/stackchan.cc、
-// main/hal/hal_servo.cpp、main/hal/hal_io_expander.cpp、stackchan_camera.cc）と同じ。
+// 実機: M5Stack CoreS3 + StackChan の胴体。ピン・番地・レジスターは元のファーム（タグ old-firmware の
+// firmware/main/hal/ の hal_servo.cpp・hal_io_expander.cpp、board/ の stackchan.cc・stackchan_camera.cc）と同じ。
 //   I2C(1) SDA=12 SCL=11: AXP2101 0x34（電源・バックライト）/ AW9523 0x58（液晶・アンプのリセット）/ FT6336 0x38（タッチ）/
 //                         GC0308（カメラ。esp_video が使う）/ 胴体の PY32 0x6F（サーボの電源）
 //   液晶 ILI9342: SPI3 MOSI=37 SCLK=36 CS=3 DC=35、40 MHz / サーボ: UART1 TX=6 RX=7、1 Mbps

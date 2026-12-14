@@ -41,14 +41,8 @@
 build/
 cmake-build-*/
 components/*
-!components/esp-now/
-!components/esp-now/**
 !components/jp_font/
 !components/jp_font/**
-# UHD person-detection component (ported esp-dl model + glue) — must be committed or the
-# person-tracking build breaks on a fresh clone.
-!components/uhd_detect/
-!components/uhd_detect/**
 # 今のファーム（agent/）の中心部。仕様 spec/stackchan.qnt を写したもの
 !components/sc_core/
 !components/sc_core/**
@@ -79,9 +73,6 @@ obj/
 
 sdkconfig
 sdkconfig.old
-
-!xiaozhi-esp32/
-!xiaozhi-esp32/**
 
 # zclaw（fetch_repos.py が取ってくる）
 agent/zclaw/

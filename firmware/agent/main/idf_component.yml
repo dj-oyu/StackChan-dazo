@@ -7,7 +7,6 @@ dependencies:
     rules:
       - if: "target == esp32s3"
   # 実機（CoreS3）: 液晶 ILI9342、カメラ GC0308（esp_video の DVP）、JPEG（S3 には JPEG の回路がないのでソフトで）。
-  # 版は元のファーム（firmware/dependencies.lock）と同じにそろえる
   espressif/esp_lcd_ili9341:   # 1.2.0 は ESP-IDF v6 の rgb_endian の変更で通らない
     version: ">=2.0"
     rules:

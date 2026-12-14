@@ -4,7 +4,7 @@
 
 > **今の形は §15 と §16（実装済み）。** それより前の節は経緯で、git の履歴にある。
 > 状態遷移の正は Quint の仕様 [`firmware/spec/`](../spec/README.md)（`stackchan.qnt`）。C の中心部 `components/sc_core` はこれを写したもの。
-> 使い方とビルドは [agent/README.md](../agent/README.md)。旧ファーム（xiaozhi 版）は [current-state-and-structure.md](current-state-and-structure.md)。
+> 使い方とビルドは [agent/README.md](../agent/README.md)。旧ファーム（xiaozhi 版）はタグ `old-firmware` にある。
 
 ---
 
