@@ -11,11 +11,11 @@
 #include "esp_crt_bundle.h"
 #include "esp_http_client.h"
 #include "esp_log.h"
+#include "esp_netif.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
-#include "net/net.h"
 #include "nvs.h"
 #include "voice/cloud_stt.h"
 
@@ -36,9 +36,15 @@ static void load() {
     ESP_LOGI(TAG, "クラウドの文字起こし: %s", s_key[0] && s_url[0] ? "使う" : !s_key[0] ? "鍵がないので使わない" : "送り先がないので使わない");
 }
 
+static bool has_ip() {
+    esp_netif_t *sta = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
+    esp_netif_ip_info_t ip;
+    return sta && esp_netif_get_ip_info(sta, &ip) == ESP_OK && ip.ip.addr != 0;
+}
+
 bool cloud_stt_ready() {
     load();
-    return s_key[0] && s_url[0] && net_url()[0];   // 鍵と送り先があり、IP が取れている
+    return s_key[0] && s_url[0] && has_ip();   // 鍵と送り先があり、IP が取れている
 }
 
 // JSON の "key":"..." を out に写す（\" \\ \n \uXXXX を戻す）。見つからなければ false

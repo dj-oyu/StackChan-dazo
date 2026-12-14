@@ -23,7 +23,8 @@ void devices_init() {
 
 void devices_display(bool on) { ESP_LOGI(TAG, "display=%d", on); }
 void devices_camera(bool on) { ESP_LOGI(TAG, "camera=%d", on); }
-// QEMU にはカメラ・サーボ・タッチがない
+// QEMU にはカメラ・サーボ・タッチ・電池がない
+bool devices_battery(BatteryState *) { return false; }
 size_t devices_camera_jpeg(uint8_t *) { return 0; }
 bool devices_camera_gray(uint8_t *) { return false; }
 void devices_servo(int, int, int) {}
