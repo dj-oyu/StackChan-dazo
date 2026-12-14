@@ -78,7 +78,7 @@ zc="$agent/components/zclaw"
 (zig cc -O1 -I"$cjson" -c "$cjson/cJSON.c" -o "$out/t_cjson.o" &&
  for c in jscan jscan_cls; do zig cc -std=c11 -O1 -I"$jscan/include" -c "$jscan/$c.c" -o "$out/t_$c.o" || exit 1; done &&
  zig cc -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-trap=undefined -I"$jscan/include" -c "$zc/tg_json.c" -o "$out/tg_json.o" &&
- zig c++ -std=c++17 -O1 -g -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-trap=undefined -I"$zc" -I"$cjson" -I"$jscan/include" \
+ zig c++ -std=c++17 -O1 -g -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-trap=undefined -I"$cjson" -I"$zc" -I"$jscan/include" \
    "$here/tg_test.cpp" "$out/tg_json.o" "$out/t_cjson.o" "$out/t_jscan.o" "$out/t_jscan_cls.o" -o "$out/tg_test.exe" && "$out/tg_test.exe") >"$log/tg.txt" 2>&1 &
 pids+=("$!:tg")
 
