@@ -49,7 +49,7 @@ bash firmware/test/host/run.sh
 計画にあって、まだ本体につないでいないものは次のとおりです。仕様とテストには入っています。
 
 - 定期実行（`cronFire`・`CronSet`・`ntpSync` のあとの発火）、写真（`Photo`）
-- 人の追跡（`personFound` / `personLost`）、ビート（`beatOn` / `beatOff`）
+- 人の追跡（`personFound` / `personLost`）、ビート（`beatOn` / `beatOff`）。旧ファームの実装と測定は、タグ `old-firmware` の `firmware/components/uhd_detect`、`firmware/docs/person-tracking-perf.md`、`firmware/docs/music-beat-reactive.md` にある
 - ウェイクワード（WakeNet。今の `wake` は顔のタップだけ）、無操作で画面を消す（`sleep`）
 
 ## どこを読めばよいか
