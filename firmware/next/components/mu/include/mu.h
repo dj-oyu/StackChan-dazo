@@ -225,10 +225,16 @@ typedef struct {
     int64_t start;              // us
     uint32_t total_us, copy_us, render_us, wait_us;
     uint32_t px, areas;
+    int64_t watched;            // us when the row of mu_watch_row went to the
+                                // panel; 0: this frame did not draw it
 } mu_frame_stats_t;
 typedef void (*mu_frame_hook_t)(const mu_frame_stats_t *f, void *user);
 esp_err_t mu_add_frame_hook(mu_frame_hook_t fn, void *user);
 void mu_remove_frame_hook(mu_frame_hook_t fn, void *user);
+// The row to time in every frame from now on (-1: none), to keep a picture in
+// step with sound: a frame goes out from top to bottom, so its rows are seen
+// at different times. RGB panels show all rows with the frame.
+void mu_watch_row(int y);
 
 // Finger (source 1) or debug pointer (source 0) going down or up.
 typedef void (*mu_input_hook_t)(bool pressed, int x, int y, int source, void *user);

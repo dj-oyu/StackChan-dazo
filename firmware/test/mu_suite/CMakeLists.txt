@@ -3,6 +3,6 @@
 cmake_minimum_required(VERSION 3.22)
 set(next "${CMAKE_CURRENT_LIST_DIR}/../../next")
 set(EXTRA_COMPONENT_DIRS "${next}/components/mu" "${next}/components/mu_render" "${next}/components/mu_ttf"
-                         "${next}/components/jscan" "${next}/components/face3d")
+                         "${next}/components/jscan" "${next}/components/face3d" "${next}/components/lipsync")
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 project(mu_suite)

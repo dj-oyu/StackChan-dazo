@@ -31,7 +31,7 @@
     "firmware/next/components/jscan/jscan.c": 560,
     "firmware/test/host/jscan_test.cpp": 580,
     "firmware/next/components/mu/src/mu_core.c": 956,
-    "firmware/next/components/mu/src/mu_disp.c": 600,
+    "firmware/next/components/mu/src/mu_disp.c": 606,
     "firmware/next/components/mu/src/mu_text.c": 632,
     "firmware/next/components/mu_ttf/mu_ttf.c": 404,
     "firmware/test/host/ml_json_test.cpp": 715
@@ -44,7 +44,7 @@
       "max_files": 5
     },
     "firmware/test/host": {
-      "max_lines": 5842,
+      "max_lines": 5875,
       "max_files": 34
     },
     "firmware/tools/harness": {
@@ -66,6 +66,10 @@
     "firmware/next/components/face3d": {
       "max_lines": 4048,
       "max_files": 16
+    },
+    "firmware/next/components/lipsync": {
+      "max_lines": 303,
+      "max_files": 6
     },
     "firmware/next/components/tts_dict": {
       "max_lines": 315,
@@ -282,6 +286,7 @@
     "2026-12-12: スライドの元の中身を名前つきで残し、ページ単位で足し・直しできるようにした（ユーザーの希望: 内容を広げやすい設計）。合わせるのは source.cpp・source.h（+2 ファイル）。命令を増やさず、pages をいつも完成形の並びにした。骨組みだけのページを預かることと、足したページだけを話すことを含む。draw 1595 → 1751、zc_json.c 439 → 441、zclaw 1199 → 1201、test/host 5715 → 5755",
     "2026-12-12: 絵の道具の説明を、標準の SVG と違う所だけに書き替え、パレットを実際の色の値で渡すようにした（ユーザーの指摘: AI は SVG を知っているので、使えるタグを並べるのは伝え方が違う。雰囲気の名前は解釈が分からない）。色の表が palette.cpp と同じかを draw_test が確かめる。zc_json.c 441 → 454、zclaw 1201 → 1214、draw 1751 → 1752、test/host 5755 → 5765",
     "2026-12-14: 頭の電池の目盛りに充電の印（稲妻とチェック）を重ねた（ユーザーの希望）。marks.cpp に、暗い縁取りと縁のぼかしを付けた 6 角形を描く badge と charge_draw を足した。face3d の上限 3711 → 3755 行",
-    "2026-12-14: 口パクを足した（ユーザーの希望: あいうえおに合わせ、表情の動きは止めず、開きは声の大きさに付いてくる）。口の形は 1 つの変形の式にまとめ（face3d.cpp）、音素の並びと乱数の口を lips.cpp・lips.h・mouth.h、口だけの作り直しを raster.cpp に足した。tts.cpp は音の刻みごとの口を覚え、main.cpp は話す間だけ口の行を描き直す。待機の口は motion.cpp。lips_test.cpp を足した。main.cpp・raster.cpp・next/main の行数とファイル数は、この変更の前から上限を超えていた（main.cpp 619、raster.cpp 675 行）ので、今の値に合わせた。voice → net の依存は前からで、直していない"
+    "2026-12-14: 口パクを足した（ユーザーの希望: あいうえおに合わせ、表情の動きは止めず、開きは声の大きさに付いてくる）。口の形は 1 つの変形の式にまとめ（face3d.cpp）、音素の並びと乱数の口を lips.cpp・lips.h・mouth.h、口だけの作り直しを raster.cpp に足した。tts.cpp は音の刻みごとの口を覚え、main.cpp は話す間だけ口の行を描き直す。待機の口は motion.cpp。lips_test.cpp を足した。main.cpp・raster.cpp・next/main の行数とファイル数は、この変更の前から上限を超えていた（main.cpp 619、raster.cpp 675 行）ので、今の値に合わせた。voice → net の依存は前からで、直していない",
+    "2026-12-14: 口パクを、顔にも画面にも依存しない部品 next/components/lipsync に分けた（ユーザーの希望: 使いどころが多そう）。face3d の lips.cpp・lips.h・mouth.h を移し、main.cpp にあった画面との時刻合わせを lip_aim、tts.cpp にあった口の記録を LipTape、sanoTTS の音素の表を lips_sanotts.cpp にした。mu には、決めた行が液晶に出た時刻（mu_watch_row と mu_frame_stats_t の watched）だけを足した。口の動きは、分ける前と同じ（PC で全バイト一致）"
   ]
 }
