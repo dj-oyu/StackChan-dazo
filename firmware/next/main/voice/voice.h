@@ -1,6 +1,7 @@
 // マイク・スピーカー、WakeNet、Realtime、TTS、文字起こし（§15.1 voice/）。WakeNet は、まだ空の実装
 #pragma once
 #include <stddef.h>
+#include "mouth.h"
 
 void voice_wakenet(bool on);
 // Realtime の声の会話（OpenAI Realtime API、G.711 μ-law 8 kHz。実機だけ。voice/realtime.cpp）。仕様の Talk の間だけつける。
@@ -32,6 +33,9 @@ bool voice_push(const char *text);
 bool voice_busy();
 // いま鳴っている声の大きさ（0〜1。喋っていなければ 0）。口の開き具合に使う
 float voice_level();
+// いま鳴っている音より from〜to 秒先の口の形のうち、*m（今見えている口）といちばん違うもの（合成に使った音素と長さから。lips.h）。
+// 1 枚が見えている間に口が閉じて開くと、真ん中の形だけを見せたのでは拍が抜けて見えるため。喋っていないか、形が分からなければ false
+bool voice_lips(float from, float to, FaceMouth *m);
 // 字幕: 今の声より少し（0.5 秒）先の、原文の文を out に入れ、その文のどこまで来たか（0..1）を frac に入れる。
 // 喋っていなければ false（out は空）
 bool voice_caption(char *out, size_t cap, float *frac);

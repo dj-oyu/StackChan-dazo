@@ -34,8 +34,10 @@ pids+=("$!:build")
 
 # 顔と首の動き（ESP-IDF に依存しない部分）。仕様のトレースとは別に試す
 next="$here/../../next"
-(zig c++ -std=c++17 -O1 -g -Wall -Wextra -Werror -I"$next/main/robot" -I"$next/components/face3d/include"   "$next/main/robot/motion.cpp" "$here/motion_test.cpp" -o "$out/motion_test.exe" && "$out/motion_test.exe") >"$log/motion.txt" 2>&1 &
+(zig c++ -std=c++17 -O1 -g -Wall -Wextra -Werror -I"$next/main/robot" -I"$next/components/face3d/include"   "$next/main/robot/motion.cpp" "$next/components/face3d/lips.cpp" "$here/motion_test.cpp" -o "$out/motion_test.exe" && "$out/motion_test.exe") >"$log/motion.txt" 2>&1 &
 pids+=("$!:motion")
+(zig c++ -std=c++17 -O1 -g -Wall -Wextra -Werror -I"$next/components/face3d/include" "$next/components/face3d/lips.cpp" "$here/lips_test.cpp" -o "$out/lips_test.exe" && "$out/lips_test.exe") >"$log/lips.txt" 2>&1 &
+pids+=("$!:lips")
 
 # Claude との会話の組み立て（jscan で読み書きする）。cJSON は答え合わせにだけ使う（ファームには入らない）。
 # repos.json で test/cjson に取ってくる（ファームが使っていたのと同じ v1.7.19）

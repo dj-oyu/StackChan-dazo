@@ -14,6 +14,7 @@
 #include "voice/voice.h"
 #include "voice/caption.h"
 #include "en_kana.h"
+#include "lips.h"
 #include "tts_text.h"
 extern "C" {
 #include "jdict.h"
@@ -29,6 +30,7 @@ static constexpr int kMaxIds = 350;            // 学習した長さの上限（
 static constexpr size_t kPiece = 512;         // 前処理に 1 回で渡す長さ（文の区切りで切る）。文全体の長さには上限がない
 static constexpr int kIdsCap = 2 * kPiece + 3;
 static constexpr size_t kTmp = 4 * kPiece, kFull = 8 * kPiece;   // 前処理で伸びる分（英単語の読み、全角）
+static constexpr float kCushion = 0.3f;        // 文を鳴らし始めるまでに、最低でもためておく音（秒）
 static constexpr int kChunk = 2048;            // スピーカーに 1 回で送るサンプルの数
 
 static QueueHandle_t s_fifo, s_q;   // 積んだ文（PSRAM に写した文のポインタ。仕様の queue と同じ順）/ 合成のタスクに渡した文。喋り終えたら合成のタスクが放す
@@ -43,11 +45,17 @@ static char *s_raw, *s_tmp, *s_full;
 EXT_RAM_BSS_ATTR static int32_t s_ids[kIdsCap];   // 読み上げだけが使う表は PSRAM に置く（内蔵は作業領域に回す）
 
 // 合成した音をためる輪（PSRAM）。合成は音とほぼ同じ速さ（音の 0.7〜0.85 倍）なので、
-// 文を 1 つ合成し終えてから鳴らし、鳴らしている間に次の文を合成する。数は起動からのサンプル数（2^32 で一周しても輪とずれない）
+// 文の途中から鳴らし始めても合成が追いつくところ（speak_piece）まで待って鳴らし、鳴らしている間に続きを合成する。数は起動からのサンプル数（2^32 で一周しても輪とずれない）
 static constexpr uint32_t kRing = 1u << 19;   // 約 24 秒
 static int16_t *s_ring;
 EXT_RAM_BSS_ATTR static uint8_t s_level[kRing / SAAN_HOP];     // 256 サンプルごとの声の大きさ（口の開き具合）
+EXT_RAM_BSS_ATTR static LipFrame s_lips[kRing / SAAN_HOP];     // 同じ刻みの口（形は音素、開きは声の大きさ）
+static constexpr int kTrack = 2048;           // 1 文の口の並びの上限（約 24 秒。350 ids で 10 秒ほど）
+EXT_RAM_BSS_ATTR static LipFrame s_track[kTrack];   // 合成中の文の口の並び
+static int s_track_n;                         // その長さ（長すぎて作れなければ 0。声の大きさと乱数で動かす）
 static uint32_t s_head;                       // 合成したところ（合成のタスクだけが書く）
+static uint32_t s_end;                        // 合成中の文が終わるところ（長さは合成の初めに決まる。字幕の進み具合に使う）
+static volatile bool s_first;                 // 頼まれた文の、最初の音をまだ鳴らしていない
 static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
 static uint32_t s_ready, s_sent;              // 鳴らしてよいところ / スピーカーに送ったところ
 static uint32_t s_skip, s_skip_to;            // 1 なら s_skip_to まで鳴らさずに飛ばす（止めたとき。鳴らすタスクが飛ばして 0 に戻す）
@@ -108,7 +116,7 @@ static bool open_all() {
 }
 
 // 合成した float の音を int16 にして輪にためる。音の大きさも覚える。輪がいっぱいなら、鳴って空くまで待つ
-static void store(const float *x, int n) {
+static void store(const float *x, int n, int frame) {   // frame は、文の何こま目から
     while (s_head + n - get(&s_sent) > kRing) {
         if (s_stop) return;
         vTaskDelay(pdMS_TO_TICKS(10));
@@ -117,7 +125,15 @@ static void store(const float *x, int n) {
         float sq = 0;
         for (int j = 0; j < SAAN_HOP; j++) sq += x[i + j] * x[i + j];
         float lv = sqrtf(sq / SAAN_HOP) * 5.0f;   // 話し声の RMS はおよそ 0.02〜0.2
-        s_level[(s_head + i) / SAAN_HOP % (kRing / SAAN_HOP)] = (uint8_t)(lv > 1 ? 255 : lv * 255);
+        const uint32_t at = (s_head + i) / SAAN_HOP % (kRing / SAAN_HOP);
+        s_level[at] = (uint8_t)(lv > 1 ? 255 : lv * 255);
+        const int k = frame + i / SAAN_HOP;
+        static float peak = 0.2f;
+        peak = lips_peak(peak, lv, (float)SAAN_HOP / SAAN_SR);
+        FaceMouth m = k < s_track_n ? lips_unpack(s_track[k]) : FaceMouth{};
+        lips_loud(m, lv / peak);
+        if (k < s_track_n) s_lips[at] = lips_pack(m);
+        else s_lips[at].v[0] = -1;   // 形が分からない
     }
     for (int i = 0; i < n; i++) {
         float v = x[i] * 32767.0f;
@@ -139,8 +155,11 @@ static void player(void *) {
         }
         int64_t now = esp_timer_get_time();
         portENTER_CRITICAL(&s_mux);   // 前の音が鳴り終わっていたら、ここから鳴り始める
-        if ((int64_t)(t - s_from) * 1000000 / SAAN_SR <= now - s_from_at) s_from = t, s_from_at = now;
+        const int64_t quiet = now - s_from_at - (int64_t)(t - s_from) * 1000000 / SAAN_SR;
+        if (quiet >= 0) s_from = t, s_from_at = now;
         portEXIT_CRITICAL(&s_mux);
+        if (quiet > 0 && !s_first) ESP_LOGI(TAG, "次の文の合成を待って %d ms 途切れた", (int)(quiet / 1000));
+        s_first = false;
         uint32_t i = t % kRing, n = r - t;
         if (n > kRing - i) n = kRing - i;
         if (n > (uint32_t)kChunk) n = kChunk;
@@ -164,7 +183,7 @@ static void mark(const char *s, size_t n, int deck, int page) {
 static int heard_mark(uint32_t lead, float *frac) {   // 聞こえている文の印。s_mux の中で呼ぶ
     int64_t played = (esp_timer_get_time() - s_from_at) * SAAN_SR / 1000000, sent = (int32_t)(s_sent - s_from);
     uint32_t heard = s_from + (uint32_t)(played < sent ? played : sent);   // 鳴らし始める前は、送ったところ（次の文の頭）
-    return caption_pick(s_mark, s_marks, kMarks, heard, lead, s_head, frac);
+    return caption_pick(s_mark, s_marks, kMarks, heard, lead, (int32_t)(s_end - s_head) > 0 ? s_end : s_head, frac);
 }
 
 bool voice_page(int *deck, int *page) {
@@ -190,10 +209,33 @@ bool voice_caption(char *out, size_t cap, float *frac) {
 float voice_level() {
     portENTER_CRITICAL(&s_mux);
     int64_t pos = s_from + (esp_timer_get_time() - s_from_at) * SAAN_SR / 1000000;
-    uint32_t sent = s_sent;
+    const uint32_t ready = s_ready;   // s_sent は、93 ms 分を送り終えるまで進まず、途中で音に追い越される
     portEXIT_CRITICAL(&s_mux);
-    if (pos >= (int64_t)s_from + (uint32_t)(sent - s_from)) return 0;   // 鳴り終わった
+    if (pos >= (int64_t)s_from + (uint32_t)(ready - s_from)) return 0;   // 鳴り終わった
     return s_level[(uint32_t)pos / SAAN_HOP % (kRing / SAAN_HOP)] / 255.0f;
+}
+
+bool voice_lips(float lead, float until, FaceMouth *m) {
+    portENTER_CRITICAL(&s_mux);
+    const uint32_t from = s_from, ready = s_ready;
+    const int64_t from_at = s_from_at;
+    portEXIT_CRITICAL(&s_mux);
+    const int64_t pos = (esp_timer_get_time() - from_at) * SAAN_SR / 1000000;   // 鳴り始めてからのサンプル数
+    if (pos >= (int32_t)(ready - from)) return false;   // 鳴り終わった
+    const FaceMouth now = *m;
+    float best = -1;
+    const int64_t end = pos + (int64_t)(until * SAAN_SR);
+    for (int64_t at = pos + (int64_t)(lead * SAAN_SR); best < 0 || at < end; at += SAAN_HOP) {
+        FaceMouth f = {};   // 最後の音の先は、表情の口
+        if (at < (int32_t)(ready - from)) {
+            const uint32_t i = (from + (uint32_t)(at > 0 ? at : 0)) / SAAN_HOP % (kRing / SAAN_HOP);
+            if (s_lips[i].v[0] < 0) return false;
+            f = lips_unpack(s_lips[i]);
+        }
+        const float d = lips_distance(f, now);
+        if (d > best) best = d, *m = f;
+    }
+    return true;
 }
 
 // 1 文の読み（カタカナ）を、外の文字の液晶に流す。辞書の「読み」の列（9 列目）を並べ、読みのない語は表層のまま。
@@ -246,17 +288,34 @@ static bool speak_piece(const char *s, size_t n) {
         ESP_LOGE(TAG, "合成を始められない: %.*s", (int)n, s);
         return true;
     }
+    s_track_n = lips_track(s_ids, st.d_hat, n_ids, s_track, kTrack);   // 音と同じ刻みの口の並び（長さは合成が決めたもの）
     const float *x = nullptr;
     int32_t got = 0;
     int frames = 0;
     int64_t rest = t0;
+    int total = 0;
+    for (int i = 0; i < n_ids; i++) total += st.d_hat[i];
+    portENTER_CRITICAL(&s_mux);
+    s_end = s_head + total * SAAN_HOP;
+    portEXIT_CRITICAL(&s_mux);
+    const int64_t begin = esp_timer_get_time();
+    bool go = false;   // この文を鳴らし始めてよい
     while (!s_stop && saan_stream_pull_ptr(&st, &x, &got) == SAAN_OK && got > 0) {
-        store(x, got * SAAN_HOP);
+        store(x, got * SAAN_HOP, frames);
         frames += got;
+        // 残りの合成が鳴る速さに遅れても、ためた分で埋まるなら鳴らし始める。合成は場面で遅くなるので、今までの速さの 1.25 倍かかると見る
+        const float made = (float)frames * SAAN_HOP / SAAN_SR, left = (float)(total - frames) * SAAN_HOP / SAAN_SR;
+        const float pace = (float)(esp_timer_get_time() - begin) * 1.25e-6f / made;   // 1 秒の音を作るのにかかる秒数
+        go = go || made >= kCushion + left * fmaxf(0, pace - 1);
+        if (go) {
+            portENTER_CRITICAL(&s_mux);
+            s_ready = s_head;
+            portEXIT_CRITICAL(&s_mux);
+        }
         if (esp_timer_get_time() - rest > 1000000) vTaskDelay(1), rest = esp_timer_get_time();   // 1 秒に 1 回、core 1 のアイドルにも回す（5 秒回さないとウォッチドッグが鳴る。1 回 10 ms なので、毎回だと遅くなる）
     }
     portENTER_CRITICAL(&s_mux);
-    s_ready = s_head;   // 文を合成し終えたら鳴らす
+    s_ready = s_end = s_head;
     portEXIT_CRITICAL(&s_mux);
     double audio = (double)frames * SAAN_HOP / SAAN_SR, ms = (esp_timer_get_time() - t0) / 1000.0;
     ESP_LOGI(TAG, "%d ids / %.2f s を %.0f ms（xRT %.2f、作業領域 %u B、スタックの残り %u B）: %.*s", (int)n_ids, audio, ms, ms / 1000.0 / audio,
@@ -321,6 +380,7 @@ static void task(void *) {
     // 最初の文を受け取ったら、合成の前にスピーカーを起こす（アンプの PLL がロックするまで少しかかる。起動の時点ではまだ I2C がない）
     for (bool awake = false; xQueueReceive(s_q, &text, portMAX_DELAY) == pdTRUE; awake = true) {
         if (!awake) devices_play(SAAN_SR, nullptr, 0);
+        s_first = true;
         speak(text);
         while (!s_stop && get(&s_sent) != get(&s_ready)) vTaskDelay(pdMS_TO_TICKS(20));   // 鳴り終わるまで
         if (s_stop) {   // 鳴らしていない音を捨て、鳴らすタスクが捨て終えるのを待つ

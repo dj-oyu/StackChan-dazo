@@ -9,7 +9,7 @@
 #include <algorithm>
 #include <type_traits>
 
-static constexpr int kMaxVerts = 2500, kMaxTris = 2700;   // 両手の分（約 650 頂点、見える三角形 約 650）を足した
+static constexpr int kMaxVerts = 2700, kMaxTris = 2900;   // 両手の分（約 650 頂点、見える三角形 約 650）と、口の場所の空き（下の kSlot）を足した
 static constexpr float kEye = 620 * kFaceScale;     // カメラまでの距離（小さいほど遠近が強い）
 static constexpr float kCx = kFaceCx, kCy = kFaceCy;  // 頭の中心の画面での位置
 
@@ -295,6 +295,35 @@ int raster_copy(int v, float u) {
     s_v[s_nv] = s_v[v];
     s_v[s_nv].u = (int16_t)(u * 64);
     return s_nv++;
+}
+
+// 口の場所。頂点と三角形を決まった数だけ空けておくので、あとから口だけを作り直しても、ほかの番号と塗る順は変わらない。
+// 口・歯・舌の 3 枚で、1 枚は 78 頂点、塗り 24 と縁 48（歯は塗りも半透明）。空いた三角形は、どの帯にも掛からない行にしておく
+static constexpr int kSlot[3] = {234, 48, 168};
+static int s_slot[3], s_end[3];
+
+void raster_slot(bool again) {
+    if (again) {   // 前のフレームの続きに戻れるように、終わりの数を覚えておく
+        s_end[0] = s_nv, s_end[1] = s_nt, s_end[2] = s_nb;
+        s_nv = s_slot[0], s_nt = s_slot[1], s_nb = s_slot[2];
+        if (s_cache) for (int i = 0; i < kSlots; i++) s_cache[i].tri = nullptr;   // 同じ場所の三角形が変わる
+    } else {
+        s_slot[0] = s_nv, s_slot[1] = s_nt, s_slot[2] = s_nb;
+        if (s_nv + kSlot[0] > kMaxVerts || s_nt + s_nb + kSlot[1] + kSlot[2] > kMaxTris) s_full = true, s_nv = s_nt = s_nb = 0;   // 入りきらない（絵は欠ける）。空きを入れ物の外に書かないように、初めから入れ直す
+    }
+}
+
+void raster_slot_end(bool again) {
+    for (int i = s_nt; i < s_slot[1] + kSlot[1]; i++) s_rows[i] = Rows::make((Row)~0u, 0);
+    for (int i = s_nb; i < s_slot[2] + kSlot[2]; i++) s_rows[kMaxTris - 1 - i] = Rows::make((Row)~0u, 0);
+    for (int k = 0; k < 3; k++) (k == 0 ? s_nv : k == 1 ? s_nt : s_nb) = again ? s_end[k] : s_slot[k] + kSlot[k];
+}
+
+void raster_rows(int v, int *y0, int *y1) {
+    int lo = kFaceH * 32, hi = 0;
+    for (; v < s_nv; v++) lo = std::min<int>(lo, s_v[v].y), hi = std::max<int>(hi, s_v[v].y);
+    *y0 = std::max(lo, 0) / 32, *y1 = std::min(hi / 32 + 1, kFaceH);
+    if (*y1 < *y0) *y1 = *y0;
 }
 
 void raster_tri(int a, int b, int c, int mat, bool both) {

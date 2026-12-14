@@ -7,6 +7,7 @@
 //   render <出力フォルダー> morph   表情から表情への移り変わり（全部の組み合わせ）と、まばたき・口・暗くなるエモートに飛びがないかの検査
 //   render <出力フォルダー> hands   手のしぐさ 9 種と、構え（FISTS）からの突きの 4 こま
 //   render <出力フォルダー> marks   漫符 7 種（表情と組み合わせて）と、動きの途中のこま
+//   render <出力フォルダー> mouths  口パクの形（表情 12 種 × 音の口 11 種）
 //   render <出力フォルダー> charge  電池の目盛りに重ねる充電の印（残量・向き・フードを変えて）
 //   render <出力フォルダー> partial face3d_changed_rows の行だけ描き直した絵が、毎回全部描いた絵と同じかの検査
 #include <time.h>
@@ -63,7 +64,7 @@ static int channel_diff(uint16_t a, uint16_t b) {
 
 // 隣り合う絵の差を見る。形や色が連続なら、大きく変わる画素は輪郭の数十個だけ。
 // しきい値で急に出たり消えたりする部品があると、その瞬間だけ跳ね上がる
-static constexpr int kLimit = 60;
+static constexpr int kLimit = 60, kMouthLimit = 80;   // 口は、小さい舌（45 画素）を出さない分の段を許す。60 ms で動く途中なので見えない
 struct Worst { int pixels, at; };
 // 頭が傾くと、細かい柄だけでも多くの画素が変わる。そこで、多く変わった 1 ms を 16 に刻み直す。
 // 続いた動きなら刻むほど減り、本当に飛んでいれば減らない
@@ -127,23 +128,25 @@ static int morph(FaceInput in) {
                 if (w.pixels > kLimit) printf("%s %s の%s: %d 画素（%d / 1000）飛んでいる\n", wear, kNames[e], what ? "暗転" : "まばたき", w.pixels, w.at);
                 bad += w.pixels > kLimit;
             }
-        // 口を開けて閉じる
+        // 口パク: どの表情でも、音から音へ 60 ms で移る
         for (int e = 0; e < FACE_EMOTIONS; e++) {
             FaceInput k = in;
             k.emotion = (FaceEmotion)e;
             settle(k);
             Worst w = {};
-            for (int ms = 1; ms <= 800; ms++) {
-                k.mouth = ms <= 400;
-                step(w, ms, k, 0.0005f);
-            }
+            for (int i = 0; i < MOUTH_SHAPES * MOUTH_SHAPES; i++)
+                for (int j = 0; j <= 240; j++) {
+                    Worst start = {};   // 組の初めは、前の組の終わりとつながっていないので数えない
+                    k.mouth = mouth_mix(kMouths[i / MOUTH_SHAPES], kMouths[i % MOUTH_SHAPES], j / 240.0f);
+                    step(j ? w : start, i * 1000 + j, k, 0);
+                }
             if (w.pixels > other.pixels) other = w;
-            if (w.pixels > kLimit) printf("%s %s の口: %d 画素（%d）飛んでいる\n", wear, kNames[e], w.pixels, w.at);
-            bad += w.pixels > kLimit;
+            if (w.pixels > kMouthLimit) printf("%s %s の口: %d 画素（%d）飛んでいる\n", wear, kNames[e], w.pixels, w.at);
+            bad += w.pixels > kMouthLimit;
         }
     }
     printf("表情の組み合わせ %d 通り。大きく変わった画素は、1 ms で最大 %d、1/16 ms で最大 %d（上限 %d）\n", pairs, all.pixels, fine.pixels, kJump);
-    printf("まばたき・暗転・口は最大 %d（上限 %d）。飛び %d 件\n", other.pixels, kLimit, bad);
+    printf("まばたき・暗転・口は最大 %d（上限 %d、口は %d）。飛び %d 件\n", other.pixels, kLimit, kMouthLimit, bad);
     return bad ? 1 : 0;
 }
 
@@ -160,8 +163,8 @@ static void sheet(const char *dir, FaceInput base) {
     FaceInput in = base; in.yaw = -0.45f; in.gaze_x = -0.8f; save(dir, "left", in);
     in = base; in.yaw = 0.45f; in.pitch = 0.2f; in.gaze_x = 0.8f; in.gaze_y = 0.6f; save(dir, "right", in);
     in = base; in.pitch = -0.3f; in.gaze_y = -0.8f; save(dir, "up", in);
-    in = base; in.mouth = 1; save(dir, "talk", in);
-    in = base; in.mouth = 0.4f; save(dir, "talk_half", in);
+    in = base; in.mouth.open = 1; save(dir, "talk", in);
+    in = base; in.mouth.open = 0.4f; save(dir, "talk_half", in);
     in = base; in.blink = 0.6f; save(dir, "blink_half", in);
     in = base; in.blink = 1; save(dir, "blink", in);
     in = base; in.battery = 0.3f; in.roll = 0.2f; save(dir, "battery_low", in);
@@ -250,6 +253,7 @@ static void charge(const char *dir, FaceInput base) {
 static int partial(FaceInput base) {
     static uint16_t panel[kFaceW * kFaceH];
     face3d_init();
+    long mouth_rows = 0, mouths = 0;
     long rows = 0, frames = 0, bad = 0, bare_rows = 0, bare = 0;   // bare: 手を出していないこま
     for (int f = 0; f < 900; f++) {
         FaceInput in = base;
@@ -258,7 +262,7 @@ static int partial(FaceInput base) {
         in.mark = (FaceMark)(f / 50 % MARKS);
         in.charge = (FaceCharge)(f / 70 % CHARGES);
         in.yaw = 0.4f * sinf(f * 0.05f), in.pitch = 0.15f * sinf(f * 0.031f), in.roll = 0.1f * sinf(f * 0.023f);
-        in.mouth = f % 7 < 3 ? 0.6f : 0, in.blink = f % 40 == 0 ? 1 : 0;
+        in.mouth = kMouths[f / 3 % MOUTH_SHAPES], in.blink = f % 40 == 0 ? 1 : 0;
         in.shadow = f >= 600 && f < 660 ? (f - 600) / 60.0f : 0, in.hood = f >= 700 && f < 800;
         face3d_update(in, 0.1f);
         int y0, y1;
@@ -274,9 +278,19 @@ static int partial(FaceInput base) {
         int diff = 0;
         for (int i = 0; i < kFaceW * kFaceH; i++) diff += panel[i] != s_frame[i];
         if (diff && bad++ < 5) printf("こま %d: 違う画素 %d（描き直した行 %d〜%d）\n", f, diff, y0, y1);
+        for (int k = 1; k < 3; k++) {   // 間のこまは、口だけを替える（話す間）
+            face3d_mouth(mouth_mix(in.mouth, kMouths[(f / 3 + k) % MOUTH_SHAPES], 0.5f), &y0, &y1);
+            for (int y = y0 -= y0 % 2; y < y1; y += 8) face3d_band(y, y1 - y < 8 ? y1 - y : 8, panel + y * kFaceW);
+            mouth_rows += y1 - y0, mouths++;
+            int diff = 0;
+            paint();
+            for (int i = 0; i < kFaceW * kFaceH; i++) diff += panel[i] != s_frame[i];
+            if (diff && bad++ < 5) printf("こま %d の口 %d: 違う画素 %d（描き直した行 %d〜%d）\n", f, k, diff, y0, y1);
+        }
     }
     printf("partial: %ld こま、描き直した行は平均 %.0f / %d（%.0f%%。手なしの %ld こまでは %.0f%%）、違ったこま %ld\n", frames,
            (double)rows / frames, kFaceH, 100.0 * rows / frames / kFaceH, bare, 100.0 * bare_rows / bare / kFaceH, bad);
+    printf("口だけ: %ld こま、描き直した行は平均 %.0f\n", mouths, (double)mouth_rows / mouths);
     return bad ? 1 : 0;
 }
 
@@ -286,6 +300,7 @@ static int bands(FaceInput in) {
     alignas(4) static uint16_t reference[kFaceW * kFaceH];
     face3d_init();
     uint32_t hash = 0;
+    float open = 0;
     for (int f = 0; f < 120; f++) {
         in.hood = f & 1;
         in.gesture = (FaceGesture)(f / 4 % GESTURES);
@@ -294,7 +309,8 @@ static int bands(FaceInput in) {
         in.charge = (FaceCharge)(f / 9 % CHARGES);
         in.yaw = 0.43f * sinf(f * 0.13f);
         in.pitch = 0.4f * cosf(f * 0.19f);
-        in.mouth = f % 5 * 0.25f;
+        open += (f % 5 * 0.25f - open) * (1 - expf(-0.05f * 28));
+        in.mouth = {open, 0, 0, 0, 0, 0};
         in.shadow = f % 11 * 0.1f;
         face3d_update(in, 0.05f);
         for (int y = kFaceH - 1; y >= 0; --y) face3d_band(y, 1, reference + y * kFaceW);
@@ -317,6 +333,19 @@ static int bands(FaceInput in) {
     }
     printf("bands: 120 こま一致、RGB565 ハッシュ %08x\n", (unsigned)hash);
     return 0;
+}
+
+// 口パク: 全部の表情 × 音の口の形
+static void mouths(const char *dir, FaceInput base) {
+    static const char *kShape[MOUTH_SHAPES] = {"rest", "a", "i", "u", "e", "o", "n", "m", "s", "r", "w"};
+    char name[48];
+    for (int e = 0; e < FACE_EMOTIONS; e++)
+        for (int i = 0; i < MOUTH_SHAPES; i++) {
+            FaceInput in = base;
+            in.emotion = (FaceEmotion)e, in.mouth = kMouths[i];
+            snprintf(name, sizeof name, "mouth_%s_%s", kNames[e], kShape[i]);
+            save(dir, name, in);
+        }
 }
 
 static void angles(const char *dir, FaceInput in) {
@@ -362,6 +391,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(argv[2], "hands")) hands(argv[1], base);
     else if (!strcmp(argv[2], "partial")) result = partial(base);
     else if (!strcmp(argv[2], "marks")) marks(argv[1], base);
+    else if (!strcmp(argv[2], "mouths")) mouths(argv[1], base);
     else if (!strcmp(argv[2], "charge")) charge(argv[1], base);
     else sheet(argv[1], base);
     printf("最大: 頂点 %d 三角形 %d\n", s_max_verts, s_max_tris);

@@ -3,6 +3,8 @@
 //   UART / USB の口: 仕様と同じ名前のイベントを 1 行ずつ受け、遷移のたびに状態を JSON 1 行で返す（sc_console の形式）。
 //     QEMU のテスト（test/qemu）も、手で打って確かめるときも、この口を使う
 //   実機では、Wi-Fi・ブラウザのページ（net/）からのイベントもキューで受ける。セントリーモードの映像の比べもここで回す
+#include <algorithm>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -165,6 +167,17 @@ static_assert(kFaceW == kPanelW && kFaceH == kPanelH && kFaceBandRows >= kBandRo
 static bool s_face_on, s_dirty;   // 顔を出すか / 2D の画面を描き直すか
 static int64_t s_next_draw;       // 次に描いてよい時刻
 static constexpr int64_t kFaceUs = 100 * 1000;   // 顔は 10 fps まで。実機で測ってから見直す
+static int s_talk_fps = 30;       // 声が鳴っている間の口（日本語の 1 拍は 100〜150 ms なので、10 fps では追えない）
+static int s_body_fps = 10;       // そのうち、画面を全部描き直すこま。残りは口の行だけ
+static int64_t s_next_mouth;
+static constexpr int kSoundUs = 7000;   // 音が、読み上げの時計（voice_lips）より遅れて出る分。I2S の DMA が送り終えた時刻で測った
+static bool s_use_lips = true;    // 読み上げの口を、音素に合わせるか（false なら Realtime と同じ乱数）
+static int64_t s_talk_until;      // 声が鳴り終わって、少しの間まで
+static float s_lead;              // 下の先取りに、さらに足す秒数（試すとき）
+// 口の形を決めてから液晶に出し終えるまでの時間（ならしたもの。[0] 口だけの 1 枚、[1] 全部の 1 枚）。この分だけ先の音の形にする
+static int64_t s_posed_at, s_lag_us[2] = {20000, 40000}, s_hold_us = 35000;   // s_hold_us は、1 枚の口が見えている長さ
+static float s_aimed;             // 今の 1 枚の、先取りした秒数
+static bool s_full;               // 今の 1 枚は、全部か、口だけか
 static mu_obj_t *s_screen;        // 液晶いっぱい。描き直すときはいつも全部なので、mu の帯はいつも液晶の幅
 static int64_t s_update_us;       // 顔の頂点の計算にかかった時間（100 枚分）
 
@@ -182,6 +195,27 @@ static void draw_screen(mu_obj_t *, const mu_dc_t *dc, const mu_area_t *) {
     }
 }
 
+// 1 枚が液晶に出た。口の遅れを覚え、声が鳴り終わったら、その間の速さと、口と音のずれ（前の 1 枚が見えていた間の真ん中で比べる。正なら口が遅い）をログに出す
+static void talk_drawn() {
+    static int64_t from, last, gap, meant;
+    static float off, worst;
+    static int n;
+    const int64_t took = esp_timer_get_time() - s_posed_at, now = s_posed_at + (s_full ? took * 7 / 10 : took);   // 上から順に出るので、全部の 1 枚では、口は途中（7 割のあたり）で見える
+    s_lag_us[s_full] += (now - s_posed_at - s_lag_us[s_full]) / 8;
+    if (now < s_talk_until) {
+        if (!n++) from = now, gap = 0, off = worst = 0;
+        else {
+            const float err = ((last + now) / 2 - meant) * 1e-3f;
+            gap = std::max(gap, now - last), off += err, worst = fmaxf(worst, fabsf(err));
+            s_hold_us += (now - last - s_hold_us) / 8;
+        }
+        last = now, meant = s_posed_at + (int64_t)(s_aimed * 1e6f) + kSoundUs;
+    } else if (n) {
+        if (n > 10) ESP_LOGI("main", "talk: 口 %.1f fps（いちばん空いたところ %d ms）、音より平均 %+.0f ms（最大 %.0f ms）", (n - 1) * 1e6f / (last - from), (int)(gap / 1000), off / (n - 1), worst);
+        n = 0;
+    }
+}
+
 // mu が 1 枚描き終えるたびに（mu のタスクで、鍵を持って）呼ぶ
 static void drawn(const mu_frame_stats_t *f, void *) {
     static int64_t busy, render, px;
@@ -191,6 +225,7 @@ static void drawn(const mu_frame_stats_t *f, void *) {
         return;
     }
     busy += f->total_us, render += f->render_us, px += f->px;
+    talk_drawn();
     if (++frames < 100) return;
     ESP_LOGI("main", "face: 1 枚 %d us（描く %d us、送り待ち %d us、画面の %d%%。ほかに頂点の計算 %d us）", (int)(busy / frames),
              (int)(render / frames), (int)((busy - render) / frames), (int)(px * 100 / frames / (kPanelW * kPanelH)), (int)(s_update_us / frames));
@@ -214,20 +249,44 @@ static void show() {
     s_dirty = ui_show(w) || s_dirty;
 }
 
+// これから描く 1 枚の口を、それが見えている間に鳴る音の形にする
+static void aim_mouth(bool full) {
+    static FaceMouth shown;
+    s_full = full;
+    const float from = (s_lag_us[full] - kSoundUs) * 1e-6f + s_lead, hold = s_hold_us * 1e-6f;
+    s_aimed = from + hold / 2;
+    if (s_use_lips && voice_lips(from, from + hold, &shown)) robot_mouth(shown);
+}
+
 // 描く時刻なら、mu に 1 枚描かせる。2D の画面は、たまったイベントを全部受けてから 1 回だけ描く
 static void draw_tick() {
     static int64_t last;
     int64_t t = esp_timer_get_time();
     s_dirty = ui_tick() || s_dirty;
+    if (s_face_on && !s_dirty && t < s_next_draw && t < s_talk_until && t >= s_next_mouth) {   // 間のこま: 口だけ
+        int y0, y1;
+        s_next_mouth = std::max(s_next_mouth + 1000000 / s_talk_fps, t);
+        s_posed_at = t;
+        aim_mouth(false);
+        robot_face_mouth(&y0, &y1);
+        s_update_us += esp_timer_get_time() - t;
+        const mu_area_t rows = {0, (int16_t)y0, kPanelW - 1, (int16_t)(y1 - 1)};
+        if (y1 > y0) mu_obj_invalidate_area(&rows);
+        return;
+    }
     if (t < s_next_draw || (!s_face_on && !s_dirty)) return;
     const bool all = s_dirty;
     s_dirty = false;
     if (!s_face_on) return mu_obj_invalidate(s_screen);
-    s_next_draw = s_next_draw + kFaceUs > t ? s_next_draw + kFaceUs : t + kFaceUs;
+    const int64_t every = t < s_talk_until ? 1000000 / s_body_fps : kFaceUs;
+    s_next_mouth = t + 1000000 / s_talk_fps;
+    s_next_draw = s_next_draw + every > t ? s_next_draw + every : t + every;
+    s_posed_at = t;
     float dt = (float)(t - last) * 1e-6f, at;   // at: 字幕の文のどこまで声が来たか
     last = t;
     EXT_RAM_BSS_ATTR static char cap[512];   // 読み上げている文（字幕。喋っていなければ空）
     const bool flow = (voice_caption(cap, sizeof cap, &at), ui_set_caption(cap, at, t));   // 字幕が流れている（流れ切った次の 1 枚も）
+    aim_mouth(true);
     robot_face_update(dt < 0.2f ? dt : 0.2f);   // しばらく止まっていたときは、続きからゆっくり動かす
     s_update_us += esp_timer_get_time() - t;
     int y0, y1;   // 待機で画面の表示が変わらなければ、顔の変わった行だけ描き直す（字幕は流れるので全部）
@@ -235,6 +294,16 @@ static void draw_tick() {
     const mu_area_t rows = {0, (int16_t)y0, kPanelW - 1, (int16_t)(y1 - 1)};
     if (all || flow || mode_world()->mode != SC_IDLE) mu_obj_invalidate(s_screen);
     else if (y1 > y0) mu_obj_invalidate_area(&rows);
+}
+
+// 口パク: Realtime は、声の大きさと乱数で動かす（robot_tick）。読み上げは、描く直前に音素に合わせる（aim_mouth。鳴るのはどちらか 1 つ）
+static void mouth_tick(int64_t now) {
+    const float level = kDevice ? voice_level() + voice_rt_level() : 0;
+    if (level > 0.01f || robot_lively()) {
+        if (now >= s_talk_until) s_next_draw = now;   // 話し始めたら、次の 1 枚を待たない
+        s_talk_until = now + 300 * 1000;
+    }
+    robot_voice(level);
 }
 
 // 変換中なら、見せる候補を入れる。QEMU のテストでは、仕様と同じ代わりの辞書を引く。読みと候補はログに出さない
@@ -417,6 +486,17 @@ static void console_line(char *line) {
     }
     if (strncmp(line, "muprio ", 7) == 0) { vTaskPrioritySet(xTaskGetHandle("mu"), atoi(line + 7)); printf("{\"muprio\":%d}\n", (int)uxTaskPriorityGet(xTaskGetHandle("mu"))); return; }   // 描く優先度を試す
     if (strncmp(line, "muswap", 6) == 0) { if (line[6]) g_mu_swap = atoi(line + 7); printf("{\"muswap\":%d}\n", g_mu_swap); return; }   // 液晶へ送る前のバイトの入れ替え（mu_debug.h）
+    if (strncmp(line, "idle ", 5) == 0) {   // 待機の動きを試す: idle <motion.cpp の kBeats の番号>
+        robot_idle_play(atoi(line + 5));
+        return;
+    }
+    if (strncmp(line, "lips ", 5) == 0) {   // 口パクを試す: lips <1 音素 / 0 乱数> <口の fps> <先取りに足す ms> <全体の fps>
+        int on = 1, lead = 0;
+        sscanf(line + 5, "%d %d %d %d", &on, &s_talk_fps, &lead, &s_body_fps);
+        s_use_lips = on, s_lead = lead * 1e-3f, s_talk_fps = std::max(s_talk_fps, 1), s_body_fps = std::max(s_body_fps, 1);
+        printf("{\"lips\":%d,\"fps\":%d,\"lead\":%d,\"body\":%d}\n", on, s_talk_fps, lead, s_body_fps), fflush(stdout);
+        return;
+    }
     if (strcmp(line, "battery") == 0) {   // 電池の残量（-1 は分からない）と充電の様子、読むのにかかった時間
         BatteryState b = {-1, false, false};
         const int64_t t0 = esp_timer_get_time();
@@ -486,7 +566,7 @@ static int read_byte(uint8_t *c) {
 #elif CONFIG_SC_BOARD_MOSAICO
     return devices_console_read(c);
 #else
-    return usb_serial_jtag_read_bytes(c, 1, pdMS_TO_TICKS(20));
+    return usb_serial_jtag_read_bytes(c, 1, pdMS_TO_TICKS(esp_timer_get_time() < s_talk_until ? 10 : 20));   // 話す間は、次の 1 枚に遅れない
 #endif
 }
 
@@ -585,8 +665,9 @@ extern "C" void app_main(void) {
         int64_t now = esp_timer_get_time();
         float dt = (float)(now - last_tick) * 1e-6f;
         last_tick = now;
-        robot_mouth(kDevice ? voice_level() + voice_rt_level() : 0);   // 読み上げ・Realtime の声の大きさで口を開ける（鳴るのはどちらか 1 つ）
-        robot_tick(dt < 0.5f ? dt : 0.5f);   // 首も顔も、同じ動きから動かす
+        if (dt > 0.5f) dt = 0.5f;
+        mouth_tick(now);
+        robot_tick(dt);   // 首も顔も、同じ動きから動かす
         draw_tick();
 #if !CONFIG_SC_BOARD_QEMU
         speak_tick();
