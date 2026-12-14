@@ -4,9 +4,9 @@
 // 画面に見えないまま持っている状態を、全部ここに書き出す:
 //   押しているキーと、なぞっている向き / 長押しの段階（待っている間か、長押しになったか。なったキーは色が変わる）/
 //   選択の起点 / ▽の読み・送りがなの始まり・変換中か・何番目の候補か / かな・英字・数字のどれか
-// 指の座標から向き・何字ぶん動いたかを決めるのは next/main/apps/touch.cpp の typing()（前の位置を覚えている）で、ここでは出来事の引数になる。
+// 指の座標から向き・何字ぶん動いたかを決めるのは agent/main/apps/touch.cpp の typing()（前の位置を覚えている）で、ここでは出来事の引数になる。
 // SKK の辞書引きは skk_core の仕事なので、ここでは小さな代わりの辞書（DICT）を引く。PC と QEMU のテストでは C も同じものを引く
-// （sc_console_dict）。本物の辞書引きは next/main/dict.cpp にあり、test/host/dict_test.cpp で確かめる。
+// （sc_console_dict）。本物の辞書引きは agent/main/dict.cpp にあり、test/host/dict_test.cpp で確かめる。
 module kbd {
   type Dir = DC | DL | DU | DR | DD                    // 中央（動いていない）・左・上・右・下
   type KeyT = KChars(int) | KBs | KSpace | KEnter | KMark | KMode

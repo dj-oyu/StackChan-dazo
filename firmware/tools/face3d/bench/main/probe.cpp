@@ -10,7 +10,7 @@ uint16_t rain_bg(uint16_t c) { return c; }
 void rain_row(int, uint16_t *) {}
 void rain_changed(int *, int *) {}
 
-// next/main/devices/devices.h と同じ帯の高さ
+// agent/main/devices/devices.h と同じ帯の高さ
 static constexpr int rows = kFaceW == 480 ? 8 : 10;
 static_assert(rows <= kFaceBandRows && kFaceH % rows == 0);
 alignas(4) static uint16_t pixels[kFaceW * rows];

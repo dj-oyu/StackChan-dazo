@@ -1,6 +1,6 @@
 # 旧ファーム（xiaozhi 版）の画面遷移と状態遷移
 
-旧ファーム（`firmware/main`）の参考。新しいファームは [../next/README.md](../next/README.md) と [../spec/README.md](../spec/README.md)。
+旧ファーム（`firmware/main`）の参考。新しいファームは [../agent/README.md](../agent/README.md) と [../spec/README.md](../spec/README.md)。
 
 コードから書き起こしたもので、実機では確かめていない。
 

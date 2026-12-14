@@ -1,4 +1,4 @@
-// 文字の液晶に流す文字列（next/main/devices/marquee.cpp）のテスト
+// 文字の液晶に流す文字列（agent/main/devices/marquee.cpp）のテスト
 #include <stdio.h>
 #include <string.h>
 #include <string>

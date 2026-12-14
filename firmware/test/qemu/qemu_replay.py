@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Quint のトレースを、QEMU（ESP32-S3）で動くファーム（next/）に UART で流して確かめる。
+"""Quint のトレースを、QEMU（ESP32-S3）で動くファーム（agent/）に UART で流して確かめる。
 
 使い方:
     python qemu_replay.py <qemu-system-xtensa> <flash.bin> <trace.itf.json>...

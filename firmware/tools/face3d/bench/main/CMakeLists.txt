@@ -1,4 +1,4 @@
-set(c "${CMAKE_CURRENT_LIST_DIR}/../../../../next/components/face3d")
+set(c "${CMAKE_CURRENT_LIST_DIR}/../../../../agent/components/face3d")
 idf_component_register(SRCS "probe.cpp" "${c}/face3d.cpp" "${c}/face3d_data.cpp" "${c}/hands.cpp" "${c}/marks.cpp" "${c}/raster.cpp" INCLUDE_DIRS "${c}/include" "${c}" "${c}/../lipsync/include")
 target_compile_options(${COMPONENT_LIB} PRIVATE -O3 -Wno-missing-braces -Wno-missing-field-initializers)
 if(IDF_TARGET STREQUAL "esp32s31")

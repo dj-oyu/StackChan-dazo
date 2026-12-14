@@ -1,7 +1,7 @@
 # 文字の液晶（LCD1602 + I2C の基板）を StackChan に載せる
 
 LCD1602（16 字 × 2 行）に I2C の基板（PCF8574T）を付けたものを、StackChan の頭の上に載せる外装ケースの提案です。
-ファームは `firmware/next/main/devices/charlcd.cpp` で、返事の読みを下の段に流します。
+ファームは `firmware/agent/main/devices/charlcd.cpp` で、返事の読みを下の段に流します。
 
 ![正面から](img/view_front_3q.png)
 ![後ろから](img/view_back_3q.png)

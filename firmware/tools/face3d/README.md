@@ -1,6 +1,6 @@
 # 3D の顔を作る道具
 
-実機の顔は [next/components/face3d](../../next/components/face3d) にあります。このフォルダーは、その形を作り、PC で確かめるためのものです。
+実機の顔は [agent/components/face3d](../../agent/components/face3d) にあります。このフォルダーは、その形を作り、PC で確かめるためのものです。
 設計の経緯は [face-3d-study.md](../../docs/face-3d-study.md) と [face-3d-budget.md](../../docs/face-3d-budget.md) にあります。
 
 | ファイル | 中身 |
@@ -28,7 +28,7 @@ Git Bash で、このフォルダーから実行します（C++ コンパイラ�
 
 ```bash
 mkdir -p build/out
-zig c++ -std=c++17 -O2 -I../../next/components/face3d/include -I../../next/components/lipsync/include -I../../next/components/jscan/include render.cpp ../../next/components/face3d/*.cpp -o build/render.exe
+zig c++ -std=c++17 -O2 -I../../agent/components/face3d/include -I../../agent/components/lipsync/include -I../../agent/components/jscan/include render.cpp ../../agent/components/face3d/*.cpp -o build/render.exe
 build/render.exe build/out sheet
 build/render.exe build/out morph
 build/render.exe build/out hands
@@ -154,7 +154,7 @@ ESP32-S31NRV32 rev. 0.0 に作業中の描画コードを USB から一時的に
 
 ### ESP-Mosaico 実機での部分描画（2026-12-12）
 
-稼働中の StackChan の USB CDC から [main.cpp の drawn](../../next/main/main.cpp) が出す `main: face:` を連続 6 回受信しました。1 行は 100 枚の平均値です。画面の更新は 10 fps に制限されています。実機に入っていたファームの版と服装は未確認です。全画面を描く上のベンチマークとは条件が異なるため、最適化前後の比較には使いません。
+稼働中の StackChan の USB CDC から [main.cpp の drawn](../../agent/main/main.cpp) が出す `main: face:` を連続 6 回受信しました。1 行は 100 枚の平均値です。画面の更新は 10 fps に制限されています。実機に入っていたファームの版と服装は未確認です。全画面を描く上のベンチマークとは条件が異なるため、最適化前後の比較には使いません。
 
 | 100 枚ごとの区間 | 頂点更新 (µs) | 描画 (µs) | 転送待ち (µs) | 描画＋転送待ち (µs) | 再描画率 |
 |---|---:|---:|---:|---:|---:|
@@ -222,7 +222,7 @@ ESP32-S31NRV32 rev. 0.0 に作業中の描画コードを USB から一時的に
 ## 手
 
 腕のない、浮いたミトンの手が 2 つ。`FaceInput.gesture` でしぐさを選びます（`GESTURE_NONE` なら手は出ず、今までと同じ見た目です）。
-実機の描画は [hands.cpp](../../next/components/face3d/hands.cpp)、形は `blender/make_hands.py` から書き出した [hand_model.h](../../next/components/face3d/hand_model.h) です。
+実機の描画は [hands.cpp](../../agent/components/face3d/hands.cpp)、形は `blender/make_hands.py` から書き出した [hand_model.h](../../agent/components/face3d/hand_model.h) です。
 
 - 形: 手首から指先までの輪と、横から出した親指でできた 1 つのかご。指は分かれていないが、3 か所の関節（それぞれ近い関節の組）で曲がり、にぎると四角い巻きずしのようにたたまれる。手のひらは人差し指の側へ寄り、親指の付け根は指を曲げるほど、折りたたんだ指の側へふくらむ（シェイプキー `ThenarBulge`）
 - 姿勢: 開く・ゆるめる・半分・にぎる・親指を立てる の 5 つ。実機では骨ごとの回りを混ぜて曲げ、点を骨に乗せて動かす。左手は右手の鏡
@@ -235,7 +235,7 @@ ESP32-S31NRV32 rev. 0.0 に作業中の描画コードを USB から一時的に
 ```bash
 blender --background --factory-startup --python make_hands.py -- build/hands.blend build/renders
 python hands_sheet.py build/renders build/hands.png   # 5 姿勢 x 4 向きの表（1A〜5D）
-HANDS_EXPORT=../../../next/components/face3d/hand_model.h blender --background --factory-startup --python make_hands.py -- build/hands.blend build/renders
+HANDS_EXPORT=../../../agent/components/face3d/hand_model.h blender --background --factory-startup --python make_hands.py -- build/hands.blend build/renders
 ```
 
 Microsoft Store の Blender は、`run_blender.ps1 make_hands.py build\hands.blend build

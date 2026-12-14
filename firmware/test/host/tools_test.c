@@ -1,6 +1,6 @@
-// zclaw の道具（next/components/zclaw/zc_tools.c の表と、上流の tools_memory.c・tools_cron.c・cron.c）のテスト。
+// zclaw の道具（agent/components/zclaw/zc_tools.c の表と、上流の tools_memory.c・tools_cron.c・cron.c）のテスト。
 // 道具ごとに、正しい引数と違う引数を、にせの cJSON（zc_cjson.c）で読んで渡す。NVS はこのファイルの中の表、時計は PC のもの。
-// FreeRTOS と esp_err.h・esp_log.h は、zclaw の PC のテスト用のもの（next/zclaw/test/host）を借りる
+// FreeRTOS と esp_err.h・esp_log.h は、zclaw の PC のテスト用のもの（agent/zclaw/test/host）を借りる
 #include <stdbool.h>
 #include <stdio.h>
 #include <string.h>

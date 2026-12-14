@@ -1,4 +1,4 @@
-// microlink の JSON（next/components/ml_json）のテスト。docs/jscan-spec.md 10.9 の段 1。
+// microlink の JSON（agent/components/ml_json）のテスト。docs/jscan-spec.md 10.9 の段 1。
 // 答え合わせの相手は「今の microlink のコード」である。ml_coord.c（v2.3.0）の cJSON で読む箇所を、ログとキューを除いて
 // 下の ref_* に写し、でたらめな MapResponse を両方で読んで結果を比べる。本物の MapResponse（鍵と IP を含む）は使わない
 #include <climits>

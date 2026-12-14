@@ -1,11 +1,11 @@
 # zclaw との境界 — 考える部分は zclaw、見せ方は調停役
 
-作成: 2026-12-10 / 対象: `firmware/next/`（CoreS3 と ESP-Mosaico）/ ブランチ: `feat/zclaw-next`
+作成: 2026-12-10 / 対象: `firmware/agent/`（CoreS3 と ESP-Mosaico）/ ブランチ: `feat/zclaw-next`
 
-> これは設計の文書。8 章の段 1・2・3 は済んだ（2026-12-11。実際と違った所は、その場所に「段 2:」「段 3:」と書いた）。行番号は、今の `next/zclaw/main`（`repos.json` の e3ad271 に `patches/zclaw.patch` を当てたもの）と、今の `next/main`・`spec` のもの。ただし `agent.c` の行番号だけは、段 3 のパッチを当てる前（上流のまま）のもの。
+> これは設計の文書。8 章の段 1・2・3 は済んだ（2026-12-11。実際と違った所は、その場所に「段 2:」「段 3:」と書いた）。行番号は、今の `agent/zclaw/main`（`repos.json` の e3ad271 に `patches/zclaw.patch` を当てたもの）と、今の `agent/main`・`spec` のもの。ただし `agent.c` の行番号だけは、段 3 のパッチを当てる前（上流のまま）のもの。
 > 「見積もり」と書いた数は、測っていない。
 
-**なぜ変えるか。** 今は zclaw の通信だけを使い（`next/components/zclaw/CMakeLists.txt:1-3`）、ループは仕様（`stackchan.qnt` の `Phase`・`fLlm`・`fRunTool`）と `sc_core` と `brain/` に書き直している。
+**なぜ変えるか。** 今は zclaw の通信だけを使い（`agent/components/zclaw/CMakeLists.txt:1-3`）、ループは仕様（`stackchan.qnt` の `Phase`・`fLlm`・`fRunTool`）と `sc_core` と `brain/` に書き直している。
 「状態は全部仕様に書く」を zclaw の中身にまで広げたのが原因で、zclaw の記憶・定期実行・人格を落とした。これからは、仕様が見るのは zclaw が外に出す少ない出来事だけにする。
 
 ## 1. 原則 — 3 つの役
@@ -16,7 +16,7 @@
 | 調停役（決める） | 出来事を「誰に・どの出口で・どの細かさで」見せるか。ツールを今動かしてよいか。入力をいつ zclaw に渡すか | zclaw の段階（何回目か、送り直し中か、履歴の長さ） |
 | 体と画面（出す） | 顔・首・画面の領域・短い声・吹き出し・字幕・Telegram への送信 | なぜ出すのか |
 
-- StackChan の側のコードは、薄い包み（`next/components/zclaw`）と調停役だけにする。調停役の決まりは仕様（Quint）に書く。zclaw のループは書かない。出口の取り合いは、今の仕様の仕組みを広げる。今あるのは首と表情の 2 つ（`stackchan.qnt:43-45` の `Channel`・`ReqSrc`、`prio` 196 行、`mayDrive` 206 行、`ownerOf` 216 行）。ここに「画面の領域」と「短い声」を足す。
+- StackChan の側のコードは、薄い包み（`agent/components/zclaw`）と調停役だけにする。調停役の決まりは仕様（Quint）に書く。zclaw のループは書かない。出口の取り合いは、今の仕様の仕組みを広げる。今あるのは首と表情の 2 つ（`stackchan.qnt:43-45` の `Channel`・`ReqSrc`、`prio` 196 行、`mayDrive` 206 行、`ownerOf` 216 行）。ここに「画面の領域」と「短い声」を足す。
 
 ## 2. 境界の口
 
@@ -152,7 +152,7 @@ TOOL_ENTRY("robot_outfit", "…", OUTFIT_SCHEMA,   zc_robot_outfit)
 ### 3.4 見せ方への入力 — バイトの標本（短く。描く側は別の文書）
 
 考えている間の背景に、字に見える小さな点の流れを出す。元は、zclaw が扱う本物のバイト（2.2 の `text`）。全部は読まない。手間は、標本の数に比例させる。文の長さには比例させない。
-作るのは、jscan の隣に置く、C だけの独立した部品（例: `next/components/jscan/jsample.c`）。face3d には置かない。調停役が呼び、結果を描く側へ渡す。
+作るのは、jscan の隣に置く、C だけの独立した部品（例: `agent/components/jscan/jsample.c`）。face3d には置かない。調停役が呼び、結果を描く側へ渡す。
 
 - **標本**: 範囲は `js_val {p, n}`（`jscan.h:20`）で写さずに受ける。等しい間隔で飛び、近い UTF-8 の字の頭に合わせ直す。先頭のバイトで字の種類を決める（ASCII / ひらがな / カタカナ / 漢字 / 記号）。飛ばした分は「バイト数 ÷ その種類の 1 字のバイト数」字とみなす。
 - **区切りの印**: 改行（JSON の文字列の中では `\n` の 2 バイトで届く）、和文と ASCII の句読点、括弧、全角の空白。先頭をそろえない Bitap（Shift-And）で探す。表は 256 個のマスク、状態は全部の型で `uint64` 1 つ。見るのは、標本の先の限った窓（8〜16 バイトまで）だけ。先に jscan の 1 段目の分類（`jscan_cls.h`。実機は PIE）を 16 バイトの窓にかけてもよい（`bs` のマスクでエスケープが分かる）。印は覚えておき、流れの形にする。改行は流れを切る。文の終わりは長い間。読点と空白は 1 字分の間。流れる量は、実際に届いたバイト数に合わせる（`llm.c` の受信の数を外から読めるようにする。第 1 段階は返事 1 つごとの長さでもよい）。
@@ -187,7 +187,7 @@ TOOL_ENTRY("robot_outfit", "…", OUTFIT_SCHEMA,   zc_robot_outfit)
 
 - 読むのは jscan。節は、`GetObjectItem` で引かれたときに初めて作る。`valuestring` はエスケープを直した文字列、`valueint` は本物と同じ丸め方と上下の止め方にする。`GetObjectItem` は本物と同じに大文字小文字を区別しない（`js_get` は区別する、`jscan.h:27`）。
 - ツールの関数の形（`tools.h:8`）も、ツールの中身も、そのまま。PC のテスト: 本物の cJSON（`test/cjson`）と、でたらめな入力で答えを比べる（jscan のテストと同じやり方）。
-- 段 2: `next/components/zclaw/cJSON.h`・`zc_cjson.c` に作った。表の関数のほかに、読む入口の `cJSON_ParseWithLength`（段 3 で `agent.c` がツールの引数の範囲を渡す）と、`cJSON_free`（何もしない）がある。本物とにせものは同じ名前なので 1 つのプログラムに入らない。テスト（`test/host/cjson_test.c`）は同じものを 2 回ビルドし、書き出した結果を比べる。本物との違い（厳密な JSON だけ・深さ 32 まで・`\u0000` と片方だけのサロゲートは U+FFFD・本文を写さない・引くたびに新しい節）は `cJSON.h` の頭に書いた。
+- 段 2: `agent/components/zclaw/cJSON.h`・`zc_cjson.c` に作った。表の関数のほかに、読む入口の `cJSON_ParseWithLength`（段 3 で `agent.c` がツールの引数の範囲を渡す）と、`cJSON_free`（何もしない）がある。本物とにせものは同じ名前なので 1 つのプログラムに入らない。テスト（`test/host/cjson_test.c`）は同じものを 2 回ビルドし、書き出した結果を比べる。本物との違い（厳密な JSON だけ・深さ 32 まで・`\u0000` と片方だけのサロゲートは U+FFFD・本文を写さない・引くたびに新しい節）は `cJSON.h` の頭に書いた。
 
 ### 4.1 確保の決まり（決定: `malloc`・`free` を繰り返さない）
 
@@ -207,7 +207,7 @@ TOOL_ENTRY("robot_outfit", "…", OUTFIT_SCHEMA,   zc_robot_outfit)
 
 `chat.cpp` の組み立ての移し方（`json_util.c` の置き換え）:
 - `json_util.h` の口（`json_build_request`・`json_parse_response`）は残さない。履歴の持ち方が違うからである。zclaw は 1 件 1,024 バイトの文字列 24 件（`json_util.h:11-18`、`config.h:16-17`）で、毎回作り直す。`chat.cpp` は 1 つの置き場に、返ってきた content を文字のまま足す（`chat.h` の頭のコメント、jscan-spec 10.1）。Web の結果と thinking を送り返すには、後のやり方が要る。
-- `chat.cpp`・`chat.h` を、ESP-IDF に依存しないまま `next/components/zclaw/zc_json.c` に移す。zclaw の `json_util.c` はビルドに入れない（今 `http_gate.c` を `zclaw.c` で、`memory.c` を `zc_tools.c` で置き換えているのと同じやり方）。`agent.c` の履歴の関数は中身を差し替える。`history_add("user")` → `chat_begin`、ツールの結果 → `chat_result`、巻き戻し → `chat_rollback`。返事を足すのは `chat_accept` が済ませる。
+- `chat.cpp`・`chat.h` を、ESP-IDF に依存しないまま `agent/components/zclaw/zc_json.c` に移す。zclaw の `json_util.c` はビルドに入れない（今 `http_gate.c` を `zclaw.c` で、`memory.c` を `zc_tools.c` で置き換えているのと同じやり方）。`agent.c` の履歴の関数は中身を差し替える。`history_add("user")` → `chat_begin`、ツールの結果 → `chat_result`、巻き戻し → `chat_rollback`。返事を足すのは `chat_accept` が済ませる。
 - 移るもの: 頭（model・`max_tokens` 8192・effort・fallbacks・system・tools・Web の 2 つ、`chat.cpp` の `write_head`）、`pause_turn` と container、断られたとき、`max_tokens` で切れたとき。頭は会話を忘れるときだけ書き直す。`cache_control` は今は付けていない。ツールの定義は、zclaw の表（名前・説明・スキーマの文字列）から `jw_raw` で書く。
 - 段 3: `Chat` に `tool_at`（道具の表を引く関数）を入れたときだけ、表の道具を頭に書く。入れなければ今のまま（`robot_motion`・`robot_outfit` を自分で書く。今の brain が使う）。brain が `agent.c` に替わったら（段 5）、今のままの側を消す。ツールの引数は写さない。返事の置き場の中の範囲を、にせの cJSON（`cJSON_ParseWithLength`）で読む。`zc_tools.c` の表には記憶と定期実行の道具がもう入っているので、段 5 で `zclaw_start` を呼ぶと Claude に見える（表から外すか、段 6 を一緒にする）。
 
@@ -215,7 +215,7 @@ TOOL_ENTRY("robot_outfit", "…", OUTFIT_SCHEMA,   zc_robot_outfit)
 
 zclaw の Kconfig に、機能ごとのスイッチはない（`Kconfig.projbuild` は鍵・スタブ・GPIO の範囲・初期化のピンだけ）。入れる・切るは次で決める。
 
-- どのファイルをビルドするか（`next/components/zclaw/CMakeLists.txt` の `SRCS`。今も自分で並べている）。呼ばれるが要らないものは、`zclaw.c` に空の関数を置く。ツールの表は、`tools.c` を自前のファイルで置き換えて持つ。上流でツールが増えても、勝手には入らない。
+- どのファイルをビルドするか（`agent/components/zclaw/CMakeLists.txt` の `SRCS`。今も自分で並べている）。呼ばれるが要らないものは、`zclaw.c` に空の関数を置く。ツールの表は、`tools.c` を自前のファイルで置き換えて持つ。上流でツールが増えても、勝手には入らない。
 
 | 機能 | 決め方 | やり方 |
 |---|---|---|
@@ -312,7 +312,7 @@ zclaw は PSRAM のない小さなボードが相手（README: 全部で 888 KiB
 3. **取り消しは、通信の途中では効かない**（最大 120 秒）。その間、次の頼みは待つ。調停役が見た目を先に片づけるので、止まったようには見えるが、次の返事は遅れる。門でも主のタスクを待つ。 主のタスクが顔を描いている間（1 枚 約 42 ms、`robot.cpp:81` のコメント）は答えが遅れる。待つ上限と、過ぎたときは BUSY、を仕様に書く。
 4. **定期実行と時計。** `cron_init` の SNTP と、仕様の `ntpSync`（まだ本体につないでいない）の、どちらが時計を持つかを決めていない。
 5. **上流の文字の検査は、`char` に符号があると日本語を断る**（`tools_common.c:23-28` の `c < 0x20`）。実機（xtensa・riscv）は符号がないので通る。PC のテストは `-funsigned-char` でビルドする（段 2 で見つけた）。
-6. **切り替えは 1 回**（段 4・5）。仕様と C を同時に替えるので、戻すときも一緒に戻す。zclaw の PC のテスト（`next/zclaw/test/host`）が jscan 化のあとも使えるかは、まだ見ていない。段 3: 上流の `test_agent.c` は使えなくなった（`agent.c` の `TEST_BUILD` の口を消した）。代わりは `test/host/agent_test.c`。
+6. **切り替えは 1 回**（段 4・5）。仕様と C を同時に替えるので、戻すときも一緒に戻す。zclaw の PC のテスト（`agent/zclaw/test/host`）が jscan 化のあとも使えるかは、まだ見ていない。段 3: 上流の `test_agent.c` は使えなくなった（`agent.c` の `TEST_BUILD` の口を消した）。代わりは `test/host/agent_test.c`。
 7. **つぶやきは、考えている間に合成を動かす。** 今の決まり（考えている間は音の部品を止める）を変える。TLS の計算と重なったときの顔の止まり（5a26cac で直した所）を、実機で測り直す。
 8. **Lua は、Claude が書いたコードを本体で動かす。** 囲い・命令の数・確保の上限・門の 4 つがそろうまで、表に入れない。
 9. **段 3 で残したこと。** 鍵に使えない文字が入っているときの検査（今は `zclaw_ask` の中）は、`agent.c` の道にはない（鍵がないときは `no_key` で終わる）。20 秒以内の同じ文を捨てる決まりは、会話 2 つで共通（声と Telegram で同じ文が続くと、後のものを捨てる）。`/stop`・`/resume` は、今は仕様（`SC_MSG_STOP`）が持つが、`agent.c` も持っている（段 4 でどちらかにする）。`/help` と `/settings` の答えは上流の英語のまま。

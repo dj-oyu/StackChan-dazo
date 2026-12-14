@@ -1,4 +1,4 @@
-// PC のテストのための代わり。zclaw の PC のテスト用のもの（next/zclaw/test/host）に、zclaw.c が使う分を足す
+// PC のテストのための代わり。zclaw の PC のテスト用のもの（agent/zclaw/test/host）に、zclaw.c が使う分を足す
 #pragma once
 #include_next "esp_log.h"
 #define ESP_LOG_ERROR 1

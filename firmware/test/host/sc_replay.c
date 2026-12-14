@@ -1,7 +1,7 @@
 // replay.py から使う PC 用の実行ファイル。
 // 標準入力から 1 行ずつ読み（sc_console の形式）、sc_core で遷移させ、そのたびに状態を JSON 1 行で出す。
 // 引数 device をつけると、実機と同じく、設定を打っている間のことは出さない。
-// QEMU・実機のファームも、同じ形式の行を UART で受ける（next/main/main.cpp）。
+// QEMU・実機のファームも、同じ形式の行を UART で受ける（agent/main/main.cpp）。
 #include <stdio.h>
 #include "sc_console.h"
 

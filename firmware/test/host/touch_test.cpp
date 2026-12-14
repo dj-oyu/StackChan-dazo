@@ -1,4 +1,4 @@
-// 指の動きからイベントを決める処理（next/main/apps/touch.cpp）のテスト。sc_core と合わせて動かす
+// 指の動きからイベントを決める処理（agent/main/apps/touch.cpp）のテスト。sc_core と合わせて動かす
 #include <stdio.h>
 #include <string.h>
 #include "apps/touch.h"

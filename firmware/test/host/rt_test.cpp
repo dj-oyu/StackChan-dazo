@@ -1,4 +1,4 @@
-// Realtime の声の会話の、ESP-IDF に依存しない部分（next/main/voice/rt.cpp）と、I2S0 の音の形（next/main/devices/pcm.cpp）のテスト:
+// Realtime の声の会話の、ESP-IDF に依存しない部分（agent/main/voice/rt.cpp）と、I2S0 の音の形（agent/main/devices/pcm.cpp）のテスト:
 // G.711（μ-law・A-law）の符号化と復号、16 kHz → 8 kHz、base64、WebSocket のフレームと手始めの要求、メッセージの組み立てと読み取り
 #include <math.h>
 #include <stdio.h>

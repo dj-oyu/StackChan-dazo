@@ -1,4 +1,4 @@
-// 絵の道具（next/components/draw/drawing.cpp）のテスト。引数の JSON から IR を作り、相手の側（next/svg の renderer）で描いた画素を見る
+// 絵の道具（agent/components/draw/drawing.cpp）のテスト。引数の JSON から IR を作り、相手の側（agent/svg の renderer）で描いた画素を見る
 #include "document.h"
 #include "source.h"
 #include <math.h>
@@ -223,7 +223,7 @@ int main(int, char **argv) {
     CHECK(colors("teal", ROLES) && strstr(s_text, "fill='#3FA9E0' style='stroke:#9CF5AE'") && strstr(s_text, "fill='url(#fade)'") && strstr(s_text, "fill='#F8F2FC'>var(--c3)<") && strstr(s_text, "fill=\"#0C1E2E\""));
     CHECK(colors("teal", "<svg><rect fill='url(#deep)'/></svg>") && strstr(s_text, "id=\"deep\"") && strstr(s_text, "id=\"fade\"") && strstr(s_text, "id=\"fade4\""));
     // Claude に渡す色の表（zc_json.c）は、本当の色と同じ
-    std::ifstream table_file(std::string(__FILE__).substr(0, std::string(__FILE__).find_last_of("/\\") + 1) + "../../next/components/zclaw/zc_json.c");
+    std::ifstream table_file(std::string(__FILE__).substr(0, std::string(__FILE__).find_last_of("/\\") + 1) + "../../agent/components/zclaw/zc_json.c");
     const std::string table((std::istreambuf_iterator<char>(table_file)), {});
     for (const char *name : {"violet", "teal", "maroon", "plum", "navy"}) {
         CHECK(colors(name, "<svg><text>@ var(--bg)</text><g id='@: bg var(--bg), panel var(--panel), line var(--line), glow var(--glow), c1 var(--c1), c2 var(--c2), c3 var(--c3), c4 var(--c4), c5 var(--c5)@'/></svg>"));

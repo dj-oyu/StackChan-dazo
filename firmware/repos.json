@@ -32,47 +32,47 @@
     },
     {
         "url": "https://github.com/tnm/zclaw.git",
-        "path": "next/zclaw",
+        "path": "agent/zclaw",
         "branch": "e3ad271244c1f2e01f4df6e81c2bab346e95d1b1",
         "patch": "patches/zclaw.patch"
     },
     {
         "url": "https://github.com/dj-oyu/cardputer-adv-pocketjs.git",
-        "path": "next/skk",
+        "path": "agent/skk",
         "branch": "c59276df6ec15e58a865981e34674e4c3c65cb38"
     },
     {
         "url": "https://github.com/dj-oyu/esp32p4-mqjs.git",
-        "path": "next/skk_prep",
+        "path": "agent/skk_prep",
         "branch": "a901d0e685dbc4cf48c505dabeaeb46532cc8679"
     },
     {
         "url": "https://github.com/ayutaz/sanoTTS-jp.git",
-        "path": "next/sanotts",
+        "path": "agent/sanotts",
         "branch": "b98a08eb958dcb2c753d43ca8ecd165ae6e2a390",
         "patch": "patches/sanotts.patch"
     },
     {
         "url": "https://github.com/espressif/esp-video-components.git",
-        "path": "next/esp-video-components",
+        "path": "agent/esp-video-components",
         "branch": "f9414be3aad71589cdbe4fb963e4a6ffeb080f75",
         "patch": "patches/esp_cam_sensor.patch"
     },
     {
         "url": "https://github.com/CamM2325/microlink.git",
-        "path": "next/microlink",
+        "path": "agent/microlink",
         "branch": "b454b160c47c33d2c59f0230964bfbda0a409945",
         "patch": "patches/microlink.patch"
     },
     {
         "url": "https://github.com/esp-mosaico/esp-mosaico-bsp.git",
-        "path": "next/esp-mosaico-bsp",
+        "path": "agent/esp-mosaico-bsp",
         "branch": "72705d960806c6c0890d465ce2e617ac9ea5beba",
         "patch": "patches/esp-mosaico-bsp.patch"
     },
     {
         "url": "https://github.com/dj-oyu/esp32-dual-svg-renderer.git",
-        "path": "next/svg",
+        "path": "agent/svg",
         "branch": "8f95b793c1756f6057ec1b11597cb61b252a3286"
     },
     {

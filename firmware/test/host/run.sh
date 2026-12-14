@@ -33,33 +33,33 @@ zig cc -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-
 pids+=("$!:build")
 
 # 顔と首の動き（ESP-IDF に依存しない部分）。仕様のトレースとは別に試す
-next="$here/../../next"
-(zig c++ -std=c++17 -O1 -g -Wall -Wextra -Werror -I"$next/main/robot" -I"$next/components/face3d/include" -I"$next/components/lipsync/include"   "$next/main/robot/motion.cpp" "$next/components/lipsync/lips.cpp" "$here/motion_test.cpp" -o "$out/motion_test.exe" && "$out/motion_test.exe") >"$log/motion.txt" 2>&1 &
+agent="$here/../../agent"
+(zig c++ -std=c++17 -O1 -g -Wall -Wextra -Werror -I"$agent/main/robot" -I"$agent/components/face3d/include" -I"$agent/components/lipsync/include"   "$agent/main/robot/motion.cpp" "$agent/components/lipsync/lips.cpp" "$here/motion_test.cpp" -o "$out/motion_test.exe" && "$out/motion_test.exe") >"$log/motion.txt" 2>&1 &
 pids+=("$!:motion")
-(zig c++ -std=c++17 -O1 -g -Wall -Wextra -Werror -I"$next/components/lipsync/include" "$next/components/lipsync"/*.cpp "$here/lips_test.cpp" -o "$out/lips_test.exe" && "$out/lips_test.exe") >"$log/lips.txt" 2>&1 &
+(zig c++ -std=c++17 -O1 -g -Wall -Wextra -Werror -I"$agent/components/lipsync/include" "$agent/components/lipsync"/*.cpp "$here/lips_test.cpp" -o "$out/lips_test.exe" && "$out/lips_test.exe") >"$log/lips.txt" 2>&1 &
 pids+=("$!:lips")
 
 # Claude との会話の組み立て（jscan で読み書きする）。cJSON は答え合わせにだけ使う（ファームには入らない）。
 # repos.json で test/cjson に取ってくる（ファームが使っていたのと同じ v1.7.19）
 cjson="$here/../cjson"
-jscan="$next/components/jscan"
+jscan="$agent/components/jscan"
 [ -f "$cjson/cJSON.c" ] || { echo "cJSON がない。先に python fetch_repos.py test/cjson で取ってくる"; exit 1; }
 (zig cc -O1 -I"$cjson" -c "$cjson/cJSON.c" -o "$out/cjson.o" &&
  for c in jscan jscan_cls; do zig cc -std=c11 -O1 -I"$jscan/include" -c "$jscan/$c.c" -o "$out/c_$c.o" || exit 1; done &&
- zig cc -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-trap=undefined -I"$core/include" -I"$jscan/include" -I"$next/components/zclaw/include" \
-   -c "$next/components/zclaw/zc_json.c" -o "$out/zc_json.o" &&
- zig c++ -std=c++17 -O1 -g -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-trap=undefined -I"$next/components/zclaw/include" -I"$core/include" -I"$cjson" -I"$jscan/include" \
+ zig cc -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-trap=undefined -I"$core/include" -I"$jscan/include" -I"$agent/components/zclaw/include" \
+   -c "$agent/components/zclaw/zc_json.c" -o "$out/zc_json.o" &&
+ zig c++ -std=c++17 -O1 -g -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-trap=undefined -I"$agent/components/zclaw/include" -I"$core/include" -I"$cjson" -I"$jscan/include" \
    "$here/chat_test.cpp" "$out/zc_json.o" "$out/cjson.o" "$out/c_jscan.o" "$out/c_jscan_cls.o" -o "$out/chat_test.exe" && "$out/chat_test.exe") >"$log/chat.txt" 2>&1 &
 pids+=("$!:chat")
 
-# 絵の道具（components/draw）: SVG と動きの表を読み、next/svg の描く側で本当に描いて、画素で確かめる
-svg="$next/svg"; draw="$next/components/draw"
-[ -f "$svg/interpreter/interpreter.c" ] || { echo "SVG の変換がない。firmware で python fetch_repos.py next/svg を実行する"; exit 1; }
+# 絵の道具（components/draw）: SVG と動きの表を読み、agent/svg の描く側で本当に描いて、画素で確かめる
+svg="$agent/svg"; draw="$agent/components/draw"
+[ -f "$svg/interpreter/interpreter.c" ] || { echo "SVG の変換がない。firmware で python fetch_repos.py agent/svg を実行する"; exit 1; }
 vinc="-DSVG_ANIM_MAX_NODES=64u -DSVG_ANIM_MAX_TRACKS=96u -DSVG_RENDER_MAX_PATH_NODES=64u -I$svg/interpreter -I$svg/protocol -I$svg/renderer"
 (for c in interpreter/interpreter interpreter/svg_anim interpreter/svg_ttf_provider protocol/ir_framing renderer/renderer renderer/renderer_pie renderer/renderer_fx; do zig cc -std=c11 -O1 $vinc -c "$svg/$c.c" -o "$out/v_$(basename "$c").o" || exit 1; done &&
  for c in jscan jscan_cls; do zig cc -std=c11 -O1 -I"$jscan/include" -c "$jscan/$c.c" -o "$out/v_$c.o" || exit 1; done &&
  zig c++ -std=c++17 -O1 -g -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-trap=undefined $vinc -I"$draw" -I"$jscan/include" \
-   "$draw/drawing.cpp" "$draw/document.cpp" "$draw/pages.cpp" "$draw/palette.cpp" "$draw/source.cpp" "$here/draw_test.cpp" "$out"/v_*.o -o "$out/draw_test.exe" && "$out/draw_test.exe" "$next/font/jp_sans.ttf") >"$log/draw.txt" 2>&1 &
+   "$draw/drawing.cpp" "$draw/document.cpp" "$draw/pages.cpp" "$draw/palette.cpp" "$draw/source.cpp" "$here/draw_test.cpp" "$out"/v_*.o -o "$out/draw_test.exe" && "$out/draw_test.exe" "$agent/font/jp_sans.ttf") >"$log/draw.txt" 2>&1 &
 pids+=("$!:draw")
 
 # JSON の読み書き（jscan）。素直な構文解析と cJSON を答え合わせの相手にする（docs/jscan-spec.md の 8 章）
@@ -74,7 +74,7 @@ pids+=("$!:jscan")
 pids+=("$!:jsample")
 
 # Telegram の JSON（zclaw の telegram.c から呼ぶ tg_json）。cJSON を答え合わせの相手にする
-zc="$next/components/zclaw"
+zc="$agent/components/zclaw"
 (zig cc -O1 -I"$cjson" -c "$cjson/cJSON.c" -o "$out/t_cjson.o" &&
  for c in jscan jscan_cls; do zig cc -std=c11 -O1 -I"$jscan/include" -c "$jscan/$c.c" -o "$out/t_$c.o" || exit 1; done &&
  zig cc -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-trap=undefined -I"$jscan/include" -c "$zc/tg_json.c" -o "$out/tg_json.o" &&
@@ -82,7 +82,7 @@ zc="$next/components/zclaw"
    "$here/tg_test.cpp" "$out/tg_json.o" "$out/t_cjson.o" "$out/t_jscan.o" "$out/t_jscan_cls.o" -o "$out/tg_test.exe" && "$out/tg_test.exe") >"$log/tg.txt" 2>&1 &
 pids+=("$!:tg")
 
-# にせの cJSON（next/components/zclaw/cJSON.h。zclaw のソースにだけ見せる）。同じテストを本物の cJSON とにせものでビルドし、
+# にせの cJSON（agent/components/zclaw/cJSON.h。zclaw のソースにだけ見せる）。同じテストを本物の cJSON とにせものでビルドし、
 # それぞれが書き出した結果をバイトまで比べる。にせものだけの決まり（置き場が足りないとき・根の数）は、にせもののビルドが自分で確かめる
 kflags="-std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-trap=undefined"
 (zig cc -O1 -I"$cjson" -c "$cjson/cJSON.c" -o "$out/k_cjson.o" &&
@@ -96,9 +96,9 @@ kflags="-std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize
 pids+=("$!:cjson")
 
 # zclaw の道具（自前の表 zc_tools.c と、上流の tools_memory.c・tools_cron.c・cron.c）。NVS は tools_test.c の中の表。
-# FreeRTOS と esp_err.h・esp_log.h の代わりは zclaw の PC のテスト用のもの（next/zclaw/test/host）を借り、足りない分は shim に置く。
+# FreeRTOS と esp_err.h・esp_log.h の代わりは zclaw の PC のテスト用のもの（agent/zclaw/test/host）を借り、足りない分は shim に置く。
 # 実機（xtensa・riscv）は char に符号がないので、同じにする（符号があると、上流の検査が日本語を制御文字と見て断る）
-zt="$next/zclaw"
+zt="$agent/zclaw"
 tflags="-O1 -g -Wall -Wextra -Werror -funsigned-char -fsanitize=undefined -fno-sanitize-trap=undefined -I$zc -I$here/shim -I$zt/main -I$zt/test/host -I$jscan/include"
 (for c in "$jscan/jscan.c" "$jscan/jscan_cls.c" "$zt"/main/{cron,cron_utils,tools_cron,tools_memory,memory_keys,tools_common}.c \
           "$zt/test/host/mock_freertos.c" "$zc/zc_tools.c" "$zc/zc_cjson.c"; do
@@ -115,7 +115,7 @@ aflags="$tflags -I$zc/include -I$core/include"
 pids+=("$!:agent")
 
 # microlink（Tailscale）の JSON（ml_json）。今の microlink の cJSON の読み方を答え合わせの相手にする（docs/jscan-spec.md 10.9）
-mj="$next/components/ml_json"
+mj="$agent/components/ml_json"
 (zig cc -O1 -I"$cjson" -c "$cjson/cJSON.c" -o "$out/m_cjson.o" &&
  for c in jscan jscan_cls; do zig cc -std=c11 -O1 -I"$jscan/include" -c "$jscan/$c.c" -o "$out/m_$c.o" || exit 1; done &&
  zig cc -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-trap=undefined -I"$jscan/include" -I"$mj/include" -c "$mj/ml_json.c" -o "$out/ml_json.o" &&
@@ -124,14 +124,14 @@ mj="$next/components/ml_json"
 pids+=("$!:ml_json")
 
 # microlink のパケットのフィルター。cJSON で読む元の版（v2.3.0 を git から取り出す）と、jscan で読む版（パッチ後）を比べる
-ml="$next/microlink/components/microlink"
-[ -f "$ml/src/ml_filter.c" ] || { echo "microlink がない。firmware で python fetch_repos.py next/microlink を実行する"; exit 1; }
+ml="$agent/microlink/components/microlink"
+[ -f "$ml/src/ml_filter.c" ] || { echo "microlink がない。firmware で python fetch_repos.py agent/microlink を実行する"; exit 1; }
 mo="$out/ml_orig"; mkdir -p "$mo"
 o_names="init reset update_from_map set_local set_local6 check_inbound note_outbound get_stats"
 o_defs=""; for f in $o_names; do o_defs="$o_defs -Dml_filter_$f=o_ml_filter_$f"; done
 mflags="-std=c11 -O1 -g -Wall -Wextra -Werror -Wno-unused-parameter -fsanitize=undefined -fno-sanitize-trap=undefined -I$here/shim"   # PC ではログが空なので、使われない引数がある
-(git -C "$next/microlink" show b454b16:components/microlink/src/ml_filter.c >"$mo/ml_filter.c" &&
- git -C "$next/microlink" show b454b16:components/microlink/include/ml_filter.h >"$mo/ml_filter.h" &&
+(git -C "$agent/microlink" show b454b16:components/microlink/src/ml_filter.c >"$mo/ml_filter.c" &&
+ git -C "$agent/microlink" show b454b16:components/microlink/include/ml_filter.h >"$mo/ml_filter.h" &&
  zig cc -O1 -I"$cjson" -c "$cjson/cJSON.c" -o "$out/f_cjson.o" &&
  for c in jscan jscan_cls; do zig cc -std=c11 -O1 -I"$jscan/include" -c "$jscan/$c.c" -o "$out/f_$c.o" || exit 1; done &&
  zig cc $mflags -I"$ml/include" -c "$ml/src/ml_routes.c" -o "$out/f_routes.o" &&
@@ -144,45 +144,45 @@ pids+=("$!:ml_filter")
 
 # 指の動きからイベントを決める処理（キーボード・設定画面）
 (zig cc -std=c11 -O1 -I"$core/include" -c "$core/sc_core.c" -o "$out/t_core.o" && zig cc -std=c11 -O1 -I"$core/include" -c "$core/kbd.c" -o "$out/t_kbd.o" &&
- zig c++ -std=c++17 -O1 -g -Wall -Wextra -Werror -I"$next/main" -I"$core/include" "$next/main/apps/touch.cpp" "$here/touch_test.cpp" "$out/t_core.o" "$out/t_kbd.o" -o "$out/touch_test.exe" && "$out/touch_test.exe") >"$log/touch.txt" 2>&1 &
+ zig c++ -std=c++17 -O1 -g -Wall -Wextra -Werror -I"$agent/main" -I"$core/include" "$agent/main/apps/touch.cpp" "$here/touch_test.cpp" "$out/t_core.o" "$out/t_kbd.o" -o "$out/touch_test.exe" && "$out/touch_test.exe") >"$log/touch.txt" 2>&1 &
 pids+=("$!:touch")
 
 # 文字起こしの前後（log-Mel・話し終わりの検出・CTC の読み出し）。モデル（esp-dl）は実機だけ
-(zig c++ -std=c++17 -O1 -g -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-trap=undefined -I"$next/main" "$next/main/voice/listen.cpp" "$here/listen_test.cpp" -o "$out/listen_test.exe" && "$out/listen_test.exe") >"$log/listen.txt" 2>&1 &
+(zig c++ -std=c++17 -O1 -g -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-trap=undefined -I"$agent/main" "$agent/main/voice/listen.cpp" "$here/listen_test.cpp" -o "$out/listen_test.exe" && "$out/listen_test.exe") >"$log/listen.txt" 2>&1 &
 pids+=("$!:listen")
 
 # Realtime の声の会話の形の変換（G.711・16 → 8 kHz・base64・WebSocket のフレーム・メッセージ）と、I2S0 の 25 → 16 kHz。つなぐところは実機だけ
 (for c in jscan jscan_cls; do zig cc -std=c11 -O1 -I"$jscan/include" -c "$jscan/$c.c" -o "$out/r_$c.o" || exit 1; done &&
- zig c++ -std=c++17 -O1 -g -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-trap=undefined -I"$next/main" -I"$jscan/include"    "$next/main/voice/rt.cpp" "$next/main/devices/pcm.cpp" "$here/rt_test.cpp" "$out/r_jscan.o" "$out/r_jscan_cls.o" -o "$out/rt_test.exe" && "$out/rt_test.exe") >"$log/rt.txt" 2>&1 &
+ zig c++ -std=c++17 -O1 -g -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-trap=undefined -I"$agent/main" -I"$jscan/include"    "$agent/main/voice/rt.cpp" "$agent/main/devices/pcm.cpp" "$here/rt_test.cpp" "$out/r_jscan.o" "$out/r_jscan_cls.o" -o "$out/rt_test.exe" && "$out/rt_test.exe") >"$log/rt.txt" 2>&1 &
 pids+=("$!:rt")
 
 # ログ画面の行をためる処理（鍵を伏せることも）
-(zig c++ -std=c++17 -O1 -g -Wall -Wextra -Werror -I"$next/main" "$next/main/apps/log.cpp" "$here/log_test.cpp" -o "$out/log_test.exe" && "$out/log_test.exe") >"$log/log.txt" 2>&1 &
+(zig c++ -std=c++17 -O1 -g -Wall -Wextra -Werror -I"$agent/main" "$agent/main/apps/log.cpp" "$here/log_test.cpp" -o "$out/log_test.exe" && "$out/log_test.exe") >"$log/log.txt" 2>&1 &
 pids+=("$!:log")
 
 # 文字の液晶（LCD1602）に流す文字列
-(zig c++ -std=c++17 -O1 -g -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-trap=undefined -I"$next/main" "$next/main/devices/marquee.cpp" "$here/marquee_test.cpp" -o "$out/marquee_test.exe" && "$out/marquee_test.exe") >"$log/marquee.txt" 2>&1 &
+(zig c++ -std=c++17 -O1 -g -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-trap=undefined -I"$agent/main" "$agent/main/devices/marquee.cpp" "$here/marquee_test.cpp" -o "$out/marquee_test.exe" && "$out/marquee_test.exe") >"$log/marquee.txt" 2>&1 &
 pids+=("$!:marquee")
 
 # かな漢字変換の辞書引き。小さなテスト用の辞書を skk_prep.py で作って引く
-skk="$next/skk/components/skk_core"
-[ -f "$skk/skk_dict.c" ] && [ -f "$next/skk_prep/tools/skk_prep.py" ] || { echo "skk がない。firmware で python fetch_repos.py next/skk next/skk_prep を実行する"; exit 1; }
-(python "$next/skk_prep/tools/skk_prep.py" build "$here/test_dict.txt" --encoding utf-8 -q -o "$out/test_dict.bin" &&
+skk="$agent/skk/components/skk_core"
+[ -f "$skk/skk_dict.c" ] && [ -f "$agent/skk_prep/tools/skk_prep.py" ] || { echo "skk がない。firmware で python fetch_repos.py agent/skk agent/skk_prep を実行する"; exit 1; }
+(python "$agent/skk_prep/tools/skk_prep.py" build "$here/test_dict.txt" --encoding utf-8 -q -o "$out/test_dict.bin" &&
  for c in "$core/sc_core.c" "$core/kbd.c" "$skk/skk_dict.c" "$skk/skk_kana.c"; do zig cc -std=c11 -O1 -I"$core/include" -I"$skk/include" -c "$c" -o "$out/d_$(basename "$c").o" || exit 1; done &&
- zig c++ -std=c++17 -O1 -g -Wall -Wextra -Werror -I"$next/main" -I"$core/include" -I"$skk/include" "$next/main/dict.cpp" "$here/dict_test.cpp" "$out"/d_*.o -o "$out/dict_test.exe" && "$out/dict_test.exe" "$out/test_dict.bin") >"$log/dict.txt" 2>&1 &
+ zig c++ -std=c++17 -O1 -g -Wall -Wextra -Werror -I"$agent/main" -I"$core/include" -I"$skk/include" "$agent/main/dict.cpp" "$here/dict_test.cpp" "$out"/d_*.o -o "$out/dict_test.exe" && "$out/dict_test.exe" "$out/test_dict.bin") >"$log/dict.txt" 2>&1 &
 pids+=("$!:dict")
 
 # 読み上げの辞書引き: 前処理（半角 → 全角）と、詰め直した辞書（rec5 と poolz）の全エントリが配布の辞書と一致するか。
-# 配布の辞書は大きいので Git に入れていない。next/voice_data.ps1 で取ってきたときだけ辞書も試す
-sano="$next/sanotts/csrc"
-[ -f "$sano/jdict.c" ] || { echo "sanoTTS-jp がない。firmware で python fetch_repos.py next/sanotts を実行する"; exit 1; }
-tdict="$next/components/tts_dict"
-python "$next/en_kana_pack.py" --chunk 16 "$out/en_kana_test.bin" "$here/en_kana_test.tsv" >/dev/null ||
+# 配布の辞書は大きいので Git に入れていない。agent/voice_data.ps1 で取ってきたときだけ辞書も試す
+sano="$agent/sanotts/csrc"
+[ -f "$sano/jdict.c" ] || { echo "sanoTTS-jp がない。firmware で python fetch_repos.py agent/sanotts を実行する"; exit 1; }
+tdict="$agent/components/tts_dict"
+python "$agent/en_kana_pack.py" --chunk 16 "$out/en_kana_test.bin" "$here/en_kana_test.tsv" >/dev/null ||
   { echo "英単語のテスト用の辞書を作れない"; exit 1; }
 zig build-obj -O ReleaseSafe -fno-emit-h "$here/inflate.zig" -femit-bin="$out/inflate.o" || { echo "inflate.zig を作れない"; exit 1; }
-tts="$next/voice_data/dl/k1-dict-135000-4mb.bin"
-targs=(); [ -f "$tts" ] && targs=("$tts" "$out/tts_dict.bin") || echo "読み上げの辞書は試さない（pwsh -File next/voice_data.ps1 が要る）"
-( { [ ${#targs[@]} -eq 0 ] || python "$next/tts_dict_pack.py" "$tts" "$out/tts_dict.bin"; } &&
+tts="$agent/voice_data/dl/k1-dict-135000-4mb.bin"
+targs=(); [ -f "$tts" ] && targs=("$tts" "$out/tts_dict.bin") || echo "読み上げの辞書は試さない（pwsh -File agent/voice_data.ps1 が要る）"
+( { [ ${#targs[@]} -eq 0 ] || python "$agent/tts_dict_pack.py" "$tts" "$out/tts_dict.bin"; } &&
  zig cc -std=c11 -O1 -DCHARSET_UTF_8 -c "$sano/openjtalk/text2mecab.c" -o "$out/text2mecab.o" &&
  zig cc -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-trap=undefined -I"$sano" -I"$sano/openjtalk" \
    -I"$tdict/include" "$here/tts_dict_test.c" "$sano/jdict.c" "$tdict/en_kana.c" "$tdict/tts_text.c" \
@@ -191,9 +191,9 @@ targs=(); [ -f "$tts" ] && targs=("$tts" "$out/tts_dict.bin") || echo "読み上
 pids+=("$!:tts")
 
 # 英単語 → カタカナの読み: テスト用の小さい辞書で引き方と置き換えを確かめ、取ってきたデータがあれば本物の辞書でも試す
-kana="$next/voice_data/dl/kanalizer-dataset.jsonl"
+kana="$agent/voice_data/dl/kanalizer-dataset.jsonl"
 eargs=(); [ -f "$kana" ] && eargs=("$out/en_kana.bin")
-( { [ ${#eargs[@]} -eq 0 ] || python "$next/en_kana_pack.py" "$out/en_kana.bin" "$kana" "$next/en_kana_extra.tsv"; } &&
+( { [ ${#eargs[@]} -eq 0 ] || python "$agent/en_kana_pack.py" "$out/en_kana.bin" "$kana" "$agent/en_kana_extra.tsv"; } &&
   zig cc -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-trap=undefined \
     -I"$tdict/include" "$here/en_kana_test.c" "$tdict/en_kana.c" "$out/inflate.o" -o "$out/en_kana_test.exe" &&
   "$out/en_kana_test.exe" "$out/en_kana_test.bin" "${eargs[@]}") >"$log/en_kana.txt" 2>&1 &

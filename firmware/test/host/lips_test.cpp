@@ -1,4 +1,4 @@
-// 口パクの時間の動きと、画面との時刻合わせ（next/components/lipsync）のテスト。音素の並びと声の大きさから、口がいつどう動くか
+// 口パクの時間の動きと、画面との時刻合わせ（agent/components/lipsync）のテスト。音素の並びと声の大きさから、口がいつどう動くか
 #include "lip_aim.h"
 #include "lips.h"
 #include <math.h>

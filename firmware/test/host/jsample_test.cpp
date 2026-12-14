@@ -1,4 +1,4 @@
-// 文字の雨に流す字の、飛び飛び読み（next/components/jscan/jsample.c）の PC のテスト
+// 文字の雨に流す字の、飛び飛び読み（agent/components/jscan/jsample.c）の PC のテスト
 //   zig cc -std=c11 -O2 -I$J/include -c $J/jsample.c $J/jscan_cls.c && zig c++ -std=c++17 -O2 -I$J/include jsample_test.cpp jsample.o jscan_cls.o
 #include <stdio.h>
 #include <string.h>

@@ -2,7 +2,7 @@
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
-#include "esp_err.h"   // zclaw の PC のテスト用のもの（next/zclaw/test/host）
+#include "esp_err.h"   // zclaw の PC のテスト用のもの（agent/zclaw/test/host）
 
 #define ESP_ERR_NVS_NOT_FOUND 0x1102
 #define ESP_ERR_NVS_INVALID_LENGTH 0x110c

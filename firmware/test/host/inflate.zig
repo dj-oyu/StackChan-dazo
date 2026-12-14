@@ -1,4 +1,4 @@
-// PC のテスト用の jdict_inflate（raw deflate を展開する）。本体では ROM の tinfl を使う（next/components/tts_dict）。
+// PC のテスト用の jdict_inflate（raw deflate を展開する）。本体では ROM の tinfl を使う（agent/components/tts_dict）。
 // 展開したバイト数を返す。壊れている・dst に入りきらないときは -1
 const std = @import("std");
 

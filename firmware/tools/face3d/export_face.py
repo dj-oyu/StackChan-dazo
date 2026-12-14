@@ -1,4 +1,4 @@
-"""ゴールデンの .blend から、実機用のデータ next/components/face3d/face3d_data.cpp を作る（.blend は保存しない）。
+"""ゴールデンの .blend から、実機用のデータ agent/components/face3d/face3d_data.cpp を作る（.blend は保存しない）。
 
   blender --background --factory-startup --python export_face.py -- <.blend> <blender フォルダー（make_parts.py など）> <出力 .cpp> <結果のテキスト>
 

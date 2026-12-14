@@ -1,4 +1,4 @@
-// 動き（next/main/robot/motion.cpp）のテスト。顔と首が、1 つの定義からゆるく連動することを確かめる
+// 動き（agent/main/robot/motion.cpp）のテスト。顔と首が、1 つの定義からゆるく連動することを確かめる
 #include "motion.h"
 #include <math.h>
 #include <stdio.h>

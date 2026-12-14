@@ -1,5 +1,5 @@
-// 文字起こしの前後の処理（next/main/voice/listen.cpp）のテスト: log-Mel、話し終わりの検出、CTC の読み出し（ビーム探索）。
-// 読み上げの字幕（next/main/voice/caption.h）: 原文の文の切り方と、聞こえている位置から出す文を選ぶところ
+// 文字起こしの前後の処理（agent/main/voice/listen.cpp）のテスト: log-Mel、話し終わりの検出、CTC の読み出し（ビーム探索）。
+// 読み上げの字幕（agent/main/voice/caption.h）: 原文の文の切り方と、聞こえている位置から出す文を選ぶところ
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
