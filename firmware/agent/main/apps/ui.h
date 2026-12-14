@@ -6,7 +6,7 @@
 #include "sc_core.h"
 
 // 状態が変わるたびに呼ぶ。出すページが変わったら "ui: guide=<ページ|none>" をログに出す（QEMU のテストが見る）
-// 画面を描き直すときは true を返す。そのときは、画面の全部の帯を ui_band で描く
+// 画面を描き直すとき（ホームで顔に重ねる物が変わったときも）は true を返す。そのときは、画面の全部の帯を ui_band で描く
 bool ui_show(const sc_world_t *w);
 void ui_band(const Band &b);
 void ui_home(const Band &b);    // ホームで、顔の上に重ねて描く（ログのマークと、出ていれば入力欄か吹き出し）

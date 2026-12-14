@@ -182,12 +182,14 @@ int ui_set_reply(const char *text) {
     return s_pages;
 }
 
-static void find_page() {
-    if (!s_reply || s_w->bubble == s_bubble) return;
+static bool find_page() {   // 見せるページが変わったら true
+    if (s_w->bubble == s_bubble) return false;
     s_bubble = s_w->bubble;
+    if (!s_reply) return true;
     s_from = s_reply;
     for (int i = s_pages - s_bubble; i > 0; i--) s_from = page_end(s_from);
     s_to = page_end(s_from);
+    return true;
 }
 
 static void draw_bubble(const Band &b) {
@@ -315,18 +317,21 @@ static void show_guide(int page) {
 bool ui_show(const sc_world_t *w) {
     static bool typing = false;
     static int chosen;
+    static bool field;
+    static sc_mode_t mode;
     const bool was_typing = typing;
     s_w = w;
     typing = w->kbd != SC_KOFF;
     update_reveal();
-    find_page();
+    const bool over = find_page() || w->field != field || w->mode != mode;   // ホームで顔に重ねる物（ui_home）が変わった
+    field = w->field, mode = w->mode;
     if (w->log != SC_LOFF) logview_load(w);
     bool form = w->screen == SC_ONBOARDING;
     int guide = form ? (int)w->guide : -1;
     bool sentry = w->mode == SC_SENTRY;
     const bool worn = w->screen == SC_SETTINGS && w->outfit * 2 + w->provider != chosen;   // 設定画面の、今の服か音声の名前が変わる
     chosen = w->outfit * 2 + w->provider;
-    if (w->log == SC_LOFF && !typing && !was_typing && !worn && guide == s_shown_guide && (int)w->screen == s_shown_screen && sentry == s_shown_sentry)
+    if (w->log == SC_LOFF && !typing && !was_typing && !worn && !over && guide == s_shown_guide && (int)w->screen == s_shown_screen && sentry == s_shown_sentry)
         return false;
     if (form) show_guide(guide);
     else show_screen(w);
