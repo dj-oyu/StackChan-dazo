@@ -33,7 +33,7 @@
 
 ### 2. P4 の小さいキャッシュを Cardputer へ、RSS の組版を P4 へ
 
-[P4 版](https://github.com/dj-oyu/guition-jc4880p443c/blob/58d23fbc3bb873877f70cb8c56c79206bf12e913/firmware/components/mu_render/src/mu_text.c) は字形キャッシュの目安が 64 KiB、64 バケット。[StackChan 版](../agent/components/mu/src/mu_text.c) と Cardputer 版は 3 MiB、2,048 バケット。3 MiB は事前確保量ではなく、超過後のミスで全消去するしきい値。32 bit ポインタの表だけなら 8,192 B と 256 B で、差は 7,936 B。PSRAM なしの Cardputer で小さい表を試す理由がある。
+[P4 版](https://github.com/dj-oyu/guition-jc4880p443c/blob/58d23fbc3bb873877f70cb8c56c79206bf12e913/firmware/components/mu_render/src/mu_text.c) は字形キャッシュの目安が 64 KiB、64 バケット。[StackChan 版](../agent/components/mu_render/src/mu_text.c) と Cardputer 版は 3 MiB、2,048 バケット。3 MiB は事前確保量ではなく、超過後のミスで全消去するしきい値。32 bit ポインタの表だけなら 8,192 B と 256 B で、差は 7,936 B。PSRAM なしの Cardputer で小さい表を試す理由がある。
 
 表の大きさ、字形の予算、外部 RAM 優先の有無を設定可能にする。表のビット数とハッシュのシフト量は同じ定義から作る。ラベルは組版済みの字形を参照するため、キャッシュ更新時には世代と再配置を一緒に扱う。小さい予算での長文、割り当て失敗、フォントなしの表示も試験に含める。
 

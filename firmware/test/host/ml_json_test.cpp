@@ -1,5 +1,5 @@
 // microlink の JSON（agent/components/ml_json）のテスト。docs/jscan-spec.md 10.9 の段 1。
-// 答え合わせの相手は「今の microlink のコード」である。ml_coord.c（v2.3.0）の cJSON で読む箇所を、ログとキューを除いて
+// 答え合わせの相手は「元の microlink のコード」である。ml_coord.c（v2.3.0）の cJSON で読む箇所を、ログとキューを除いて
 // 下の ref_* に写し、でたらめな MapResponse を両方で読んで結果を比べる。本物の MapResponse（鍵と IP を含む）は使わない
 #include <climits>
 #include <cstdint>
@@ -30,7 +30,7 @@ static bool ip6_stub(const char *t, uint8_t out[16]) {
     return true;
 }
 
-// ---- 今の microlink（ml_coord.c v2.3.0）の読み方 ----
+// ---- 元の microlink（ml_coord.c v2.3.0）の読み方 ----
 
 static int hex_nibble(char c) {
     if (c >= '0' && c <= '9') return c - '0';
@@ -607,7 +607,7 @@ static void hand() {
 }
 
 // ---- 書く側（段 2）----
-// 今の microlink（do_register・do_fetch_peers・do_start_long_poll・do_send_endpoint_update と add_hostinfo・
+// 元の microlink（do_register・do_fetch_peers・do_start_long_poll・do_send_endpoint_update と add_hostinfo・
 // add_endpoints_to_json）が cJSON で組み立てる木を写したもの。ml_json_request の出力とバイトまで比べる
 
 static void ref_hostinfo(const ml_json_req_t *r, cJSON *root) {

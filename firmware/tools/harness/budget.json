@@ -32,13 +32,13 @@
     "firmware/test/host/jscan_test.cpp": 580,
     "firmware/agent/components/mu/src/mu_core.c": 956,
     "firmware/agent/components/mu/src/mu_disp.c": 606,
-    "firmware/agent/components/mu/src/mu_text.c": 632,
+    "firmware/agent/components/mu_render/src/mu_text.c": 632,
     "firmware/agent/components/mu_ttf/mu_ttf.c": 404,
     "firmware/test/host/ml_json_test.cpp": 715
   },
   "default_max_lines_c": 400,
   "areas": {
-    "_doc": "置き場所ごとの行数とファイル数の上限。§15.5 の新規コードの見込み（5,000〜5,500 行）をここで割り振る。まだない置き場所は 0 から始め、作るときに増やす",
+    "_doc": "置き場所ごとの行数とファイル数の上限。まだない置き場所は、作るときに足す",
     "firmware/components/sc_core": {
       "max_lines": 1130,
       "max_files": 5
@@ -74,10 +74,6 @@
     "firmware/agent/components/tts_dict": {
       "max_lines": 315,
       "max_files": 5
-    },
-    "firmware/agent/components/ui_font": {
-      "max_lines": 80,
-      "max_files": 2
     },
     "firmware/agent/components/ml_json": {
       "max_lines": 460,

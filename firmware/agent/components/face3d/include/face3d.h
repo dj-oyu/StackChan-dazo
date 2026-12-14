@@ -29,7 +29,7 @@ static constexpr int kFaceBandRows = 10;   // 一度に描ける行数の上限�
 enum FaceEmotion { FACE_NEUTRAL, FACE_HAPPY, FACE_ANGRY, FACE_SAD, FACE_DOUBT, FACE_SLEEPY,
                    FACE_SMIRK_L, FACE_SMIRK_R, FACE_POUT_L, FACE_POUT_R, FACE_GRIN_L, FACE_GRIN_R, FACE_EMOTIONS };
 
-// 手のしぐさ（hands.cpp）。NONE は手を出さない（手のない、今までの見た目）
+// 手のしぐさ（hands.cpp）。NONE は手を出さない
 enum FaceGesture { GESTURE_NONE, GESTURE_REST, GESTURE_WAVE, GESTURE_CHEEKS, GESTURE_BANZAI, GESTURE_FISTS,
                    GESTURE_CHIN, GESTURE_COVER_MOUTH, GESTURE_COVER_EYES, GESTURE_THUMBS_UP, GESTURES };
 
@@ -72,8 +72,6 @@ void face3d_changed_rows(int *y0, int *y1);
 struct jsg;
 void face3d_think_feed(const struct jsg *g, int n);     // 届いた文の字。数に応じて列が生まれ、たくさん届くほど速く降る
 void face3d_think_source(const struct jsg *g, int n);   // 何も届かない間にくり返し流す字（質問の文など。256 字まで写す）
-struct FaceThink { int pixels, rows; };                  // 前のフレームで雨が塗った画素の数と、前に雨が動いたときに見え方の変わった行の数
-FaceThink face3d_think_stats();                          // （PC の測定用）
 
 struct FaceStats { int vertices, triangles; bool full; };   // triangles は見える分だけ。full は入れ物が足りず絵が欠けた印
 FaceStats face3d_stats();

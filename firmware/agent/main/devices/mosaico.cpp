@@ -69,7 +69,7 @@ static void lcd_init() {
     mc.panel = panel, mc.panel_kind = MU_PANEL_GRAM, mc.io = bsp_display_get_panel_io(), mc.width = kW, mc.height = kH;
     mc.strip_rows = kBandRows, mc.align = 2, mc.swap_bytes = true, mc.dcs = MU_DCS_QSPI;   // CO5300: 上位バイトが先、範囲の端は偶数の画素、帯は 1 つの書き込みで続けて送る
     mc.task_stack = 5 * 1024;   // 既定は 8 KB。使うのは 1.6 KB（2026-12-11、stacks）。内蔵 RAM は Wi-Fi の DMA と TLS に回す
-    mc.task_core = 0, mc.task_prio = 1;        // コア 1 は文字起こし・マイク（7〜8）。描くのは今までどおり主のタスクと同じコア
+    mc.task_core = 0, mc.task_prio = 1;        // コア 1 は文字起こし・マイク（7〜8）。描くのは主のタスクと同じコア
     ESP_ERROR_CHECK(mu_init(&mc));
 }
 

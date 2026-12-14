@@ -49,7 +49,7 @@ const uint8_t *devices_dict(size_t *bytes);
 static constexpr int kSpeakerQueue = 4 * 250;
 void devices_play(int rate, const int16_t *pcm, size_t n);
 // マイク（ES7210。2 つのマイクの平均、16 kHz・16 bit モノラル。devices/mic.cpp。実機だけ）。スピーカーと I2S0 を全二重で共有し、
-// スピーカーの音は AEC で消すので、鳴らしながらでも聞ける。止めたときは true（前は作業領域が返ったかを返した。今は借りない）
+// スピーカーの音は AEC で消すので、鳴らしながらでも聞ける。止めたときは true
 bool devices_mic(bool on);
 void devices_aec(bool on);   // 鳴らしながら聞くとき（Realtime）のエコーキャンセル。作業領域が空いていれば借りる（devices/mic.cpp）
 void devices_echo_probe(int mode);   // エコーの試し（シリアルの echo / echo talk / echo rec。devices/mic.cpp）

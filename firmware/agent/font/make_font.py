@@ -3,7 +3,7 @@
     python agent/font/make_font.py [NotoSansJP-VF.ttf のパス]
 
 元は Noto Sans JP（可変フォント。Windows 11 の C:/Windows/Fonts/NotoSansJP-VF.ttf。SIL Open Font License 1.1、OFL.txt）。
-太さ 400 に固め、字は今までのフォント（components/jp_font の font_noto_jp_20_4*.c。かな漢字変換の候補も、この字で
+太さ 400 に固め、字は LVGL 用のフォント（components/jp_font の font_noto_jp_20_4*.c。かな漢字変換の候補も、この字で
 描けるものだけを出す）と同じものに絞る。mu の読み方（mu_ttf）に合わせて、ヒンティングと字の並べ方の表は捨て、
 部品を組み合わせた字は普通の字にばらす（mu_ttf は組み合わせた字を描けない）。
 """
@@ -21,7 +21,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SRC = sys.argv[1] if len(sys.argv) > 1 else "C:/Windows/Fonts/NotoSansJP-VF.ttf"
 JP_FONT = os.path.join(HERE, "..", "..", "components", "jp_font")
 OUT = os.path.join(HERE, "jp_sans.ttf")
-EXTRA = "▽▼▲×●…"   # 画面で使う記号（今のフォントにあるはずだが、念のため）
+EXTRA = "▽▼▲×●…"   # 画面で使う記号（jp_font にあるはずだが、念のため）
 
 
 def lvgl_codepoints(path):

@@ -221,7 +221,7 @@ ESP32-S31NRV32 rev. 0.0 に作業中の描画コードを USB から一時的に
 
 ## 手
 
-腕のない、浮いたミトンの手が 2 つ。`FaceInput.gesture` でしぐさを選びます（`GESTURE_NONE` なら手は出ず、今までと同じ見た目です）。
+腕のない、浮いたミトンの手が 2 つ。`FaceInput.gesture` でしぐさを選びます（`GESTURE_NONE` なら手は出ません）。
 実機の描画は [hands.cpp](../../agent/components/face3d/hands.cpp)、形は `blender/make_hands.py` から書き出した [hand_model.h](../../agent/components/face3d/hand_model.h) です。
 
 - 形: 手首から指先までの輪と、横から出した親指でできた 1 つのかご。指は分かれていないが、3 か所の関節（それぞれ近い関節の組）で曲がり、にぎると四角い巻きずしのようにたたまれる。手のひらは人差し指の側へ寄り、親指の付け根は指を曲げるほど、折りたたんだ指の側へふくらむ（シェイプキー `ThenarBulge`）

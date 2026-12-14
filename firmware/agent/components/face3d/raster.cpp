@@ -118,7 +118,7 @@ static void cap_make(CapRgb &out, int mat) {
             auto add = [&](float k, int red, int green, int blue) {
                 c[0] = screen(c[0], (int)(red * k)); c[1] = screen(c[1], (int)(green * k)); c[2] = screen(c[2], (int)(blue * k));
             };
-            if (mat == SKIN || mat == IVORY) {   // 今までの明るさに、色の付いた光を足す。光が当たらない側は、ふち光が目立つように少し暗くする
+            if (mat == SKIN || mat == IVORY) {   // 主な光の明るさに、色の付いた光を足す。光が当たらない側は、ふち光が目立つように少し暗くする
                 const float u = 34 + clamp(d * 0.62f + 0.38f, 0, 1) * 168 + s * 50 + clamp(-d, 0, 1) * 22 - 46 * smooth((0.72f - d) / 0.9f);
                 const Rgb base = ramp_at(kRamps[mat], (int)clamp(u, 0, 255));
                 c[0] = base.r; c[1] = base.g; c[2] = base.b;

@@ -150,7 +150,7 @@ static void lcd_init() {
     mu_config_t mc = {};   // 0 は mu の既定（スタック 8 KB）
     mc.panel = panel, mc.panel_kind = MU_PANEL_GRAM, mc.io = s_lcd, mc.width = kW, mc.height = kH, mc.strip_rows = kBandRows;
     mc.swap_bytes = true;   // ILI9342C は上位バイトが先
-    mc.task_core = 0, mc.task_prio = 1;   // 描くのは今までどおり主のタスクと同じコア
+    mc.task_core = 0, mc.task_prio = 1;   // 描くのは主のタスクと同じコア
     ESP_ERROR_CHECK(mu_init(&mc));
 
 }

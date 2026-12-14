@@ -1,4 +1,4 @@
-# QEMU（ESP32-S3）でのテスト: 新しいファーム（agent/）をビルドし、QEMU で起動して、
+# QEMU（ESP32-S3）でのテスト: ファーム（agent/）をビルドし、QEMU で起動して、
 # Quint のトレースを UART で流す。状態が仕様と一致すること、資源と首・表情を実際に切り替えたことを確かめる。
 #   pwsh -File firmware/test/qemu/run.ps1          # シナリオのテストのトレース
 #   $env:SIM=100; pwsh -File firmware/test/qemu/run.ps1   # それに加えて、ランダムなトレース

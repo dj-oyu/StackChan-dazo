@@ -106,14 +106,13 @@ static uint16_t pack(const jsg &g) {
     const int fam = g.family <= JSF_CODE ? kFam[g.family] : T_SYMBOL;
     return (uint16_t)(cls | fam << 10 | (g.seed & 1023));
 }
-uint32_t rain_mask(const jsg &g) { return shape(pack(g)); }
 
 // ---------- 色 ----------
 // 役ごとの色（jsample.h の JSC_ の順）。地の文は緑。コードはエディターの色を、暗い緑の場に合わせたもの。明るさは 4 段
 static constexpr uint8_t kBase[8][3] = {{40, 255, 110}, {120, 225, 205}, {215, 95, 255}, {255, 170, 60}, {70, 215, 255}, {95, 140, 110}, {225, 240, 230}, {40, 255, 110}};
 static uint16_t s_pal[8][5], s_bpal[8][5];   // [役][明るさ 1〜4]: 手前と、暗い奥
 
-uint16_t rain_color(int cls, int level) {
+static uint16_t rain_color(int cls, int level) {   // level は 1〜4（4 は列の先頭）
     const uint8_t *c = kBase[cls & 7];
     static constexpr int kMul[4] = {0, 70, 140, 256};   // 暗い尾・中ほど・明るい。先頭（4）は白に寄せる
     int k[3];
@@ -157,7 +156,7 @@ static int s_span_n[2], s_focc_n;
 static uint8_t s_vig[kRainRows][6];             // 行ごとに、明るさの上限が 1・2・3 になる列の範囲 [左, 右) を 3 組（頭のまわりを暗くする）
 static uint32_t s_dirty[(kRainRows + 31) / 32]; // 前に聞いてから、見え方の変わりうるマスの行
 static uint32_t s_qr, s_qw, s_rng = 1, s_fed, s_act, s_amb;
-static int s_source_n, s_source_at, s_fade, s_alpha, s_dark, s_pixels, s_rows, s_vig_hood = -1, s_step, s_cached = -1, s_fcached = -1, s_wait, s_chunk_id, s_plate_at;
+static int s_source_n, s_source_at, s_fade, s_alpha, s_dark, s_vig_hood = -1, s_step, s_cached = -1, s_fcached = -1, s_wait, s_chunk_id, s_plate_at;
 static bool s_all;
 static float s_acc, s_target;
 static constexpr uint16_t kDark = 0x0041;       // 暗い背景の色（ほぼ黒の、深い緑）
@@ -212,7 +211,6 @@ void face3d_think_source(const jsg *g, int n) {
     for (int i = 0; i < s_source_n; i++) s_source[i] = pack(g[i]);
 }
 
-FaceThink face3d_think_stats() { return {s_pixels, s_rows}; }
 
 // 列を 1 本出す（big は手前の層）。手前の列は、ほかの手前の列のとなりには置かない
 __attribute__((noinline, noclone)) static void spawn(int from, int big) {
@@ -381,7 +379,6 @@ static void step() {
 }
 
 void rain_update(float think, bool hood, float dt) {
-    s_pixels = 0;
     if (think <= 0 && !g_rain_on) return;   // 使わない間は何もしない
     if (!g_rain_on) g_rain_on = true, s_fade = 0, s_acc = 1.0f / kRainSteps;   // すぐに 1 回動かす
     s_target = think;
@@ -390,15 +387,11 @@ void rain_update(float think, bool hood, float dt) {
 }
 
 void rain_changed(int *y0, int *y1) {
-    int lo = kFaceH, hi = 0, rows = 0;
-    if (s_all) lo = 0, hi = kFaceH, rows = kRainRows;
+    int lo = kFaceH, hi = 0;
+    if (s_all) lo = 0, hi = kFaceH;
     else
         for (int r = 0; r < kRainRows; r++)
-            if (s_dirty[r >> 5] >> (r & 31) & 1) {
-                rows++;
-                lo = lo < r * kRainPitch ? lo : r * kRainPitch, hi = r * kRainPitch + 5;
-            }
-    s_rows = rows * 5;
+            if (s_dirty[r >> 5] >> (r & 31) & 1) lo = lo < r * kRainPitch ? lo : r * kRainPitch, hi = r * kRainPitch + 5;
     s_all = false;
     memset(s_dirty, 0, sizeof s_dirty);
     if (lo >= hi) return;
@@ -517,7 +510,7 @@ __attribute__((noinline, noclone)) static void draw_spans(int big, int sub, uint
         const uint16_t k = (big ? s_pal : s_bpal)[p.info >> 3][p.info & 7];
         for (int x = 0; x < p.w; x++) {
             const int at = p.x0 + x;
-            if (!(skip >> (x >> big & 31) & 1) && !(hid[at >> 5] >> (at & 31) & 1)) put(row + at, k), s_pixels++;
+            if (!(skip >> (x >> big & 31) & 1) && !(hid[at >> 5] >> (at & 31) & 1)) put(row + at, k);
         }
     }
 }
@@ -537,7 +530,7 @@ void rain_row(int y, uint16_t *row) {
             hide(hid, x - 1, x + kBig - 1);
             const uint32_t dots = gf < 10 ? wide(s_fshape[i] >> (gf >> 1) * 5 & 31) : 0;
             if (cls)   // コードの字は、役の色（少ないので、点ごとに置く）
-                for (uint32_t b = dots; b; b &= b - 1) put(row + x + __builtin_ctz(b), s_pal[cls][lv]), s_pixels++;
+                for (uint32_t b = dots; b; b &= b - 1) put(row + x + __builtin_ctz(b), s_pal[cls][lv]);
             else if (dots) add(bits[3 + lv], used[3 + lv], x, dots);
         }
     }
@@ -550,7 +543,7 @@ void rain_row(int y, uint16_t *row) {
             if (info >> 3)
                 for (uint32_t b = dots; b; b &= b - 1) {
                     const int at = x + __builtin_ctz(b);
-                    if (!(hid[at >> 5] >> (at & 31) & 1)) put(row + at, s_bpal[info >> 3][info & 7]), s_pixels++;
+                    if (!(hid[at >> 5] >> (at & 31) & 1)) put(row + at, s_bpal[info >> 3][info & 7]);
                 }
             else add(bits[(info & 7) - 1], used[(info & 7) - 1], x, dots);
         }
@@ -560,7 +553,7 @@ void rain_row(int y, uint16_t *row) {
         const uint16_t k = (g < 4 ? s_bpal : s_pal)[0][(g & 3) + 1];
         for (uint32_t u = used[g]; u; u &= u - 1) {
             const int i = __builtin_ctz(u);
-            for (uint32_t b = bits[g][i] & ~mask[i]; b; b &= b - 1) put(row + i * 32 + __builtin_ctz(b), k), s_pixels++;
+            for (uint32_t b = bits[g][i] & ~mask[i]; b; b &= b - 1) put(row + i * 32 + __builtin_ctz(b), k);
             bits[g][i] = 0;
         }
         if (g == 3 && back && gy >= 1 && gy <= 3) draw_spans(0, gy, row, hid);   // 板の塊は、マスの中の 1〜3 行目

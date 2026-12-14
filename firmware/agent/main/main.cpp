@@ -64,7 +64,7 @@ static void log_summary(const sc_world_t *w) {
 }
 
 // ---------- ログ画面（apps/log） ----------
-static vprintf_like_t s_log_out = vprintf;   // もとの出し先（シリアル）。ログは、ここにも今までどおり出す
+static vprintf_like_t s_log_out = vprintf;   // もとの出し先（シリアル）。ログは、ためるほかに、ここにも出す
 static std::atomic<uint32_t> s_no_mem; static volatile uint32_t s_fail_n, s_fail_caps;   // 確保に失敗した回数と、最後の大きさと種類。どのタスクでも起きるので、ここでは覚えるだけ
 
 static int on_log(const char *fmt, va_list ap) {

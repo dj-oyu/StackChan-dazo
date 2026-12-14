@@ -1,6 +1,6 @@
 # zclaw との境界 — 考える部分は zclaw、見せ方は調停役
 
-作成: 2026-12-10 / 対象: `firmware/agent/`（CoreS3 と ESP-Mosaico）/ ブランチ: `feat/zclaw-next`
+作成: 2026-12-10 / 対象: `firmware/agent/`（CoreS3 と ESP-Mosaico）
 
 > これは設計の文書。8 章の段 1・2・3 は済んだ（2026-12-11。実際と違った所は、その場所に「段 2:」「段 3:」と書いた）。行番号は、今の `agent/zclaw/main`（`repos.json` の e3ad271 に `patches/zclaw.patch` を当てたもの）と、今の `agent/main`・`spec` のもの。ただし `agent.c` の行番号だけは、段 3 のパッチを当てる前（上流のまま）のもの。
 > 「見積もり」と書いた数は、測っていない。

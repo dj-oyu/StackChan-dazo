@@ -1,4 +1,4 @@
-"""今の顔（main/face3d.cpp）を、Blender で編集できるモデルにする。
+"""顔（agent/components/face3d/face3d.cpp）を、Blender で編集できるモデルにする。
 
   blender --background --factory-startup --python make_face.py -- <出力 .blend> [確認用の画像を書き出すフォルダー]
 

@@ -114,7 +114,7 @@ aflags="$tflags -I$zc/include -I$core/include"
  zig cc -std=gnu11 $aflags "$here/agent_test.c" "$out"/za_*.o -o "$out/agent_test.exe" && "$out/agent_test.exe" | grep -v '^\[[IWE]\]') >"$log/agent.txt" 2>&1 &
 pids+=("$!:agent")
 
-# microlink（Tailscale）の JSON（ml_json）。今の microlink の cJSON の読み方を答え合わせの相手にする（docs/jscan-spec.md 10.9）
+# microlink（Tailscale）の JSON（ml_json）。元の microlink（v2.3.0）の cJSON の読み方を答え合わせの相手にする（docs/jscan-spec.md 10.9）
 mj="$agent/components/ml_json"
 (zig cc -O1 -I"$cjson" -c "$cjson/cJSON.c" -o "$out/m_cjson.o" &&
  for c in jscan jscan_cls; do zig cc -std=c11 -O1 -I"$jscan/include" -c "$jscan/$c.c" -o "$out/m_$c.o" || exit 1; done &&

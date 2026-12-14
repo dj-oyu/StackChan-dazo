@@ -5,7 +5,7 @@
 #include "esp_partition.h"
 #include "mu.h"
 
-// 字の大きさ（液晶の画素）と、行の上から字の並ぶ線まで（2D の画面の座標。今までのフォントと同じ位置）
+// 字の大きさ（液晶の画素）と、行の上から字の並ぶ線まで（2D の画面の座標）
 static constexpr int kPx = 20 * kUiNum / kUiDen, kBase = 20;
 static mu_font_t s_font, s_half;
 static bool s_ok;

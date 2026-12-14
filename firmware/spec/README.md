@@ -1,6 +1,6 @@
 # 状態遷移の仕様（Quint）と、それに合わせた開発の進め方
 
-新しい StackChan（[zclaw-redesign-plan.md](../docs/zclaw-redesign-plan.md) §15）がとりうる状態と遷移は、すべて [stackchan.qnt](stackchan.qnt) に書きます。
+StackChan（[zclaw-redesign-plan.md](../docs/zclaw-redesign-plan.md) §15）がとりうる状態と遷移は、すべて [stackchan.qnt](stackchan.qnt) に書きます。
 C の中心部 [`components/sc_core`](../components/sc_core) は、この仕様を 1 対 1 で写したものです。
 **仕様にない状態・遷移は実装しません。** 仕様を変えるときは、テスト → 仕様 → C の順に直します。
 
@@ -15,7 +15,7 @@ C の中心部 [`components/sc_core`](../components/sc_core) は、この仕様�
 | [../components/sc_core](../components/sc_core) | C の実装（`sc_can()` / `sc_apply()`）。入出力も ESP-IDF への依存もない |
 | [../components/sc_console](../components/sc_console) | イベントの名前を読み、状態を JSON 1 行で出す（PC・QEMU・実機で共通） |
 | [../test/host](../test/host) | PC 上のテスト。Quint のトレースを C で 1 歩ずつ再生して、状態と、その状態で許される遷移の一覧（`obs.can`）が一致するかを比べる |
-| [../agent](../agent) と [../test/qemu](../test/qemu) | 新しいファームと、QEMU（ESP32-S3）上のテスト。同じトレースを UART で流し、状態と資源の切り替えを比べる |
+| [../agent](../agent) と [../test/qemu](../test/qemu) | ファームと、QEMU（ESP32-S3）上のテスト。同じトレースを UART で流し、状態と資源の切り替えを比べる |
 | [../tools/harness](../tools/harness) | 過剰設計・過剰実装を止める検査（`check.py` と、上限と決まりの `budget.json`） |
 
 ## 進め方（red → green）
