@@ -14,7 +14,10 @@ void robot_mood(MotionMood mood);   // エージェントの様子を、待機�
 void robot_status(MotionStatus status);   // 声の会話の段を顔に出す（顔の持ち主が Status の間。ほかに渡ると STATUS_NONE に戻る）
 void robot_play(int i);             // エージェントに頼まれた動き（motion_name の番号）を 1 回する
 void robot_wear(bool hood);          // 服装（普段の姿か、ハッカーの服）
-void robot_mouth(float level);      // 読み上げの声の大きさ 0..1（黙っている間は 0）。robot_tick の前に毎回入れると、口が開け閉めする
+void robot_mouth(const FaceMouth &m);          // 口パク: 音の口の形が分かっているとき（読み上げ）。顔を描く直前に毎回入れる
+void robot_voice(float level);                 // 声の大きさ 0..1（黙っている間は 0）。robot_tick の前に毎回入れる。音の形が分からない声（Realtime）は、これだけで話しているように動かす
+bool robot_lively();                           // 待機の動きで、口を速く動かしている
+void robot_idle_play(int i);                   // 待機の i 番目の間をすぐ始める（コンソールの idle）
 void robot_battery(float level, FaceCharge charge);   // 電池の残量 0..1 と充電の様子。頭の 4 段の目盛りと、それに重ねる印に出す
 bool robot_acting();                // 頼まれた動きの途中か
 // 遠隔操作で首を少し動かす（1 上 2 下 3 左 4 右）。首の持ち主が Remote のときだけ
@@ -24,4 +27,5 @@ void robot_head_home();
 // 動きを dt 秒だけ進め、首に伝える。顔を出していなくても呼び続ける
 void robot_tick(float dt);
 // 今の動きを 3D の顔に伝える（dt は前の 1 枚からの秒数）。あとは face3d_band で描く
+void robot_face_mouth(int *y0, int *y1);   // 前の 1 枚の、口だけを今の形に替える。描き直す行を返す
 void robot_face_update(float dt);

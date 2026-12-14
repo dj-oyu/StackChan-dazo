@@ -36,6 +36,7 @@ build/render.exe build/out marks
 build/render.exe build/out charge
 build/render.exe build/out angles
 build/render.exe build/out partial
+build/render.exe build/out mouths
 build/render.exe . bands
 build/render.exe . bench
 ```
@@ -45,7 +46,8 @@ build/render.exe . bench
 頂点か三角形の入れ物が足りず、絵が欠けたときも失敗します。
 
 `angles` は顔の左右と上下をそれぞれ −25° から +25° まで 5 段階に振ります。普段とフード姿を合わせて 50 枚です。
-`partial` は全画面と部分描画を 900 フレーム比較します。`bench` は向きを変えながら更新と全帯の描画を 600 回行い、1 フレームあたりの CPU 時間を出します。液晶への転送は含みません。
+`mouths` は、表情 12 種 × 口の形 10 種（あいうえお、ん、ま・さ・ら・わ行）の 120 枚です。
+`partial` は全画面と部分描画を 900 フレーム比較します。口だけの描き直し（`face3d_mouth`）も、全画面と比べます。`bench` は向きを変えながら更新と全帯の描画を 600 回行い、1 フレームあたりの CPU 時間を出します。液晶への転送は含みません。
 ESP-Mosaico の大きさで調べるには、コンパイル時に `-DFACE3D_W=480 -DFACE3D_H=480 -DFACE3D_CX=240 -DFACE3D_CY=246 -DFACE3D_SCALE=1.6f` を足します。
 `morph` の判定は 320×240 用の固定画素数です。480×480 では変更前の版でも上限を超える組み合わせがあります。
 

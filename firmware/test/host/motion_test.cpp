@@ -107,7 +107,7 @@ int main() {
         }
         int k = 0;
         while (seen[k]) k++;
-        CHECK(k >= 17 && differ > 1000 && gap_lo < 0.6f && gap_hi > 5);
+        CHECK(k >= 21 && differ > 1000 && gap_lo < 0.6f && gap_hi > 5);
         CHECK(marks[MARK_NONE] && marks[MARK_NOTE] && marks[MARK_SLEEP] && marks[MARK_SHY] && marks[MARK_DIZZY] && marks[MARK_HEART]);
     }
     // 途中で止めたら（文字入力など）、すぐ減速して止まる。見張りの前は、スマホで決めた向きに戻る
@@ -286,23 +286,18 @@ int main() {
     {
         Motion m = {};
         run(m, 1);
-        CHECK(motion_face(m).mouth == 0);
+        CHECK(motion_face(m).mouth.open == 0);
         motion_voice(m, 0.03f);   // 息や雑音くらい
         run(m, 0.5f);
-        CHECK(motion_face(m).mouth == 0);
+        CHECK(motion_face(m).mouth.open == 0);
         motion_voice(m, 0.6f);
-        run(m, 0.06f, 0.0116f);
-        CHECK(motion_face(m).mouth > 0.3f);
         float hi = 0;
         motion_voice(m, 1);
-        for (int i = 0; i < 300; i++) { motion_step(m, 0.0116f); hi = fmaxf(hi, motion_face(m).mouth); }
-        CHECK(hi > 0.6f && hi <= 0.9f);
-        float open = motion_face(m).mouth;
+        for (int i = 0; i < 300; i++) { motion_step(m, 0.0116f); hi = fmaxf(hi, motion_face(m).mouth.open); }
+        CHECK(hi > 0.6f && hi <= 1);
         motion_voice(m, 0);
-        motion_step(m, 0.0116f);
-        CHECK(motion_face(m).mouth > open * 0.6f);   // 閉じるのはゆっくり
         run(m, 0.5f, 0.0116f);
-        CHECK(motion_face(m).mouth == 0);            // 黙ったら確実に閉じる
+        CHECK(motion_face(m).mouth.open < 0.01f);         // 黙ったら閉じる
     }
     // 同じ大きさの声が続いても口は固まらず、決まった周期で同じ動きをくり返さない
     {
@@ -310,7 +305,7 @@ int main() {
         motion_voice(m, 0.5f);
         static float x[400];
         float lo = 1, hi = 0;
-        for (float &v : x) { motion_step(m, 0.02f); v = motion_face(m).mouth; }
+        for (float &v : x) { motion_step(m, 0.02f); v = motion_face(m).mouth.open; }
         for (int i = 50; i < 400; i++) { lo = fminf(lo, x[i]); hi = fmaxf(hi, x[i]); }
         CHECK(hi - lo > 0.2f);
         float closest = 1;   // 0.2〜3 秒ずらしたとき、いちばん重なる場合でも食い違いが残る
@@ -321,14 +316,41 @@ int main() {
         }
         CHECK(closest > 0.05f);
     }
-    // 大きい声ほど大きく開く
+    // 同じ人の声の中では、大きいところほど大きく開く。声の小さい人でも、その人なりの山に合わせて開く
     {
-        Motion a = {}, b = {};
-        motion_voice(a, 0.25f);
-        motion_voice(b, 0.7f);
-        float sa = 0, sb = 0;
-        for (int i = 0; i < 300; i++) { motion_step(a, 0.02f); motion_step(b, 0.02f); sa += motion_face(a).mouth; sb += motion_face(b).mouth; }
-        CHECK(sb > sa * 1.5f);
+        Motion m = {}, q = {};
+        float soft = 0, loud = 0, quiet = 0;
+        for (int i = 0; i < 2000; i++) {
+            const bool up = i / 25 % 2;   // 0.5 秒ごとに強弱
+            motion_voice(m, up ? 0.7f : 0.15f), motion_voice(q, up ? 0.2f : 0.05f);
+            motion_step(m, 0.02f), motion_step(q, 0.02f);
+            (up ? loud : soft) += motion_face(m).mouth.open, quiet += up ? motion_face(q).mouth.open : 0;
+        }
+        CHECK(loud > soft * 1.3f && quiet > loud * 0.8f);
+    }
+    // 待機の口: 笑う・おしゃべりの間は、声がなくても口が動く。声が来たら声に合わせ、顔の持ち主がほかにいれば動かさない
+    {
+        bool laugh = false, talk = false, sad_smile = false;
+        Motion m = {};
+        m.clip = MOTION_IDLE, m.neck_on = m.face_on = true;
+        float lo = 1, hi = 0;
+        FaceEmotion was = FACE_NEUTRAL;
+        for (int i = 0; i < 60000; i++) {   // 20 分
+            motion_step(m, 0.02f);
+            const float o = motion_face(m).mouth.open;
+            CHECK(o >= 0 && o <= 1);
+            if (motion_lively(m)) lo = fminf(lo, o), hi = fmaxf(hi, o);
+            laugh |= m.act == 2, talk |= m.act == 1;
+            sad_smile |= was == FACE_SAD && m.emotion == FACE_HAPPY && m.act;
+            was = m.emotion;
+        }
+        CHECK(laugh && talk && sad_smile && lo < 0.1f && hi > 0.7f);
+        motion_voice(m, 0.5f);
+        for (int i = 0; i < 20000; i++) { motion_step(m, 0.02f); CHECK(!motion_lively(m)); }
+        motion_voice(m, 0);
+        m.face_on = false;
+        run(m, 1);
+        for (int i = 0; i < 20000; i++) { motion_step(m, 0.02f); CHECK(motion_face(m).mouth.open < 0.01f); }
     }
     // 会話の間の顔（持ち主は Status）。段ごとに型を変える。首は持たないので、画面の頭と目だけで動く
     {

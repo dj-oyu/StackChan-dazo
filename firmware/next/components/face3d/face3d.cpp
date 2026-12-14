@@ -16,7 +16,7 @@ struct Strip { Dot p[kCols + 1][3]; };
 
 static Pose s_pose, s_pose_v;         // 今の表情の値と、その変わる速さ
 static constexpr float kMorph = 13;   // 表情の移り変わりの速さ。約 5 / kMorph 秒（0.4 秒）で移りきる
-static float s_time, s_open, s_edge;  // s_edge は、縁のぼかしの幅（画面で 0.9 画素）
+static float s_time, s_edge;  // s_edge は、縁のぼかしの幅（画面で 0.9 画素）
 
 static Vec on_face(Dot d) {
     float ax = fabsf(d.x) * (1 / kA), ay = fabsf(d.y) * (1 / kB), k = 1 - ax * ax * ax - ay * ay * ay;   // 割り算は遅いので、逆数を掛ける
@@ -34,8 +34,8 @@ static void widen(float &y0, float &y1, float want) {
 }
 
 // 形を描き、上下の縁に透明度 1→0 の細い帯を付けてぎざぎざを消す。色の位置は、上の線が u0、下の線が u1。
-// step が 2 なら真ん中の行を使わない（色も浮きもほぼ直線の形は、三角形を半分にしても絵が変わらない）
-static void draw(const Strip &s, int cols, int mat, int edge_mat, float u0, float u1, int step = 2) {
+// step が 2 なら真ん中の行を使わない（色も浮きもほぼ直線の形は、三角形を半分にしても絵が変わらない）。edge は縁の濃さ（半透明の形を薄く出すとき）
+static void draw(const Strip &s, int cols, int mat, int edge_mat, float u0, float u1, int step = 2, float edge = 255) {
     int id[kCols + 1][3], in[kCols + 1][2], out[kCols + 1][2];
     for (int i = 0; i <= cols; i++) {
         Vec at[3];   // 表面の位置。縁の帯にも使う
@@ -44,7 +44,7 @@ static void draw(const Strip &s, int cols, int mat, int edge_mat, float u0, floa
             Vec v = at[j * 2];
             v.y += j ? s_edge : -s_edge;
             out[i][j] = raster_put(v, 0);
-            in[i][j] = raster_copy(id[i][j * 2], 255);
+            in[i][j] = raster_copy(id[i][j * 2], edge);
         }
     }
     for (int i = 0; i < cols; i++) {
@@ -148,18 +148,35 @@ static void draw_eye(int side, const FaceInput &in) {
 }
 
 // ---------- 口とほお ----------
-// 上の線はゆるく、下の線は深い U 字（51 番など）。開くにつれて、口角を丸くふくらませて内側へ曲げる
+static float ease(float v) { return v = clamp(v, 0, 1), v * v * (3 - 2 * v); }
+
+// 上の線はゆるく、下の線は深い U 字（51 番など）。笑った口は、開くにつれて口角を丸くふくらませて内側へ曲げる
 static void draw_mouth(const FaceInput &in) {
     const Pose &p = s_pose;
-    const float w = p.mouth_w * (1 - 0.22f * s_open), closed = 1 - 0.6f * s_open;
-    const float opening = 20 * s_open + (p.smile > 8 ? (p.smile - 8) * 5.5f * closed : 0);
+    const FaceMouth &m = in.mouth;   // 口パクの変形。表情の口（p）のどれにも、同じ式で掛ける（mouth.h）
+    const float open = clamp(m.open, 0, 1), round = clamp(m.round, 0, 1), press = clamp(m.press, 0, 1);
+    const float wide = clamp(m.wide, -1, 1), w0 = p.mouth_w * (1 - 0.22f * open), closed = 1 - 0.6f * open;
+    const float w = w0 + (wide > 0 ? fminf(0.55f * w0, 8) : w0 - fminf(0.45f * w0, 9)) * wide;   // 大きな口は、引いても目の下まで伸ばさず、すぼめるときはしっかりすぼめる
+    const float opening = 20 * open + (p.smile > 8 ? (p.smile - 8) * 5.5f * closed * (1 - press) : 0);
     const float cx = p.mouth_x + in.gaze_x * 5, cy = p.mouth_y + in.gaze_y * 4 - p.smile * 0.5f;
-    const float low = p.smile + opening, curl = clamp(opening / 8, 0, 1), smile = p.smile * closed;
-    const float top = smile + (p.smile * 0.35f - smile) * curl;
-    const float rho = fminf(4, w * 0.17f), lift = 4.2f * curl;
+    const float up = 0.5f * opening * round;   // 丸い口は、上の線も同じだけふくらむ
+    const float curl = clamp(opening / 8, 0, 1), flat = 1 - 0.75f * round;
+    // 口角をきつく巻き上げた「アヒル口」は、かわいい印象がとても強いので、笑っている表情だけにする（ふつうの顔はほぼ真っすぐな上の線）。
+    // への字の表情は逆に、開く分の半分近くを上へ広げて、口角の下がった山形の口にする
+    // 縦長に開いた口（縦横比で決まる「とんがりコーン」）も、口角を持ち上げすぎないほうがかわいいので、巻き上げと上の線のくぼみを弱める
+    const float cone = ease((opening / (2 * w) - 0.5f) / 0.35f) * (1 - round);
+    const float cute = ease((p.smile - 4) / 5) * (1 - 0.8f * cone), frown = clamp(-p.smile / 5, 0, 1) * (1 - round), arch = 0.45f * opening * frown;
+    const float smile = p.smile * closed;
+    const float top = p.smile < 0 ? p.smile * flat - arch : (smile + (p.smile * 0.35f * (1 - 0.6f * cone) - smile) * curl) * flat;
+    const float low = p.smile * flat + opening - up - arch;
+    const float rho = fminf(4, w * 0.17f), lift = 4.2f * curl * (1 - round) * cute;
     static Profile lip;
-    const float *curve = lip.get(1 - 0.28f * curl);
-    Strip s;
+    const float bow = frown * curl, power = (1 - 0.28f * curl * (1 - round)) * (1 - bow) + 2 * bow;
+    const float *curve = lip.get(power);
+    auto upper = [&](float r) { return top * (r * r + (r - r * r) * bow) - up * r; };   // 口角の巻きを除いた、上の線
+    const float show = clamp(m.teeth, 0, 1), bite = fminf(show * (0.3f + 0.45f * show) * opening, 7) * (1 - 0.7f * frown * open);   // 上の歯の高さ。悲しい口や怒った口を大きく開けるときは控えめ
+    auto bitten = [&](float u) { return bite * clamp((1 - fabsf(u) / 0.86f) * 4, 0, 1); };   // 歯は口角の手前で終わる
+    Strip s, teeth;
     for (int i = 0; i <= kCols; i++) {
         float t = s_t[i], r = s_r[i], a = w * fabsf(t), bump;
         if (a > w - rho) {   // 口角の外側は円、内側はなだらかに上の線へつながる
@@ -170,21 +187,47 @@ static void draw_mouth(const FaceInput &in) {
             bump = lift * f * f * (3 - 2 * f);
         }
         float x1 = w * t, x0 = x1 - (fabsf(t) > 0.01f ? copysignf(0.45f * bump, t) : 0);
-        float y0 = top * r * r - bump, y1 = low * curve[i];
+        float y0 = upper(r) - bump, y1 = low * curve[i];
         widen(y0, y1, 3.6f * (0.25f + 0.75f * sqrtf(r)) * (1 - curl));
         for (int j = 0; j < 3; j++) {
             float x = x0 + (x1 - x0) * j * 0.5f;
             s.p[i][j] = {cx + x, cy + y0 + (y1 - y0) * j * 0.5f + p.mouth_tilt * x / w, 3};
         }
+        if (bite <= 0) continue;
+        const float u = 0.86f * t, d = fminf(bitten(u), 0.8f * (y1 - y0)), yt = upper(sqrtf(1 - u * u)) + 0.6f + bow;   // 口からはみ出さず、上の唇の線を残す
+        for (int j = 0; j < 3; j++) teeth.p[i][j] = {cx + w * u, cy + yt + fmaxf(d, 0) * j * 0.5f + p.mouth_tilt * u, 4};
     }
-    const Stop *m = kRamps[MOUTH].stops;   // 閉じた口の線の色から、開くにつれて口の中の色に変わる（色の表の前半がその移り変わり）
-    raster_flat(B_MOUTH, (int)(m[0].r + (m[1].r - m[0].r) * curl), (int)(m[0].g + (m[1].g - m[0].g) * curl),
-                (int)(m[0].b + (m[1].b - m[0].b) * curl));
+    const Stop *c = kRamps[MOUTH].stops;   // 閉じた口の線の色から、開くにつれて口の中の色に変わる（色の表の前半がその移り変わり）
+    raster_flat(B_MOUTH, (int)(c[0].r + (c[1].r - c[0].r) * curl), (int)(c[0].g + (c[1].g - c[0].g) * curl),
+                (int)(c[0].b + (c[1].b - c[0].b) * curl));
     draw(s, kCols, MOUTH, B_MOUTH, 128 * curl, 255 * curl);
-    const float h = (opening - 4) * 0.5f, k = clamp(h / 4, 0, 1), lean = p.mouth_tilt * 0.6f * k;   // 舌。出はじめは小さい
-    if (k <= 0) return;
-    shape(s, kCols, cx, cy + low * 0.75f - 2, w * 0.6f * k, {-h, lean}, {low * 0.22f * k, lean}, 0, 5, 2);
-    draw(s, kCols, TONGUE, B_TONGUE, 0, 255);
+    if (bite > 0) {
+        const float ink = 255 * clamp((bite - 1.2f) / 0.2f, 0, 1);   // 細い灰色の線に見える薄さでは出さない
+        draw(teeth, kCols, B_TEETH, B_TEETH, ink, ink, 2, ink);
+    }
+    // 舌。黙って笑う口では、出はじめが小さい。話す口では、幅は変えずに下の唇の裏からせり上がる（小さな点の舌にしない）。
+    // 上げた舌（ら・た行）は、前歯のすぐ裏まで。歯は必ず舌より手前なので、歯の下の縁より上と、唇の外には出さない
+    const float talk = clamp(open * 5, 0, 1), raise = clamp(m.tongue, 0, 1);
+    const float h = ((opening - bite - 4 - 4 * press) * 0.5f) * (1 - raise) + 0.85f * (opening - bite) * raise;
+    const float grown = clamp(h / 4, 0, 1), k = grown + (1 - grown) * talk, out = 1 - (1 - clamp((h - 1) / 2.5f, 0, 1)) * talk;
+    if (k <= 0 || h <= 0 || out <= 0) return;
+    const float lean = p.mouth_tilt * 0.6f * k, floor = low * (low > 0 ? 0.75f : 1) - 2 * (1 - bow);
+    const float hw = 0.6f * k, sink = (1 - out) * (h + 4 + 0.25f * fmaxf(low, 0));   // 沈みきると、全部が唇の裏に隠れる
+    shape(s, kCols, cx, cy + floor + sink, w * hw, {-h, lean}, {fmaxf(low, 0) * 0.22f * k + 2 * bow, lean}, 0, 5, 2);
+    static constexpr float kTongueMin = 45;   // 見える面積がこれより小さい舌は描かない（顔の座標で、1 はほぼ 1 画素）。点やすじに見えて、舌に見えない
+    float area = 0;
+    for (int i = 0; i <= kCols; i++) {
+        float &y0 = s.p[i][0].y, &y1 = s.p[i][2].y;
+        if (talk > 0) {
+            const float u = hw * s_t[i], r = sqrtf(1 - u * u), base = cy + p.mouth_tilt * u;
+            const float over = base + upper(r) + (bite > 0 ? bitten(u) + 1.4f + bow : 0.8f), under = fmaxf(over, base + low * powf(r, power) - 0.6f);
+            y0 += (clamp(y0, over, under) - y0) * talk, y1 += (clamp(y1, over, under) - y1) * talk;
+            s.p[i][1].y = (y0 + y1) * 0.5f;
+        }
+        if (i > 0) area += (s.p[i][0].x - s.p[i - 1][0].x) * (y1 - y0 + s.p[i - 1][2].y - s.p[i - 1][0].y) * 0.5f;
+    }
+    if (area < kTongueMin * talk) return;
+    draw(s, kCols, TONGUE, B_TONGUE, 0, 255, 2, 255 * (1 - talk * (1 - clamp(area / kTongueMin - 1, 0, 1))));   // 消える手前では、縁から薄くする
 }
 
 static void draw_blush(int side, const FaceInput &in) {   // 全体がぼけた形。真ん中が濃く、外へ向かって透明になる
@@ -232,7 +275,7 @@ void face3d_init() {
     }
     s_pose = kPoses[FACE_NEUTRAL];
     s_pose_v = {};
-    s_time = s_open = 0;
+    s_time = 0;
     raster_init();
     hands_reset();
     marks_reset();
@@ -252,11 +295,30 @@ static void morph(const Pose &target, float dt) {
     }
 }
 
+static FaceInput s_in;                     // 前の face3d_update の入力と、口の掛かる行（face3d_mouth）
+static int s_mouth_y0, s_mouth_y1;
+
+// 口は、頂点と三角形の決まった場所（raster_slot）に作る。again なら、ほかは前のフレームのままで口だけを作り直す
+static void mouth(bool again) {
+    raster_slot(again);
+    const int first = face3d_stats().vertices;
+    draw_mouth(s_in);
+    raster_rows(first, &s_mouth_y0, &s_mouth_y1);
+    raster_slot_end(again);
+}
+
+void face3d_mouth(const FaceMouth &m, int *y0, int *y1) {
+    const int top = s_mouth_y0, bottom = s_mouth_y1;
+    s_in.mouth = m;
+    mouth(true);
+    *y0 = top < s_mouth_y0 ? top : s_mouth_y0, *y1 = bottom > s_mouth_y1 ? bottom : s_mouth_y1;
+}
+
 void face3d_update(const FaceInput &in, float dt) {
     static constexpr float kBreath = 2.1f;   // 呼吸の速さ（ラジアン / 秒）
     s_time = fmodf(s_time + dt, 2 * kPi / kBreath);
+    s_in = in;
     morph(kPoses[in.emotion], dt);
-    s_open += (clamp(in.mouth, 0, 1) - s_open) * (1 - expf(-dt * 28));
     rain_update(clamp(in.think, 0, 1), in.hood, dt);
 
     const float roll = in.roll + s_pose.tilt, sy = sinf(in.yaw), cy = cosf(in.yaw);
@@ -278,6 +340,7 @@ void face3d_update(const FaceInput &in, float dt) {
     raster_flat(B_RED, 235, 45, 60);
     raster_flat(B_HEART, 255, 80, 130);
     raster_flat(B_BOLT, 255, 214, 40);
+    raster_flat(B_TEETH, 255, 250, 242);
 
     hands_draw(in, dt, in.yaw, in.pitch, roll, rot);   // 手は顔より手前にあることが多いので、先に塗る
 
@@ -303,7 +366,7 @@ void face3d_update(const FaceInput &in, float dt) {
         draw_blush(side, in);
         draw_eye(side, in);
     }
-    draw_mouth(in);
+    mouth(false);
     marks_draw(in.mark, dt, in.hood);   // 半透明は、あとから足したものが上に重なる（照れ線を頬の赤みの上に）
     charge_draw(in.charge, dt, s_edge);
     if (in.shadow > 0.02f && in.blink < 1) {   // 呼吸 1 回の間に、3 回ゆれる

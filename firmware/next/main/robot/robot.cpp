@@ -44,7 +44,10 @@ void robot_wear(bool hood) {
     ESP_LOGI(TAG, "outfit=%s", hood ? "Hacker" : "Bare");
     s_motion.hood = hood;
 }
-void robot_mouth(float level) { motion_voice(s_motion, level); }
+void robot_mouth(const FaceMouth &m) { s_motion.mouth = s_motion.babble.now = m; }   // 声が途切れたら、今の口から babble が閉じる
+void robot_voice(float level) { motion_voice(s_motion, level); }
+bool robot_lively() { return motion_lively(s_motion); }
+void robot_idle_play(int i) { motion_beat(s_motion, i); }
 void robot_battery(float level, FaceCharge charge) { s_motion.battery = level, s_motion.charge = charge; }
 bool robot_acting() { return motion_acting(s_motion); }
 
@@ -75,7 +78,7 @@ void robot_tick(float dt) {
     static int last[2];
     bool starting = since_boot < 1.5f;   // 起動したときの向きは分からないので、最初の向きまでゆっくり動かして待つ
     static float since_seed = 1e9f;
-    if ((since_seed += dt) > 30) since_seed = 0, s_motion.rng = esp_random();   // 待機の動きの乱数列は、30 秒ごとにハードの乱数を種にし直す
+    if ((since_seed += dt) > 30) since_seed = 0, s_motion.rng = esp_random(), s_motion.babble.rng = esp_random();   // 待機の動きの乱数列は、30 秒ごとにハードの乱数を種にし直す
     if (starting) since_boot += dt;
     else motion_step(s_motion, dt);
     since_put += dt;
@@ -105,6 +108,7 @@ static void rain_test_feed(float dt) {
     at += 64;
     face3d_think_feed(g, n);
 }
+void robot_face_mouth(int *y0, int *y1) { face3d_mouth(s_motion.mouth, y0, y1); }
 void robot_face_update(float dt) {
     FaceInput in = motion_face(s_motion);
     if (g_rain_test) in.think = 1, rain_test_feed(dt);

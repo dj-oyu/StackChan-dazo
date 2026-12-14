@@ -5,6 +5,7 @@
 #pragma once
 #include <stdint.h>
 #include "face3d.h"
+#include "lips.h"
 
 // 動きの番号。MOTION_TOOLS から後ろは、エージェントが名前で頼む動き（robot_motion）。足すときは、motion.cpp の表に足す
 enum MotionClip { MOTION_STILL, MOTION_IDLE, MOTION_THINK, MOTION_LISTEN, MOTION_HEAR, MOTION_SPEAK, MOTION_REPLY, MOTION_SORRY, MOTION_TOOLS };
@@ -41,9 +42,12 @@ struct Motion {
     bool hood;                // ハッカーの服を着る
     float battery = 1;                // 電池の残量 0..1（頭の目盛りに出す。分からない間は満タン）
     FaceCharge charge = CHARGE_NONE;  // 目盛りに重ねる充電の印
-    float voice = 0, mouth = 0;       // 今の声の大きさと、口の開き
-    float syl_left = 0, syl_len = 1, syl_k = 1;   // 口の開け閉め 1 回分（音節のつもり）の残りと長さと大きさ
-    uint32_t rng = 1;                 // 口の音節・待機の間・まばたきを決める乱数（robot がときどきハードの乱数を種にする）
+    FaceMouth mouth = {};             // 口パク。表情の口に掛ける変形（黙っている間は 0）
+    float voice = 0, quiet = 9;       // 今の声の大きさと、声が途切れてからの秒数
+    Babble babble;                    // 声の大きさから作る口（声を出さないおしゃべりにも使う）
+    int act = 0;                      // 声を出さずに口を動かす動き（motion.cpp の MouthAct）と、始めてからの秒数、おしゃべりの句の残り
+    float act_t = 0, phrase = 0;
+    uint32_t rng = 1;                 // 待機の間・まばたきを決める乱数（robot がときどきハードの乱数を種にする）
     int beat = 0;                     // 待機の今の間（motion.cpp の kBeats の番号）
     float beat_flip = 1, beat_size = 1, beat_time = 1;   // その間の左右（-1 で入れ替え）、角度と長さの倍率
 };
@@ -62,10 +66,12 @@ const char *motion_name(int i);        // 頼める名前（動作か、気持�
 const char *motion_clip_name(const Motion &m);   // 今の動きの名前。頼める動きでなければ nullptr
 // 首の向きを決め、動きの中心にする。範囲の外なら、範囲の端にする。clip が首を動かしていなければ、すぐそこへ向かう
 void motion_aim(Motion &m, float yaw, float pitch);
-// 読み上げの声の大きさ（0..1）。毎回の motion_step の前に入れる。黙っている間は 0
-void motion_voice(Motion &m, float level);
 // 首を減速して止める
 void motion_stop(Motion &m);
+// 声の大きさ 0..1。毎回の motion_step の前に入れる（黙っている間は 0）。声がある間は、待機の口の動きより優先する
+void motion_voice(Motion &m, float level);
+bool motion_lively(const Motion &m);       // 待機の動きで口を速く動かしている（顔を速く描きたい）
+void motion_beat(Motion &m, int i);        // 待機の i 番目の間を、すぐ始める（試すとき）
 // 今の顔（首の角度は m.yaw.neck と m.pitch.neck）
 FaceInput motion_face(const Motion &m);
 // サーボに送る左右の角度。サーボは、スタックちゃん自身の右（向かい合って見ると左）が正

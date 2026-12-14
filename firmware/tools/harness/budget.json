@@ -21,9 +21,10 @@
     "firmware/components/sc_core/sc_core.c": 560,
     "firmware/components/sc_core/include/sc_core.h": 225,
     "firmware/next/main/devices/cores3.cpp": 478,
-    "firmware/next/main/main.cpp": 524,
+    "firmware/next/main/main.cpp": 700,
+    "firmware/next/main/voice/tts.cpp": 454,
     "firmware/next/components/face3d/face3d_data.cpp": 2020,
-    "firmware/next/components/face3d/raster.cpp": 464,
+    "firmware/next/components/face3d/raster.cpp": 704,
     "firmware/next/components/face3d/rain.cpp": 570,
     "firmware/next/components/zclaw/zc_json.c": 454,
     "firmware/next/components/draw/document.cpp": 777,
@@ -43,8 +44,8 @@
       "max_files": 5
     },
     "firmware/test/host": {
-      "max_lines": 5765,
-      "max_files": 33
+      "max_lines": 5842,
+      "max_files": 34
     },
     "firmware/tools/harness": {
       "max_lines": 400,
@@ -55,16 +56,16 @@
       "max_files": 2
     },
     "firmware/next/main": {
-      "max_lines": 6657,
-      "max_files": 49
+      "max_lines": 7467,
+      "max_files": 51
     },
     "firmware/next/components/zclaw": {
       "max_lines": 1214,
       "max_files": 10
     },
     "firmware/next/components/face3d": {
-      "max_lines": 3755,
-      "max_files": 13
+      "max_lines": 4048,
+      "max_files": 16
     },
     "firmware/next/components/tts_dict": {
       "max_lines": 315,
@@ -280,6 +281,7 @@
     "2026-12-12: スライドの最後のページに、触ると初めから話し直す印を重ね、2 周目は話の途中でもめくれるようにした（ユーザーの希望）。音は持たず、残してある話す文から合成し直す。draw 1547 → 1595、test/host 5690 → 5715",
     "2026-12-12: スライドの元の中身を名前つきで残し、ページ単位で足し・直しできるようにした（ユーザーの希望: 内容を広げやすい設計）。合わせるのは source.cpp・source.h（+2 ファイル）。命令を増やさず、pages をいつも完成形の並びにした。骨組みだけのページを預かることと、足したページだけを話すことを含む。draw 1595 → 1751、zc_json.c 439 → 441、zclaw 1199 → 1201、test/host 5715 → 5755",
     "2026-12-12: 絵の道具の説明を、標準の SVG と違う所だけに書き替え、パレットを実際の色の値で渡すようにした（ユーザーの指摘: AI は SVG を知っているので、使えるタグを並べるのは伝え方が違う。雰囲気の名前は解釈が分からない）。色の表が palette.cpp と同じかを draw_test が確かめる。zc_json.c 441 → 454、zclaw 1201 → 1214、draw 1751 → 1752、test/host 5755 → 5765",
-    "2026-12-14: 頭の電池の目盛りに充電の印（稲妻とチェック）を重ねた（ユーザーの希望）。marks.cpp に、暗い縁取りと縁のぼかしを付けた 6 角形を描く badge と charge_draw を足した。face3d の上限 3711 → 3755 行"
+    "2026-12-14: 頭の電池の目盛りに充電の印（稲妻とチェック）を重ねた（ユーザーの希望）。marks.cpp に、暗い縁取りと縁のぼかしを付けた 6 角形を描く badge と charge_draw を足した。face3d の上限 3711 → 3755 行",
+    "2026-12-14: 口パクを足した（ユーザーの希望: あいうえおに合わせ、表情の動きは止めず、開きは声の大きさに付いてくる）。口の形は 1 つの変形の式にまとめ（face3d.cpp）、音素の並びと乱数の口を lips.cpp・lips.h・mouth.h、口だけの作り直しを raster.cpp に足した。tts.cpp は音の刻みごとの口を覚え、main.cpp は話す間だけ口の行を描き直す。待機の口は motion.cpp。lips_test.cpp を足した。main.cpp・raster.cpp・next/main の行数とファイル数は、この変更の前から上限を超えていた（main.cpp 619、raster.cpp 675 行）ので、今の値に合わせた。voice → net の依存は前からで、直していない"
   ]
 }

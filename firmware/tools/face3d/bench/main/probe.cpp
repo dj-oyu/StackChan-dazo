@@ -30,7 +30,7 @@ extern "C" void app_main() {
         in.pitch = -in.yaw;
         if (i >= 4) {
             in.gesture = GESTURE_WAVE;
-            in.mouth = 0.6f;
+            in.mouth.open = 0.6f;
             in.yaw = 0.2f;
             in.pitch = 0.1f;
         }
@@ -42,7 +42,7 @@ extern "C" void app_main() {
             in.hood = true;
             in.yaw = ((i - 8) % 8 - 3.5f) * 0.16f;
             in.pitch = ((i - 8) / 8 - 2) * 0.25f;
-            in.mouth = (i % 5) * 0.25f;
+            in.mouth.open = (i % 5) * 0.25f;
         }
         unsigned start = esp_cpu_get_cycle_count();
         face3d_update(in, 1.0f / 30);

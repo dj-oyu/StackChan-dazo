@@ -2,6 +2,7 @@
 // 毎フレーム頂点を計算し、三角形を帯ごとの z バッファで塗る。形と色は face3d_data.cpp（ゴールデンの .blend から作る）。
 #pragma once
 #include <stdint.h>
+#include "mouth.h"
 
 // 画面の大きさ・頭の中心・全体の倍率はコンパイル時に変えられる（既定は CoreS3 の 320x240）。
 // ESP-Mosaico（CONFIG_SC_BOARD_MOSAICO）は 480x480 に 1.6 倍で描く（CMakeLists.txt）
@@ -42,7 +43,7 @@ struct FaceInput {
     FaceEmotion emotion;
     float yaw, pitch, roll;   // 頭の向き（ラジアン）。右・下・右へ傾ける向きが正
     float gaze_x, gaze_y;     // 視線 -1..1（右・下が正）
-    float mouth;              // 口の開き 0..1（音声の大きさを入れる）
+    FaceMouth mouth;          // 口パクの変形（mouth.h）。表情の口に掛ける。全部 0 なら表情のまま
     float blink;              // まばたき 0..1（1 で閉じる）
     float battery;            // 頭の電池の残量 0..1（目盛りは 4 段階）
     FaceCharge charge;        // 目盛りに重ねる充電の印（0 = なし）。替えると、前のものが消えてから出てくる
@@ -57,6 +58,9 @@ struct FaceInput {
 void face3d_init();
 // 1 フレーム分の頂点を計算し、見える三角形の一覧を作る。dt は前のフレームからの秒数
 void face3d_update(const FaceInput &in, float dt);
+// 口だけを替える。前の face3d_update と同じ姿勢のまま頂点を作り直し、絵が変わりうる行 [*y0, *y1) を返す（ほかの行は前と同じ）。
+// 1 枚を描き直すより行が少ないので、話す間だけ口を速く動かせる
+void face3d_mouth(const FaceMouth &m, int *y0, int *y1);
 // 上から y0 行目からの rows 行（kFaceBandRows まで）を RGB565 で描く。1 行は kFaceW 画素、px は 4 バイト境界。色はこの CPU の並び（液晶へ送るときに mu が入れ替える）
 void face3d_band(int y0, int rows, uint16_t *px);
 
