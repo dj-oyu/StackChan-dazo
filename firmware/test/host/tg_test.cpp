@@ -1,4 +1,4 @@
-// Telegram の JSON（next/components/zclaw/tg_json.c）のテスト。cJSON を答え合わせの相手にする。
+// Telegram の JSON（agent/components/zclaw/tg_json.c）のテスト。cJSON を答え合わせの相手にする。
 //   getUpdates: でたらめな返事を cJSON で作り（整形あり・なし）、1 件ずつ取り出したものを cJSON の木と比べる
 //   sendMessage: 本文が cJSON_PrintUnformatted とバイトまで同じか
 #include <cmath>

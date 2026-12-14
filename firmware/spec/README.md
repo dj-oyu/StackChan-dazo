@@ -1,6 +1,6 @@
 # 状態遷移の仕様（Quint）と、それに合わせた開発の進め方
 
-新しい StackChan（[zclaw-redesign-plan.md](../docs/zclaw-redesign-plan.md) §15）がとりうる状態と遷移は、すべて [stackchan.qnt](stackchan.qnt) に書きます。
+StackChan（[zclaw-redesign-plan.md](../docs/zclaw-redesign-plan.md) §15）がとりうる状態と遷移は、すべて [stackchan.qnt](stackchan.qnt) に書きます。
 C の中心部 [`components/sc_core`](../components/sc_core) は、この仕様を 1 対 1 で写したものです。
 **仕様にない状態・遷移は実装しません。** 仕様を変えるときは、テスト → 仕様 → C の順に直します。
 
@@ -15,7 +15,7 @@ C の中心部 [`components/sc_core`](../components/sc_core) は、この仕様�
 | [../components/sc_core](../components/sc_core) | C の実装（`sc_can()` / `sc_apply()`）。入出力も ESP-IDF への依存もない |
 | [../components/sc_console](../components/sc_console) | イベントの名前を読み、状態を JSON 1 行で出す（PC・QEMU・実機で共通） |
 | [../test/host](../test/host) | PC 上のテスト。Quint のトレースを C で 1 歩ずつ再生して、状態と、その状態で許される遷移の一覧（`obs.can`）が一致するかを比べる |
-| [../next](../next) と [../test/qemu](../test/qemu) | 新しいファームと、QEMU（ESP32-S3）上のテスト。同じトレースを UART で流し、状態と資源の切り替えを比べる |
+| [../agent](../agent) と [../test/qemu](../test/qemu) | ファームと、QEMU（ESP32-S3）上のテスト。同じトレースを UART で流し、状態と資源の切り替えを比べる |
 | [../tools/harness](../tools/harness) | 過剰設計・過剰実装を止める検査（`check.py` と、上限と決まりの `budget.json`） |
 
 ## 進め方（red → green）
@@ -26,7 +26,7 @@ C の中心部 [`components/sc_core`](../components/sc_core) は、この仕様�
    - `quint verify`：深さを決めて、全通りを調べること
 3. **C を直す前に、PC のテストを回す。** `bash firmware/test/host/run.sh` を回し、新しいシナリオのトレースで C が仕様と食い違うことを確かめます（red）。
 4. **C を直す。** `sc_core.c` を直して、`run.sh` を通します（green）。`SIM=100` を付けて、ランダムなトレース 100 本でも確かめます。
-5. **QEMU で確かめる。** `pwsh -File firmware/test/qemu/run.ps1` でファーム（`next/`）をビルドし、QEMU 上で同じトレースを流します。状態に加えて、ファームが資源と首・表情を実際に切り替えたかも比べます。`mode.cpp` などファームの側を直すときは、ここで red → green にします。
+5. **QEMU で確かめる。** `pwsh -File firmware/test/qemu/run.ps1` でファーム（`agent/`）をビルドし、QEMU 上で同じトレースを流します。状態に加えて、ファームが資源と首・表情を実際に切り替えたかも比べます。`mode.cpp` などファームの側を直すときは、ここで red → green にします。
 6. **ハーネスを通す。** `run.sh` は、最初にハーネス（`check.py`）を回します。上限を超えたら、先に「要らないものを消せないか」を考えます。それでも必要なら `budget.json` を直し、`reasons` に理由を 1 行書きます。
 
 ```powershell
@@ -45,7 +45,7 @@ bash firmware/test/host/run.sh
 
 ## 仕様に書くのは、本体が実際に起こす出来事だけ
 
-出来事を送る側（`next/main`）がなく、計画にもないものは、仕様から消します。消したら、C・テスト・`budget.json` も同じに減らします。
+出来事を送る側（`agent/main`）がなく、計画にもないものは、仕様から消します。消したら、C・テスト・`budget.json` も同じに減らします。
 計画にあって、まだ本体につないでいないものは次のとおりです。仕様とテストには入っています。
 
 - 定期実行（`cronFire`・`CronSet`・`ntpSync` のあとの発火）、写真（`Photo`）

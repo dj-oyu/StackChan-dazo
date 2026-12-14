@@ -1,4 +1,4 @@
-// 辞書引き（next/main/dict.cpp）と、sc_core の変換をつないだテスト。引数は test_dict.txt から skk_prep.py で作った辞書
+// 辞書引き（agent/main/dict.cpp）と、sc_core の変換をつないだテスト。引数は test_dict.txt から skk_prep.py で作った辞書
 #include <cstdio>
 #include <cstring>
 #include <string>

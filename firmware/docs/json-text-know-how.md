@@ -1,9 +1,9 @@
-# JSON と文字列処理の知見（next 向け）
+# JSON と文字列処理の知見（StackChan 向け）
 
 2026-12-03 に、先行プロジェクトの記録と実装を読んでまとめた。
-目的は、AI の応答のパースが増える前に、踏んだ不具合と直し方を next に持ち込むこと。
+目的は、AI の応答のパースが増える前に、踏んだ不具合と直し方を StackChan に持ち込むこと。
 読んだ範囲と、そのときの HEAD は次のとおり。
-下に出てくる `main/brain/chat.cpp` は、2026-12-11 に `next/components/zclaw/zc_json.c` へ移した（行番号は調べたときのもの）。
+下に出てくる `main/brain/chat.cpp` は、2026-12-11 に `agent/components/zclaw/zc_json.c` へ移した（行番号は調べたときのもの）。
 
 | リポジトリ | HEAD | 中身 |
 | --- | --- | --- |
@@ -33,7 +33,7 @@ SSE の切り出しの節（2.11）は、この試験と、近い経験（SSH �
 - `snprintf` の戻り値は「書けた長さ」ではなく「書きたかった長さ」。そのまま送る長さに使わない。
 - 断片化は、空きの合計ではなく最大の連続空きで見る。cardputer では「断片化」と呼んでいたものの多くが、門の閾値の誤りだった（`pocket_net.c:63-80`）。
 - 大きな塊を先に取ると、かえって悪くなることがある（mbedTLS 用の 20 KiB のアリーナ、`pocket_net.c:101-110`）。前後を測って決める。
-- cJSON の確保先は `cJSON_InitHooks` で決まり、これはプロセス全体で 1 つ。next では brain と microlink の両方が書き換える。
+- cJSON の確保先は `cJSON_InitHooks` で決まり、これはプロセス全体で 1 つ。StackChan では brain と microlink の両方が書き換える。
 - SSE の 1 行から本文の差分だけを取り出すなら、cJSON で木を作らず、行のバッファーの中でその場で走査・アンエスケープすると、実機で約 10 倍速かった（cardputer の枝 `ed7fc5b9`・`ca012f82`。1 イベントあたり約 0.5 ms → 約 50 µs）。形が合わない行は cJSON に回す（2.14）。
 
 ## 2. 知見ごとの節
@@ -53,7 +53,7 @@ BMP の外の文字（絵文字など）が、1 つの未知の字ではなく�
 cardputer `f17c8d54`（コミットの本文 "jsfont decoded UTF-8 with the four-byte branch missing"）。
 `main/text/utf8.h:6-8` のコメント。
 
-**next の今。**
+**StackChan の今。**
 UTF-8 の処理は少なくとも 5 か所にある。
 `main/apps/text.cpp:8-21`（`next_char`）、`main/brain/chat.cpp:166-171`（`chat_chunk`）、`zclaw/main/telegram.c:554-560`（パッチで足した切り方）、`components/sc_core/kbd.c:65-68`（`sc_kb_utf8_len`）、`components/sc_console/sc_console.c:94-100`。
 判定の厳しさがそれぞれ違う。
@@ -75,7 +75,7 @@ cardputer は 2 つの関数に分けた。
 cardputer `main/text/utf8.h:15-58`、`docs/api/common-api.md:232`。
 esp32p4 の端末も同じ境界を使う。WHATWG の範囲で 2 バイト目を絞り、overlong・サロゲート・範囲外を 2 バイト目で断る（`components/term_core/term_core.c:1702-1723`）。
 
-**next の今。**
+**StackChan の今。**
 `main/apps/text.cpp:8-21` は表示用として正しい。NUL は続きのバイトではないので、末尾を越えて読まない。
 ただし C0/C1 で始まる overlong と、サロゲートを通す。表示には害がない。
 入口の validate はどこにもない。
@@ -100,8 +100,8 @@ C の端末の核に、状態を持つ decoder を入れた。
 esp32p4 `docs/term-design.md:377`、`components/term_core/term_core.c:160-163`、`:1636-1723`、`components/term_core/host_test/test_utf8.c:1-11`、`:50-75`、`:187-210`。
 コミット `e9e4942`（本文 "UTF-8 split resilience"、1089 checks、16 MB の fuzz）。
 
-**next に当てはめると。**
-今の next は応答を全部ためてから読む（2.10）。だからこの問題はまだ起きない。
+**StackChan に当てはめると。**
+今の StackChan は応答を全部ためてから読む（2.10）。だからこの問題はまだ起きない。
 SSE にすると、TCP と HTTP の chunk の境目は、行の途中にも、文字の途中にも来る（推測。HTTP の仕様からの類推）。
 一方、SSE の 1 行の `data:` を JSON として読んだあとの文字列は、完全な文字だけを持つ。JSON の文字列は半端な UTF-8 を表せないからである（推測）。
 つまり、切れた文字は「行を組み立てる層」でだけ扱えばよい。
@@ -121,7 +121,7 @@ cardputer の JS コンソールの折り返し（`main/ui/jsconsole.c:44-62`）
 コードを読んだだけで、実機では確かめていない。
 教訓は「戻って切るときは、戻した分を次に持ち越す」である。
 
-**next の今。**
+**StackChan の今。**
 `chat_chunk`（`main/brain/chat.cpp:166-171`）は正しい。PC のテストもある（`test/host/chat_test.cpp:150-152`。絵文字を含む）。
 Telegram の受信は、パッチで文字の頭で切る（`zclaw/main/telegram.c:552-561`）。
 次の 2 か所は、バイトの数で切る。
@@ -131,16 +131,16 @@ Telegram の受信は、パッチで文字の頭で切る（`zclaw/main/telegram
 ### 2.5 半端な UTF-8 を、後ろの部品に渡さない
 
 **何が起きたか。**
-next の読み上げの前処理（Open JTalk の `text2mecab`）は、多バイト文字の長さを先頭のバイトだけで決め、その数だけ写す。
+StackChan の読み上げの前処理（Open JTalk の `text2mecab`）は、多バイト文字の長さを先頭のバイトだけで決め、その数だけ写す。
 終わりの NUL を確かめない。
 文字列の最後が 3 バイト文字の先頭 1 バイトだけなら、NUL とその次の 1 バイトを写す。4 バイト文字なら 2 バイト越える（推測。コードを読んだだけ）。
 
 **根拠。**
-`next/sanotts/csrc/openjtalk/text2mecab.c:128-140`。
+`agent/sanotts/csrc/openjtalk/text2mecab.c:128-140`。
 キーボードの核の `sc_kb_utf8_len`（`components/sc_core/kbd.c:65-68`）も、続きのバイトを 2 と数える。正しい UTF-8 だけが来る前提で、半端な末尾では NUL を越えて進む（推測）。
 今はどちらも、自分で作った正しい文字しか来ない。
 
-**next に当てはめると。**
+**StackChan に当てはめると。**
 AI の返事・Telegram・キーボードの文字は、入口で `utf8_valid` を通してから中に入れる。
 中の部品は、正しい UTF-8 だけが来ると仮定してよい、という形にする。
 
@@ -157,7 +157,7 @@ VS16 で幅を変えた字を上書きする不具合を、レビューが見つ
 esp32p4 `components/ui_tab5/include/ui_cell_width.h:1-58`、`components/term_core/term_core.c:636-692`、`e9e4942`（本文 "VS16 overwrite"）。
 cardputer は、日本語入力の決まりとして「全角文字を 1 byte/1 pixel として扱わない」と書く（`docs/apps/japanese-input.md:168`）。
 
-**next の今。**
+**StackChan の今。**
 吹き出しは、フォントのグリフの送り幅で折り返す（`main/apps/text.cpp:112-123`）。列の表は要らない。
 フォントにない字（絵文字、VS16、ZWJ）は描かずに飛ばす（`text.cpp:84-86`、`:132-133`）。幅 0 になるので、ずれはしない。
 `text_row_end` と `draw_text` は、同じ条件で折り返す（`text.cpp:119`、`:134`）。2 つが食い違わないことは、cardputer の `span_chop` と同じ理由で大事である。
@@ -170,13 +170,13 @@ Telegram の Bot API は、ASCII 以外を `\uXXXX` で返す。
 zclaw のパッチは、受信のバッファーをこれに合わせて 32 KiB にした（4096 単位 × 6 バイト + 余白）。
 
 **根拠。**
-`next/zclaw/main/telegram_http_diag.h:10-14`。
+`agent/zclaw/main/telegram_http_diag.h:10-14`。
 cJSON 1.7.19 は、`😀` のようなサロゲートの組を UTF-8 の 4 バイトに直す。片方だけのサロゲートは、パース全体を失敗させる（cJSON の `utf16_literal_to_utf8`。推測。今回は動かしていない）。
 
 **Telegram の上限。**
 Telegram の 4096 は UTF-16 の単位で数える。
 UTF-8 のバイト数は、どの字でも UTF-16 の単位数以上である。
-だから next の「4095 バイトで分ける」（`main/brain/brain.cpp:17`、`:52-59`）は、上限を超えない。
+だから StackChan の「4095 バイトで分ける」（`main/brain/brain.cpp:17`、`:52-59`）は、上限を超えない。
 ただし日本語は 1 通あたり約 1365 字で分かれる。単位で数えれば、通数は約 3 分の 1 になる（推測。計算だけ）。
 
 ### 2.8 JSON の組み立てと、snprintf のはみ出し
@@ -199,7 +199,7 @@ cardputer `docs/vm/oom-parse-safety.md:7-18`、`:50-75`。
 esp32p4 のエディターの仕様も同じ方針である。「本文を変える関数は失敗時に何も変えない。先に検査してから書く」（`docs/native-editor-spec.md:189`）。
 端末のスクロールバックは「測る → 取る → 書く」の 2 回の走査で、はみ出しを構造的になくしている（`components/term_core/term_core.c:636-647`）。
 
-**next の今。**
+**StackChan の今。**
 JSON の組み立ては cJSON に任せているので、エスケープの誤りはない（`main/brain/chat.cpp:69-92`、`main/brain/brain.cpp:71-77`）。
 `snprintf` で JSON を組む箇所は、数字と決まった名前だけを入れる（`main/main.cpp:295-302`）。最悪で 155 バイトで、バッファーは 160 バイトある。
 危ないのは `main/net/tg.cpp:27-49` である。
@@ -251,7 +251,7 @@ esp_ai は、起動の最初に PSRAM 7.0 MB と内蔵 264 KB のアリーナを
 **根拠。**
 esp_ai `docs/MEMORY_BUDGET.md:31-57`、`docs/STAGE_E_RESULTS.md:26`、`:55-56`。
 
-**next の今。**
+**StackChan の今。**
 - cJSON は brain が PSRAM に向けている（`main/brain/brain.cpp:22`、`:269-270`）。会話の木は PSRAM に乗る。
 - 返事の 64 KiB（`s_body`）、受け取った文の箱、吹き出しの写しは、起動時に 1 回だけ取って使い回す（`brain.cpp:271-273`、`main/apps/ui.cpp:177`）。
 - 送る JSON は、毎回 `cJSON_PrintUnformatted` で新しく作る（`main/brain/chat.cpp:89`）。
@@ -288,8 +288,8 @@ CRC を確かめたあとの CRC の 1 バイト目を NUL に書き換えて、
 **根拠。**
 cardputer `main/pocket/pocket_bridge.c:233-243`、`:310-317`。
 
-**next の今。**
-next も全部ためてから読む。
+**StackChan の今。**
+StackChan も全部ためてから読む。
 `llm_request` は 64 KiB の PSRAM の箱にため（`zclaw/main/llm.c:389-405`）、入りきらなければ `ESP_ERR_NO_MEM` → `ZCLAW_TOO_LARGE` にし、切れた本文は使わない（`llm.c:751-754`、`components/zclaw/zclaw.c:90`）。
 `text_buffer_append` は必ず NUL で終える（`zclaw/main/text_buffer.c:18-28`）。
 `cJSON_Parse` に渡す前提は満たしている。
@@ -314,7 +314,7 @@ next も全部ためてから読む。
   `partial_json` は文字列としてつなぐだけにし、`content_block_stop` で 1 回だけパースする。
   `stop_reason` が `max_tokens` か `refusal` なら、そのターンのツールは動かさない。
 - **送り返す content。**
-  今の next は、返ってきた `content` を丸ごと会話に足して送り返す（`main/brain/chat.cpp:144-145`）。thinking の署名も、`fallback` の塊も、知らない種類の塊も、そのまま残る。
+  今の StackChan は、返ってきた `content` を丸ごと会話に足して送り返す（`main/brain/chat.cpp:144-145`）。thinking の署名も、`fallback` の塊も、知らない種類の塊も、そのまま残る。
   SSE にすると、この配列を delta から組み立て直す必要がある。
   `signature_delta` を落とす自作のパーサーは、thinking を送り返す決まりを壊す（Claude API の資料の既知の原因）。
   知らない種類の塊も、落とさず順番どおりに残す。
@@ -334,7 +334,7 @@ esp32p4 の microlink（vendored、上流のコード）は、`microlink_init` �
 **根拠。**
 esp32p4 `components/microlink/src/microlink.c:160-165`。
 
-**next の今。**
+**StackChan の今。**
 brain が先に hooks を入れる（`main/main.cpp:344`、`main/brain/brain.cpp:269-270`）。
 そのあと Tailscale が `microlink_init` を呼ぶ（`main/net/tailnet.cpp:30`）。microlink は hooks を自分のものに上書きする（`managed_components/camm2325__microlink/src/microlink.c:428-431`）。
 今は両方とも「PSRAM、だめなら素の malloc」で、解放は `free` なので、結果は同じである（`microlink_internal.h:943-947`）。
@@ -343,7 +343,7 @@ brain が先に hooks を入れる（`main/main.cpp:344`、`main/brain/brain.cpp
 
 ### 2.13 cJSON の入れ子の深さとスタック
 
-**next の今（推測）。**
+**StackChan の今（推測）。**
 cJSON のパース・出力・削除は再帰である。
 入れ子の上限は `CONFIG_CJSON_NESTING_LIMIT=1000`（`build_cores3/config/sdkconfig.h:965`）。
 返事のパースは主のタスク（スタック 12 KiB、`sdkconfig.defaults.cores3:10`）で、Telegram のパースは `tg_poll`（10 KiB、`zclaw/main/telegram.c:47`）で走る。
@@ -398,8 +398,8 @@ docs には数字が残っていない。下の数はログから読んだ。
 速さの大部分は、Bitap の部分ではなく、確保をしないこと（cJSON はこの 1 行で節を 9 個取り、キーと値の文字列も別に取る）から来ていると考える（推測。内訳は測っていない）。
 エスケープに対応した `ed7fc5b9` の版の実機の記録は、見つからなかった。
 
-**next に当てはめると。**
-- 今の next は、応答を全部ためてから 1 回だけ cJSON で読む（2.10）。1 ターンに 1 回なので、この速さは効かない（推測。next の cJSON の時間は測っていない）。
+**StackChan に当てはめると。**
+- 今の StackChan は、応答を全部ためてから 1 回だけ cJSON で読む（2.10）。1 ターンに 1 回なので、この速さは効かない（推測。StackChan の cJSON の時間は測っていない）。
   Telegram の受信も 30 秒に 1 回なので、同じである。
   `llm.c` と `chat.cpp` の `chat_accept` は、今のままでよい。
 - 効くのは SSE にしたときである（2.11）。Messages API の差分は `{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"..."}}` の形なので、道を `type` → `delta` → `type == "text_delta"` → `text` に置き換える。
@@ -410,7 +410,7 @@ docs には数字が残っていない。下の数はログから読んだ。
 - 行の組み立ては 1 バイトずつである。`\n` を `memchr` で探して `memcpy` でまとめて写すと速くなりうる（推測。esp32p4 の `159897c` は、端末の出力で 1 バイトずつのループを `memchr`/`memcpy` の塊にした）。
 - PIE や SWAR で `"` と `\` を 4 バイト・16 バイトずつ探す実装は、先行プロジェクトに見つからなかった。1 行が約 125 バイトで、走査が 1 行約 50 µs なので、先に計測してから考える。
 
-## 3. 今の next に当てはめると、何を変えるとよいか
+## 3. 今の StackChan に当てはめると、何を変えるとよいか
 
 優先の高い順。
 「今は起きない」と書いたものは、AI の文の行き先を増やしたときに起きる。
@@ -431,7 +431,7 @@ docs には数字が残っていない。下の数はログから読んだ。
 3. **読み上げに渡す前に、文字の頭と文の切れ目で切る。**
    `voice_push`（`main/voice/tts.cpp:248-253`）の `strlcpy(buf, text, 512)` は、バイトで切る。
    返事を読み上げに回すときは、`chat_chunk` 相当で文字の頭に寄せ、できれば「。！？」で分けてから積む。
-   そうしないと、`text2mecab`（`next/sanotts/csrc/openjtalk/text2mecab.c:128-140`）が NUL を越えて読む（推測）。
+   そうしないと、`text2mecab`（`agent/sanotts/csrc/openjtalk/text2mecab.c:128-140`）が NUL を越えて読む（推測）。
    今は USB シリアルの `say` からしか来ないので起きない。
 
 4. **cJSON の入れ子の上限を下げる。**
@@ -494,6 +494,6 @@ docs には数字が残っていない。下の数はログから読んだ。
 
 上の MapResponse の数は、「cJSON が遅い」という話ではない。cJSON は、置き場を問わずどんな JSON でも読めて、できた木を後から自由にたどり、書き換えもできる汎用の作りで、そのためにノードごとに確保する。
 
-next のメモリの約束は、それより狭い。受けた JSON は 16 にそろえた PSRAM の置き場にあり、読み終わるまでそこに残る。読む側は前から順に要るキーだけを取り、書き換えない。この約束に合わせて、木を作らずに置き場をその場で読む形（jscan）にすると、確保が 0 回になり、時間は約 11 分の 1 になった。代わりに、読み終わるまで受信の置き場（512 KB）を手放せない（`docs/jscan-spec.md` 10.9）。
+StackChan のメモリの約束は、それより狭い。受けた JSON は 16 にそろえた PSRAM の置き場にあり、読み終わるまでそこに残る。読む側は前から順に要るキーだけを取り、書き換えない。この約束に合わせて、木を作らずに置き場をその場で読む形（jscan）にすると、確保が 0 回になり、時間は約 11 分の 1 になった。代わりに、読み終わるまで受信の置き場（512 KB）を手放せない（`docs/jscan-spec.md` 10.9）。
 
 ほかの板やほかの使い方（JSON を組み替えて返す、置き場をすぐに手放したい、など）では、同じ差にはならない。メモリの約束が変わったら、測り直してから選ぶ。

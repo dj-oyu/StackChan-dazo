@@ -2,7 +2,7 @@
 
 このファイルは旧ファームの説明です。ESP-IDF は v5.5.4 を使います（下の Tool Chains）。
 
-- 新しいファーム（zclaw 版）: [next/README.md](next/README.md)（ESP-IDF v6.0.1。ESP-Mosaico は v6.2）
+- 今のファーム: [agent/README.md](agent/README.md)（ESP-IDF v6.0.1。ESP-Mosaico は v6.2）
 - 状態と遷移の仕様: [spec/README.md](spec/README.md)。旧ファームの画面遷移は [docs/current-state-and-structure.md](docs/current-state-and-structure.md)
 
 ## Build

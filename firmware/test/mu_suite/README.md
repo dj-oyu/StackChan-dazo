@@ -1,6 +1,6 @@
 # mu の測りもの（ESP32-S3 / ESP32-S31）
 
-StackChan と同じ mu（`next/components/mu`, `mu_ttf`）と face3d を、液晶の代わりの panel に描いて、
+StackChan と同じ mu（`agent/components/mu`, `mu_ttf`）と face3d を、液晶の代わりの panel に描いて、
 場面ごとの時間と絵の CRC をエミュレーター（esp-emu）で取る。mu に手を入れたら、これで遅くなっていないか・絵が変わっていないかを見る。
 
 ```powershell

@@ -1,4 +1,4 @@
-# QEMU（ESP32-S3）でのテスト: 新しいファーム（next/）をビルドし、QEMU で起動して、
+# QEMU（ESP32-S3）でのテスト: ファーム（agent/）をビルドし、QEMU で起動して、
 # Quint のトレースを UART で流す。状態が仕様と一致すること、資源と首・表情を実際に切り替えたことを確かめる。
 #   pwsh -File firmware/test/qemu/run.ps1          # シナリオのテストのトレース
 #   $env:SIM=100; pwsh -File firmware/test/qemu/run.ps1   # それに加えて、ランダムなトレース
@@ -10,8 +10,8 @@ param([switch]$Interactive)
 $ErrorActionPreference = "Continue"
 $here = $PSScriptRoot
 $fw = Resolve-Path "$here\..\.."
-$next = "$fw\next"
-$build = "$next\build_qemu"   # 実機のビルド（build_cores3）とは別に持つ
+$agent = "$fw\agent"
+$build = "$agent\build_qemu"   # 実機のビルド（build_cores3）とは別に持つ
 
 # PATH の bash は WSL のことがあるので、Git の bash を使う
 $bash = Join-Path (Split-Path (Split-Path (Get-Command git).Source)) "bin\bash.exe"
@@ -24,7 +24,7 @@ if ($LASTEXITCODE -ne 0) { exit 1 }
 
 # ESP-IDF（v6.0.1）
 . C:\Espressif\tools\Microsoft.v6.0.1.PowerShell_profile.ps1 *> $null
-idf.py -C $next -B $build -D SDKCONFIG="$build\sdkconfig" -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.qemu" build *> "$here\build.log"
+idf.py -C $agent -B $build -D SDKCONFIG="$build\sdkconfig" -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.qemu" build *> "$here\build.log"
 if ($LASTEXITCODE -ne 0) { Get-Content "$here\build.log" -Tail 40; Write-Host "ビルドが失敗した（$here\build.log）"; exit 1 }
 
 Push-Location $build

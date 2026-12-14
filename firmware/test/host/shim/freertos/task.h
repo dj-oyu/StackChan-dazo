@@ -1,4 +1,4 @@
-// PC のテストのための代わり。zclaw の PC のテスト用のもの（next/zclaw/test/host）に、agent.c（パッチ後）が使う分を足す。
+// PC のテストのための代わり。zclaw の PC のテスト用のもの（agent/zclaw/test/host）に、agent.c（パッチ後）が使う分を足す。
 // 中身は agent_test.c にある
 #pragma once
 #include_next "freertos/task.h"

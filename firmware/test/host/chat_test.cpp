@@ -1,4 +1,4 @@
-// Claude との会話（next/components/zclaw/zc_json.c）のテスト。通信はせず、送る JSON と、返ってきた JSON の扱いを確かめる
+// Claude との会話（agent/components/zclaw/zc_json.c）のテスト。通信はせず、送る JSON と、返ってきた JSON の扱いを確かめる
 #include "zc_json.h"
 #include <stdio.h>
 #include <string.h>

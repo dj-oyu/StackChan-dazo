@@ -1,4 +1,4 @@
-// にせの cJSON（next/components/zclaw/cJSON.h・zc_cjson.c）のテスト。このファイルを 2 回ビルドする: 本物の cJSON（test/cjson）と、にせもの。
+// にせの cJSON（agent/components/zclaw/cJSON.h・zc_cjson.c）のテスト。このファイルを 2 回ビルドする: 本物の cJSON（test/cjson）と、にせもの。
 // 同じ種のでたらめな入力と端の入力に同じ操作をして、結果を 1 行ずつ書き出す。run.sh が 2 つの出力をバイトまで比べる。
 // 使うのは、にせものが持つ関数だけ。にせものだけの決まり（置き場が足りないとき・根の数・本物とわざと変えたところ）は、
 // にせもののビルド（ZC_CJSON_ARENA がある）のときだけ、最後に確かめる

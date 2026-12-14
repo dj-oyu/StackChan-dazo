@@ -1,8 +1,8 @@
-/* 英単語をカタカナの読みに置き換える処理（next/components/tts_dict/en_kana.c）を確かめる。
+/* 英単語をカタカナの読みに置き換える処理（agent/components/tts_dict/en_kana.c）を確かめる。
  *
- *   en_kana_test <test/host/en_kana_test.tsv から --chunk 16 で作った辞書> [<本物の辞書（next/voice_data/en_kana.bin）>]
+ *   en_kana_test <test/host/en_kana_test.tsv から --chunk 16 で作った辞書> [<本物の辞書（agent/voice_data/en_kana.bin）>]
  *
- * 辞書は next/en_kana_pack.py が作る（塊ごとに raw deflate。塊の中は前の語と共通の頭を省く。本物は 256 語ずつ、
+ * 辞書は agent/en_kana_pack.py が作る（塊ごとに raw deflate。塊の中は前の語と共通の頭を省く。本物は 256 語ずつ、
  * テスト用は塊の境目を試すため 16 語ずつ）。展開は test/host/inflate.zig。
  * 置き換えは読み上げの辞書を引く前に行う。1 文字の語と全部大文字の語（PC・API）は置き換えず、
  * 読み上げの辞書（全角の見出し語と、1 文字ずつの読み）に任せる。 */
@@ -123,7 +123,7 @@ int main(int argc, char **argv) {
         CHECK(en_kana_lookup(&eb, "hub", 3, o, sizeof o) > 0, "壊れた塊のあと、ほかの塊が読めない");
     }
 
-    /* 本物の辞書: 配布のデータと、上書きの表（next/en_kana_extra.tsv） */
+    /* 本物の辞書: 配布のデータと、上書きの表（agent/en_kana_extra.tsv） */
     if (argc > 2) {
         size_t rn;
         uint8_t *real = slurp(argv[2], &rn);

@@ -7,8 +7,8 @@ cJSON の今の使い方を全部洗い出し、そこから要るものだけ�
 ## 1. 目的と範囲
 
 - ファームから cJSON を外す。使っているのは次の 6 か所である（2 章）。
-  - `next/main/brain/chat.cpp`（2026-12-11 に `next/components/zclaw/zc_json.c`・`include/zc_json.h` へ移した。下の「chat.cpp」「chat」はこれのこと）
-  - `next/main/brain/brain.cpp`
+  - `agent/main/brain/chat.cpp`（2026-12-11 に `agent/components/zclaw/zc_json.c`・`include/zc_json.h` へ移した。下の「chat.cpp」「chat」はこれのこと）
+  - `agent/main/brain/brain.cpp`
   - zclaw の `telegram.c`
   - microlink の `ml_coord.c`、`ml_filter.c`、`microlink.c`
 - 全部置き換えると、ビルドから cJSON がなくなる。ほかに使っている部品は、ビルドに入らない例（`esp_video` の examples）だけである。
@@ -83,7 +83,7 @@ cJSON の今の使い方を全部洗い出し、そこから要るものだけ�
 
 ## 4. API
 
-### 4.1 ヘッダーの案（`next/components/jscan/include/jscan.h`）
+### 4.1 ヘッダーの案（`agent/components/jscan/include/jscan.h`）
 
 ```c
 #pragma once
@@ -535,14 +535,14 @@ PIE で速くなるのは、「16 バイトのバイトごとに同じ判定を�
 
 ## 9. 置き場所と、決まっていないこと
 
-- **部品。** `next/components/jscan` に置く。
+- **部品。** `agent/components/jscan` に置く。
   - `jscan.h`: 約 90 行。
   - `jscan.c`: 読む側と書く側で約 500 行。
   - `jscan_pie.S`: K1 と K2 で約 120 行。
   - PC のテスト: `test/host/jscan_test.cpp` を約 400 行。
   - `budget.json` に置き場所を足し、理由を書く。
 - **仕様の置き方。** jscan は、状態を持たない関数の集まりである。だから、Quint のモデルにはしない。この文書と、cJSON・Python との答え合わせのテストを仕様とする。ロボットのふるまい（`stackchan.qnt`）は変わらない。ただし、10.8 の履歴のまとめ直しは、ふるまいを変える。だから、jscan とは別の段で、`stackchan.qnt` から先に直す。
-- **microlink の取り込み方。** 部品の登録所から取ってくる部品（`managed_components`）は、書き換えても取り直すと消える。だから、zclaw と同じように、`repos.json` で v2.3.0（`b454b16`）を `next/microlink` に取ってくる。`main/idf_component.yml` では、`camm2325/microlink` の `override_path` でそのコピーを指す（部品の名前と版は変わらない）。パッチ（`patches/microlink.patch`）は段 3 で足した。段取りは 10.9。
+- **microlink の取り込み方。** 部品の登録所から取ってくる部品（`managed_components`）は、書き換えても取り直すと消える。だから、zclaw と同じように、`repos.json` で v2.3.0（`b454b16`）を `agent/microlink` に取ってくる。`main/idf_component.yml` では、`camm2325/microlink` の `override_path` でそのコピーを指す（部品の名前と版は変わらない）。パッチ（`patches/microlink.patch`）は段 3 で足した。段取りは 10.9。
 - **chat の履歴。** 10.1 の形にする。頼みの全体を、毎回別の置き場に組み立て直すことはしない。
 
 ## 10. 持ち主と、バイトの動き
@@ -789,10 +789,10 @@ void zclaw_region_give(zclaw_span_t s);           // 返す
 microlink は、うちの持ち物ではない。だから、変更はパッチ 1 本にまとめ、読む・書くの中身は、うちの部品に切り出して PC で試す（Telegram の `tg_json` と同じ形）。
 
 - **段 0（済み）。** 取り込み方を変えるだけで、中身は変えない。
-  - `repos.json` で v2.3.0 を `next/microlink` に取ってきて、`override_path` で使う（9 章）。
+  - `repos.json` で v2.3.0 を `agent/microlink` に取ってきて、`override_path` で使う（9 章）。
   - 取ってきた `components/microlink` は、登録所の 2.3.0 と、ソースが 1 バイトも違わない（違うのは登録所が足す `CHECKSUMS.json` などだけ）。
   - これで組んで、ファームが前と同じに組めることを確かめる。
-- **段 1（済み）。読む側を切り出す。** 部品 `next/components/ml_json`（`ml_json.c`・`ml_json.h`）を足す。
+- **段 1（済み）。読む側を切り出す。** 部品 `agent/components/ml_json`（`ml_json.c`・`ml_json.h`）を足す。
   - ESP-IDF にも microlink のヘッダーにも依存しない。microlink の `CMakeLists.txt` の `REQUIRES` に、パッチで `ml_json` を足す。
   - **分け方。** microlink の読む箇所は、JSON をたどることと、文字列を数や鍵に直すこと（16 進の鍵、`a.b.c.d`、`a.b.c.d:port`、`127.3.3.40:N`、`KeyExpiry` の日時）が混ざっている。後ろの部分も ESP-IDF に依存しないので、両方を `ml_json` に移し、結果を小さな構造体に入れて返す。こうすると、PC で「今の cJSON のコード」と「`ml_json`」を同じ入力で走らせ、結果を比べられる。
     - キューに積む、ログを出す、`ml` の状態を書き換える、は microlink に残す。

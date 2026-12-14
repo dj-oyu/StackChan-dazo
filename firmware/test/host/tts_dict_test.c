@@ -1,7 +1,7 @@
 /* 読み上げの辞書引きの前処理と、詰め直した辞書を確かめる。
  *
  *   tts_dict_test <英単語のテスト用の辞書>                                # 前処理だけ
- *   tts_dict_test <英単語のテスト用の辞書> <配布の辞書> <next/tts_dict_pack.py で詰め直した辞書>   # 辞書も
+ *   tts_dict_test <英単語のテスト用の辞書> <配布の辞書> <agent/tts_dict_pack.py で詰め直した辞書>   # 辞書も
  *
  * 前処理: 辞書は Open JTalk の辞書から作られていて、見出し語の英数字は全角しかない。半角のまま引くと
  * 英単語に読みが付かず、音から消える。引く前に Open JTalk の text2mecab で全角に直す（半角カナも直す）。
@@ -9,7 +9,7 @@
  *
  * 詰め直した辞書は、レコードが rec5（5 B）で、値プールが poolz（128 エントリごとの raw deflate）。
  * 読むのは sanoTTS-jp の jdict.c（patches/sanotts.patch を当てたもの）。展開は PC では Zig の deflate、
- * 本体では ROM の tinfl（next/components/tts_dict）。
+ * 本体では ROM の tinfl（agent/components/tts_dict）。
  * 全エントリで、接続（lc / rc / wcost）と素性の文字列（値プールから組み立てる）が配布の辞書と一致しなければならない。
  * 素性は、順に読む場合（同じ塊を使い回す）と、飛び飛びに読む場合（毎回ほかの塊を展開する）の両方で比べる。 */
 #include <stdio.h>

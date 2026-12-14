@@ -1,4 +1,4 @@
-// ログ画面の行をためる処理（next/main/apps/log.cpp）のテスト。使う鍵はどれも作り物
+// ログ画面の行をためる処理（agent/main/apps/log.cpp）のテスト。使う鍵はどれも作り物
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>

@@ -49,7 +49,7 @@ components/*
 # person-tracking build breaks on a fresh clone.
 !components/uhd_detect/
 !components/uhd_detect/**
-# 新しいファーム（next/）の中心部。仕様 spec/stackchan.qnt を写したもの
+# 今のファーム（agent/）の中心部。仕様 spec/stackchan.qnt を写したもの
 !components/sc_core/
 !components/sc_core/**
 !components/sc_console/
@@ -84,26 +84,26 @@ sdkconfig.old
 !xiaozhi-esp32/**
 
 # zclaw（fetch_repos.py が取ってくる）
-next/zclaw/
+agent/zclaw/
 # かな漢字変換: 辞書引き（MIT）、辞書を作る道具（GPL、PC だけで使う）、作った辞書（GPL）
-next/skk/
-next/skk_prep/
-next/dict/
+agent/skk/
+agent/skk_prep/
+agent/dict/
 # 読み上げ sanoTTS-jp（コードは MIT。fetch_repos.py が取ってきて patches/sanotts.patch を当てる）
-next/sanotts/
+agent/sanotts/
 # カメラのドライバー esp_cam_sensor（Apache-2.0。fetch_repos.py が取ってきて patches/esp_cam_sensor.patch を当てる）
-next/esp-video-components/
+agent/esp-video-components/
 # Tailscale microlink（MIT AND BSD-3-Clause。fetch_repos.py が取ってくる。v2.3.0。patches/microlink.patch で cJSON を jscan にする）
-next/microlink/
+agent/microlink/
 # ESP-Mosaico の BSP（Apache-2.0。fetch_repos.py が取ってくる。ESP32-S31 の板だけが使う）
-next/esp-mosaico-bsp/
-next/build_mosaico/
-# SVG の変換（MIT。fetch_repos.py が取ってくる。描く側は PC の next/svg_bridge.py と Guition が使う）
-next/svg/
+agent/esp-mosaico-bsp/
+agent/build_mosaico/
+# SVG の変換（MIT。fetch_repos.py が取ってくる。描く側は PC の agent/svg_bridge.py と Guition が使う）
+agent/svg/
 # cJSON（MIT。fetch_repos.py が取ってくる。ファームには入れず、PC のテストで jscan の答え合わせに使うだけ）
 test/cjson/
-# 音声の部品のモデルと辞書（next/voice_data.ps1 が取ってくる。配布元のライセンスのまま。Git に入れない）
-next/voice_data/
+# 音声の部品のモデルと辞書（agent/voice_data.ps1 が取ってくる。配布元のライセンスのまま。Git に入れない）
+agent/voice_data/
 # quint verify（Apalache）が書き出すもの
 _apalache-out/
 # mu の測りもの（test/mu_suite）のビルドと結果

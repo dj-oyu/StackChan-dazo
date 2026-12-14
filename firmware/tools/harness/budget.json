@@ -20,25 +20,25 @@
     "firmware/spec/stackchan.qnt": 1050,
     "firmware/components/sc_core/sc_core.c": 560,
     "firmware/components/sc_core/include/sc_core.h": 225,
-    "firmware/next/main/devices/cores3.cpp": 478,
-    "firmware/next/main/main.cpp": 700,
-    "firmware/next/main/voice/tts.cpp": 454,
-    "firmware/next/components/face3d/face3d_data.cpp": 2020,
-    "firmware/next/components/face3d/raster.cpp": 704,
-    "firmware/next/components/face3d/rain.cpp": 570,
-    "firmware/next/components/zclaw/zc_json.c": 454,
-    "firmware/next/components/draw/document.cpp": 777,
-    "firmware/next/components/jscan/jscan.c": 560,
+    "firmware/agent/main/devices/cores3.cpp": 478,
+    "firmware/agent/main/main.cpp": 700,
+    "firmware/agent/main/voice/tts.cpp": 454,
+    "firmware/agent/components/face3d/face3d_data.cpp": 2020,
+    "firmware/agent/components/face3d/raster.cpp": 704,
+    "firmware/agent/components/face3d/rain.cpp": 570,
+    "firmware/agent/components/zclaw/zc_json.c": 454,
+    "firmware/agent/components/draw/document.cpp": 777,
+    "firmware/agent/components/jscan/jscan.c": 560,
     "firmware/test/host/jscan_test.cpp": 580,
-    "firmware/next/components/mu/src/mu_core.c": 956,
-    "firmware/next/components/mu/src/mu_disp.c": 606,
-    "firmware/next/components/mu/src/mu_text.c": 632,
-    "firmware/next/components/mu_ttf/mu_ttf.c": 404,
+    "firmware/agent/components/mu/src/mu_core.c": 956,
+    "firmware/agent/components/mu/src/mu_disp.c": 606,
+    "firmware/agent/components/mu_render/src/mu_text.c": 632,
+    "firmware/agent/components/mu_ttf/mu_ttf.c": 404,
     "firmware/test/host/ml_json_test.cpp": 715
   },
   "default_max_lines_c": 400,
   "areas": {
-    "_doc": "置き場所ごとの行数とファイル数の上限。§15.5 の新規コードの見込み（5,000〜5,500 行）をここで割り振る。まだない置き場所は 0 から始め、作るときに増やす",
+    "_doc": "置き場所ごとの行数とファイル数の上限。まだない置き場所は、作るときに足す",
     "firmware/components/sc_core": {
       "max_lines": 1130,
       "max_files": 5
@@ -55,39 +55,35 @@
       "max_lines": 330,
       "max_files": 2
     },
-    "firmware/next/main": {
+    "firmware/agent/main": {
       "max_lines": 7467,
       "max_files": 51
     },
-    "firmware/next/components/zclaw": {
+    "firmware/agent/components/zclaw": {
       "max_lines": 1214,
       "max_files": 10
     },
-    "firmware/next/components/face3d": {
+    "firmware/agent/components/face3d": {
       "max_lines": 4048,
       "max_files": 16
     },
-    "firmware/next/components/lipsync": {
+    "firmware/agent/components/lipsync": {
       "max_lines": 303,
       "max_files": 6
     },
-    "firmware/next/components/tts_dict": {
+    "firmware/agent/components/tts_dict": {
       "max_lines": 315,
       "max_files": 5
     },
-    "firmware/next/components/ui_font": {
-      "max_lines": 80,
-      "max_files": 2
-    },
-    "firmware/next/components/ml_json": {
+    "firmware/agent/components/ml_json": {
       "max_lines": 460,
       "max_files": 3
     },
-    "firmware/next/components/draw": {
+    "firmware/agent/components/draw": {
       "max_lines": 1752,
       "max_files": 12
     },
-    "firmware/next/components/jscan": {
+    "firmware/agent/components/jscan": {
       "max_lines": 1403,
       "max_files": 8
     },
@@ -95,11 +91,11 @@
       "max_lines": 300,
       "max_files": 3
     },
-    "firmware/next/components/mu": {
+    "firmware/agent/components/mu": {
       "max_lines": 3418,
       "max_files": 9
     },
-    "firmware/next/components/mu_ttf": {
+    "firmware/agent/components/mu_ttf": {
       "max_lines": 453,
       "max_files": 2
     },
@@ -140,7 +136,7 @@
         "中心部でログを出さない（ログは外側で出す）"
       ]
     ],
-    "firmware/next/main": [
+    "firmware/agent/main": [
       [
         "\\b(EventBus|ActivityManager|ResourceArbiter|ToolRegistry|DisplayService)\\b",
         "§15.3 でなくすと決めたもの"
@@ -154,27 +150,27 @@
   "layers": {
     "_doc": "§15.2 の依存の向き。左の置き場所のファイルは、右に挙げた置き場所の include しか使えない（標準ライブラリ・ESP-IDF・外部部品は自由）。置き場所がまだなければ飛ばす",
     "firmware/components/sc_core": [],
-    "firmware/next/main/devices": [],
-    "firmware/next/main/robot": [
+    "firmware/agent/main/devices": [],
+    "firmware/agent/main/robot": [
       "devices"
     ],
-    "firmware/next/main/voice": [
+    "firmware/agent/main/voice": [
       "devices"
     ],
-    "firmware/next/main/brain": [
+    "firmware/agent/main/brain": [
       "sc_core"
     ],
-    "firmware/next/main/mode": [
+    "firmware/agent/main/mode": [
       "sc_core",
       "devices",
       "robot",
       "voice"
     ],
-    "firmware/next/main/apps": [
+    "firmware/agent/main/apps": [
       "sc_core",
       "mode"
     ],
-    "firmware/next/main/net": [
+    "firmware/agent/main/net": [
       "devices",
       "sc_core"
     ]

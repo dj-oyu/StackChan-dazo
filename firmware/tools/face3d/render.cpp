@@ -1,5 +1,5 @@
-// PC で顔を描いて PPM に書く。実機と同じ next/components/face3d を、同じ行数ずつの帯で描く。
-//   zig c++ -std=c++17 -O2 -I../../next/components/face3d/include -I../../next/components/jscan/include render.cpp ../../next/components/face3d/*.cpp -o render.exe
+// PC で顔を描いて PPM に書く。実機と同じ agent/components/face3d を、同じ行数ずつの帯で描く。
+//   zig c++ -std=c++17 -O2 -I../../agent/components/face3d/include -I../../agent/components/jscan/include render.cpp ../../agent/components/face3d/*.cpp -o render.exe
 //   render . bands   帯の高さ・描画順を変えても絵が一致するか検査
 //   render <出力フォルダー> angles   可動範囲の端と途中で輪郭を比べる
 //   render . bench   更新と全帯の描画の CPU 時間（液晶転送を除く）

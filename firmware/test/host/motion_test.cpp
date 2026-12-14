@@ -1,4 +1,4 @@
-// 動き（next/main/robot/motion.cpp）のテスト。顔と首が、1 つの定義からゆるく連動することを確かめる
+// 動き（agent/main/robot/motion.cpp）のテスト。顔と首が、1 つの定義からゆるく連動することを確かめる
 #include "motion.h"
 #include <math.h>
 #include <stdio.h>
@@ -376,7 +376,7 @@ int main() {
         CHECK(motion_acting(m));
         while (motion_acting(m)) motion_step(m, 0.02f);
         CHECK(m.clip == MOTION_THINK);    // 終わったら、今の段の型に戻る
-        motion_status(m, STATUS_NONE);    // 会話が終われば、今までどおり
+        motion_status(m, STATUS_NONE);    // 会話が終われば、待機に戻る
         CHECK(m.clip == MOTION_STILL);
     }
     // 電池の残量は、入れた値がそのまま頭の目盛りに届く。入れる前は満タン

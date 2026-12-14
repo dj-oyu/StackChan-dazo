@@ -4,7 +4,7 @@
   .\\run_blender.ps1 make_hands.py build\\hands_wip.blend build\\renders   (Blender from the Microsoft Store)
   python hands_sheet.py build/renders build/hands.png                       (the renders as a 5 pose x 4 view grid)
 
-With HANDS_EXPORT=<path> set, it also writes the hand for the board (next/components/face3d/hand_model.h).
+With HANDS_EXPORT=<path> set, it also writes the hand for the board (agent/components/face3d/hand_model.h).
 
 Units and axes follow the face3d .blend: 1 unit = 1 head pixel, Blender X = screen right,
 Blender Z = screen up, Blender -Y = toward the viewer. The model is the hand on the right of the

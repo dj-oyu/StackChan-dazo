@@ -371,7 +371,7 @@ module stackchan {
   pure def canBootDone(w: World): bool = w.screen == Boot
   pure def fBootDone(w: World): World = go(w, if (w.configured) Avatar else Onboarding, Idle, false)
 
-  // 初期設定の画面: 設定は PC から書く（next/provision.ps1）か、長押しで飛ばして（onboardSkip）設定画面のキーボードで打つ。
+  // 初期設定の画面: 設定は PC から書く（agent/provision.ps1）か、長押しで飛ばして（onboardSkip）設定画面のキーボードで打つ。
   // どちらも、保存した設定は再起動のあとで効く。待つ間は Telegram の準備の手順を出す
   pure def canOnboardSkip(w: World): bool = w.screen == Onboarding
   pure def fOnboardSkip(w: World): World = { ...go(w, Avatar, Idle, false), guide: 0 }
