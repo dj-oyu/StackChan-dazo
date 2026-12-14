@@ -173,7 +173,7 @@ static int64_t s_next_mouth;
 static constexpr int kSoundUs = 7000;   // 音が、読み上げの時計（voice_lips）より遅れて出る分。I2S の DMA が送り終えた時刻で測った
 static bool s_use_lips = true;    // 読み上げの口を、音素に合わせるか（false なら Realtime と同じ乱数）
 static int64_t s_talk_until;      // 声が鳴り終わって、少しの間まで
-static float s_lead;              // 下の先取りに、さらに足す秒数（試すとき）
+static float s_lead = 0.04f;      // 読み上げの口を、音よりこれだけ先に動かす（秒）。人の口も声より先に動き、遅れて見えるほうが目立つ（実機で 0・40・80 ms を見比べて決めた）
 // 口の形を決めてから液晶に出し終えるまでの時間（ならしたもの。[0] 口だけの 1 枚、[1] 全部の 1 枚）。この分だけ先の音の形にする
 static int64_t s_posed_at, s_lag_us[2] = {20000, 40000}, s_hold_us = 35000;   // s_hold_us は、1 枚の口が見えている長さ
 static float s_aimed;             // 今の 1 枚の、先取りした秒数
@@ -490,8 +490,8 @@ static void console_line(char *line) {
         robot_idle_play(atoi(line + 5));
         return;
     }
-    if (strncmp(line, "lips ", 5) == 0) {   // 口パクを試す: lips <1 音素 / 0 乱数> <口の fps> <先取りに足す ms> <全体の fps>
-        int on = 1, lead = 0;
+    if (strncmp(line, "lips ", 5) == 0) {   // 口パクを試す: lips <1 音素 / 0 乱数> <口の fps> <音より先に動かす ms> <全体の fps>
+        int on = 1, lead = (int)lroundf(s_lead * 1000);
         sscanf(line + 5, "%d %d %d %d", &on, &s_talk_fps, &lead, &s_body_fps);
         s_use_lips = on, s_lead = lead * 1e-3f, s_talk_fps = std::max(s_talk_fps, 1), s_body_fps = std::max(s_body_fps, 1);
         printf("{\"lips\":%d,\"fps\":%d,\"lead\":%d,\"body\":%d}\n", on, s_talk_fps, lead, s_body_fps), fflush(stdout);
