@@ -279,3 +279,74 @@ index 6232e7e..24b6fe1 100644
  int32_t saan_dot_i8_pie(const int8_t *a, const int8_t *b, int n);
  #endif
  
+diff --git a/csrc/saanotts_internal.h b/csrc/saanotts_internal.h
+--- a/csrc/saanotts_internal.h
++++ b/csrc/saanotts_internal.h
+@@ -8,6 +8,12 @@
+ #define SAANOTTS_INTERNAL_H
+
+ #include "saanotts.h"
++
++/* N80W keeps the 48-channel head and the shared iSTFT workspace. */
++static inline int saan_decoder_width(const saan_weights *w, int block) {
++    static const int widths[5] = {13, 22, 27, 26, 27};
++    return w->base[0] == 'N' ? widths[block] : SAAN_DEC_E;
++}
+
+ /* --- プラットフォームの注入点（T5-G2）--------------------------------------------------
+  *
+diff --git a/csrc/saanotts.c b/csrc/saanotts.c
+--- a/csrc/saanotts.c
++++ b/csrc/saanotts.c
+@@ -34,7 +34,19 @@
+
+ saan_status saan_weights_open(saan_weights *w, const void *blob, size_t size) {
+     const uint8_t *b = (const uint8_t *)blob;
+-    if (size < 16 || memcmp(b, "SAAN", 4) != 0) return SAAN_ERR_MAGIC;
++    if (size < 16) return SAAN_ERR_MAGIC;
++    if (memcmp(b, "N80W", 4) == 0) {
++        /* Pin the entire experimental layout, ignoring flash partition padding. */
++        if (size < 425888u) return SAAN_ERR_SHAPE;
++        size = 425888u;
++        uint32_t crc = 0xffffffffu;
++        for (size_t i = 0; i < size; ++i) {
++            crc ^= b[i];
++            for (int bit = 0; bit < 8; ++bit)
++                crc = (crc >> 1) ^ ((crc & 1u) ? 0xedb88320u : 0u);
++        }
++        if (~crc != 0x522ef4deu) return SAAN_ERR_SHAPE;
++    } else if (memcmp(b, "SAAN", 4) != 0) return SAAN_ERR_MAGIC;
+     const uint32_t ver = rd_u32(b + 4);
+     if (ver != 1u && ver != 2u) return SAAN_ERR_VERSION;
+     w->base = b;
+@@ -567,9 +579,10 @@
+
+         SAAN_TRY(saan_dwconv1d_w(tw, h, dw, W, 7, T, a));
+         for (size_t k = 0; k < (size_t)W * T; ++k) tw[k] += tg[k];
+-        SAAN_TRY(saan_conv1d_w(te, tw, p1w, p1b, W, E, 1, T, a));
+-        saan_gelu(te, (size_t)E * T);
+-        SAAN_TRY(saan_conv1d_w(tw, te, p2w, p2b, E, W, 1, T, a));
++        const int width = saan_decoder_width(w, i);
++        SAAN_TRY(saan_conv1d_w(te, tw, p1w, p1b, W, width, 1, T, a));
++        saan_gelu(te, (size_t)width * T);
++        SAAN_TRY(saan_conv1d_w(tw, te, p2w, p2b, width, W, 1, T, a));
+         for (size_t k = 0; k < (size_t)W * T; ++k) h[k] += gm[0] * tw[k];
+     }
+
+diff --git a/csrc/saanotts_stream.c b/csrc/saanotts_stream.c
+--- a/csrc/saanotts_stream.c
++++ b/csrc/saanotts_stream.c
+@@ -642,9 +642,10 @@
+     SAAN_TRY(saan_dwconv1d_wr(im->w_full, pb, dw, DEC_W, 7, W,
+                               p->pad, p->pad + CH, st->a));
+     for (size_t k = 0; k < (size_t)DEC_W * CH; ++k) im->w_full[k] += im->w_g[k];
+-    SAAN_TRY(saan_conv1d_w(im->w_e, im->w_full, p1w, p1b, DEC_W, E, 1, CH, st->a));
+-    saan_gelu(im->w_e, (size_t)E * CH);
+-    SAAN_TRY(saan_conv1d_w(h_out, im->w_e, p2w, p2b, E, DEC_W, 1, CH, st->a));
++    const int width = saan_decoder_width(st->w, i);
++    SAAN_TRY(saan_conv1d_w(im->w_e, im->w_full, p1w, p1b, DEC_W, width, 1, CH, st->a));
++    saan_gelu(im->w_e, (size_t)width * CH);
++    SAAN_TRY(saan_conv1d_w(h_out, im->w_e, p2w, p2b, width, DEC_W, 1, CH, st->a));
+     for (int c = 0; c < DEC_W; ++c)
+         for (int m = 0; m < CH; ++m)
+             h_out[(size_t)c * CH + m] =
