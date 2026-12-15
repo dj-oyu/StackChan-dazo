@@ -21,12 +21,14 @@ static void check(const char *path, int slim) {
     saan_arena_init(&a, scratch, sizeof scratch);
     assert(saan_stream_init(&st, &w, &a, ids, 7, SAAN_S_V) == SAAN_OK);
     float peak = 0;
+    int32_t samples = 0;
     for (;;) {
         const float *p;
         int32_t count;
         assert(saan_stream_pull_ptr(&st, &p, &count) == SAAN_OK);
         if (!count) break;
-        for (int i = 0; i < count; ++i) {
+        samples += count * SAAN_HOP;
+        for (int i = 0; i < count * SAAN_HOP; ++i) {
             assert(isfinite(p[i]));
             if (fabsf(p[i]) > peak) peak = fabsf(p[i]);
         }
@@ -35,13 +37,14 @@ static void check(const char *path, int slim) {
     saan_output out;
     saan_arena_init(&a, scratch, sizeof scratch);
     assert(saan_synthesize(&w, &a, ids, 7, SAAN_S_V, &out) == SAAN_OK);
-    assert(out.n_samples > 0);
+    assert(out.n_samples == samples);
     for (int i = 0; i < out.n_samples; ++i) assert(isfinite(out.pcm[i]));
     if (slim) {
         assert(saan_weights_open(&w, model, n - 1) != SAAN_OK);
         model[n - 1] ^= 1;
         assert(saan_weights_open(&w, model, sizeof model) != SAAN_OK);
-        model[n - 1] ^= 1; model[3] = 'S';
+        model[n - 1] ^= 1;
+        model[3] = 'S';
         assert(saan_weights_open(&w, model, sizeof model) != SAAN_OK);
     }
     printf("%s OK (%zu bytes)\n", slim ? "N80W" : "SAAN", n);

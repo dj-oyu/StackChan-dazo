@@ -44,7 +44,7 @@
       "max_files": 5
     },
     "firmware/test/host": {
-      "max_lines": 6036,
+      "max_lines": 6039,
       "max_files": 37
     },
     "firmware/tools/harness": {
