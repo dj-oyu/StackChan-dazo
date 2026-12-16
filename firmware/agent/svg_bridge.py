@@ -160,7 +160,7 @@ class Bridge:
     def from_chan(self):
         for line in self.lines(self.chan):
             m = re.search(r'\{"svg":"([A-Za-z0-9+/=]*)"\}', line)
-            if (hit := re.search(r'\{"hit":\d+\}', line)) and self.gui:   # 押されたボタンを光らせる
+            if (hit := re.search(r'\{"(hit|turn)":[-\d,":a-z]*\}', line)) and self.gui:   # 押されたボタンを光らせる・めくった向きを出す
                 self.gui.write(f"{hit[0]}\n".encode())
                 continue
             if m2 := re.search(r'\{"shot":(\d+)(,"at":\[([\d,]+)\])?\}', line):
