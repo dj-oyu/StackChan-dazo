@@ -66,6 +66,49 @@ int32_t deck_merge(js_val old, js_val input, char *out, size_t cap, char *why, s
     return len;
 }
 
+// <a href="#name"> の行き先と next。押せる所のあるページは待つので next を書かない。押されるのを待たずに回り続ける輪は作らない
+bool deck_links(js_val all, char *why, size_t n) {
+    constexpr int kMax = 12;   // drawing.h の kSlides。それより多いときは deck_read が断る
+    char name[kMax][kName];
+    js_val page[kMax];
+    int count = 0;
+    js_iter it = js_iter_begin(js_get(all, "pages"));
+    for (js_val v; js_next(&it, nullptr, &v) && count <= kMax;)
+        if (page_ready(v) && count < kMax) js_str(js_get(v, "name"), name[count], kName), page[count++] = v;
+        else if (page_ready(v)) return true;
+    auto find = [&](const char *s, size_t len) {
+        for (int j = 0; j < count; j++) if (strlen(name[j]) == len && memcmp(name[j], s, len) == 0) return j;
+        return -1;
+    };
+    bool touch[kMax];
+    int next[kMax];
+    for (int i = 0; i < count; i++) {
+        touch[i] = false, next[i] = i + 1;
+        const js_val svg = js_get(page[i], "svg");   // JSON のままの中身を見る。属性の " は \" と書かれている
+        for (const char *at = svg.p, *end = svg.p + svg.n; (at = (const char *)memchr(at, 'h', (size_t)(end - at))) && end - at > 8; at++) {
+            if (memcmp(at, "href=", 5)) continue;
+            const char *q = at + 5 + (at[5] == '\\'), *to = q + 2, *stop = to;   // q は開きの引用符、to は # の次
+            if ((*q != '"' && *q != '\'') || q[1] != '#') continue;
+            while (stop < end && *stop != '\\' && *stop != '\'' && *stop != '"') stop++;
+            const int len = (int)(stop - to);
+            touch[i] = true;
+            if (len == 5 && memcmp(to, "reply", 5) == 0) continue;
+            if (find(to, (size_t)len) < 0)
+                return snprintf(why, n, "%d ページ目: <a href=\"#%.*s\"> の行き先のページ「%.*s」がない（svg のあるページだけが行き先になる）。", i + 1, len, to, len, to), false;
+        }
+        char to[kName] = "";
+        if (js_str(js_get(page[i], "next"), to, sizeof to) < 0) continue;
+        if ((next[i] = find(to, strlen(to))) < 0) return snprintf(why, n, "%d ページ目: next の「%s」というページがない（svg のあるページだけが行き先になる）。", i + 1, to), false;
+        if (touch[i]) return snprintf(why, n, "%d ページ目: 押せる所のあるページは、押されるまで待つので、next を書かない。", i + 1), false;
+    }
+    for (int i = 0; i < count; i++) {   // 待たずに進み続けて、count 歩のうちに、待つページか終わりに着く
+        int j = i;
+        for (int step = 0; step <= count && j < count && !touch[j]; step++) j = next[j];
+        if (j < count && !touch[j]) return snprintf(why, n, "%d ページ目から next をたどると、押されるのを待たずに同じページを回り続ける。", i + 1), false;
+    }
+    return true;
+}
+
 static bool same(js_val a, js_val b) { return a.n == b.n && a.p && b.p && memcmp(a.p, b.p, a.n) == 0; }
 
 int deck_fresh(js_val all, js_val heard, char mark, char *out, size_t cap) {

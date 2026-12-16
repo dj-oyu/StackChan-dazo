@@ -175,6 +175,7 @@ bool deck_read(Deck &k, char mark, js_val input, Drawing &work, svg_ttf_font_t *
     char waiting[200];
     const int wait = deck_waiting(input, waiting, sizeof waiting), all = js_count(js_get(input, "pages")) - wait;
     if (!all && wait) return snprintf(why, n, "骨組みを預かった。画面に出せるページはまだないので、svg と say を書く。"), false;
+    if (!deck_links(input, why, n)) return false;
     js_iter it = js_iter_begin(js_get(input, "pages"));
     for (js_val v; js_next(&it, nullptr, &v);) {
         if (!page_ready(v)) continue;
