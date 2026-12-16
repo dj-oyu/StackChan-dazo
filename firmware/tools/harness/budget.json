@@ -19,7 +19,7 @@
     "_doc": "ファイルごとの行数の上限（空行・コメントも数える）",
     "firmware/spec/stackchan.qnt": 1050,
     "firmware/components/sc_core/sc_core.c": 565,
-    "firmware/agent/components/draw/draw.cpp": 420,
+    "firmware/agent/components/draw/draw.cpp": 440,
     "firmware/components/sc_core/include/sc_core.h": 225,
     "firmware/agent/main/devices/cores3.cpp": 478,
     "firmware/agent/main/main.cpp": 700,
@@ -81,7 +81,7 @@
       "max_files": 3
     },
     "firmware/agent/components/draw": {
-      "max_lines": 1970,
+      "max_lines": 1990,
       "max_files": 14
     },
     "firmware/agent/components/jscan": {
@@ -289,6 +289,7 @@
     "2026-12-16: 押せるスライドの進み方の仕様 spec/slides.qnt を足し、読み込むときの確かめ deck_links（source.cpp）を足した（ユーザーの希望: ツール側で簡単に確かめる）。<a href=\"#name\"> と next の行き先がないページ、押せる所のあるページの next、待たずに回り続ける輪を、Claude に誤りとして返す。テストは draw_test.cpp（draw 1766 行、test/host 6004 行。run.sh で slides の仕様のテストも回す）",
     "2026-12-16: 押せるスライドを本体で進める slides.cpp（spec/slides.qnt をそのまま C++ にしたもの）と、仕様のランダムなトレースを再生する slides_test.cpp を足した（draw 1860 行・14 個、test/host 6120 行・37 個）",
     "2026-12-16: 遷移 slideReply を足した（66 個）。隣の画面のスライドで <a href=\"#reply\"> が押されたら、中の文字を本体で打った文として Claude に渡す。キーボードの決定と同じく受け箱に入れ、止めている間と受け箱がいっぱいのときは断る",
-    "2026-12-16: 押せるスライドを本体で動かした。draw.cpp に svgpick（触った所の部品）と svgflick（並び順の前後）と #reply を足し、draw は 1970 行、draw.cpp は 420 行に（押す・めくる・返事の受け口がそろっているほうが読みやすいので、分けずに上限を上げた）。sc_core.c は slideReply の 2 行で 565 行。test/host は draw_test の押せる所と返事の文字の確かめで 6130 行"
+    "2026-12-16: 押せるスライドを本体で動かした。draw.cpp に svgpick（触った所の部品）と svgflick（並び順の前後）と #reply を足し、draw は 1970 行、draw.cpp は 420 行に（押す・めくる・返事の受け口がそろっているほうが読みやすいので、分けずに上限を上げた）。sc_core.c は slideReply の 2 行で 565 行。test/host は draw_test の押せる所と返事の文字の確かめで 6130 行",
+    "2026-12-16: 押した手応え（ユーザーの希望: 押したかどうか、めくったかどうかが黙っていると分からない）。<a> に当たったら {\"hit\"}、フリックには {\"turn\"} を画面に返し、相手が部品を光らせ・向きとページを上に出す。draw.cpp 420 → 440、draw 1970 → 1990"
   ]
 }
