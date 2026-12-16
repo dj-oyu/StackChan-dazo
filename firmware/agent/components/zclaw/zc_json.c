@@ -120,7 +120,7 @@ static const char SLIDES_SCHEMA[] =
     "\"name\":{\"type\":\"string\",\"description\":\"ページの名前。短い言葉で、ほかのページと重ねない\"}," PICTURE_SCHEMA
     "\"say\":{\"type\":\"string\",\"description\":\"このページを見せながら話す文\"},"
     "\"next\":{\"type\":\"string\",\"description\":\"読み終えたら、並びの次ではなく、この名前のページへ進む。押せる所のあるページには書かない\"}},"
-    "\"required\":[\"name\"],\"additionalProperties\":false}},"
+    "\"required\":[\"name\",\"svg\",\"say\"],\"additionalProperties\":false}},"
     "\"page\":{\"type\":\"integer\",\"description\":\"pages の代わりに渡すと、前に作ったスライドか文書のこのページ（1 から）を、もう一度出す。0 なら、前のスライドを、同じ話をしながら初めからもう一度見せる\"}},"
     "\"required\":[\"palette\"],\"additionalProperties\":false}";
 
@@ -207,7 +207,7 @@ static void write_head(Chat *c) {
         jw_key(w, "name"); jw_str(w, SLIDES); jw_key(w, "strict"); jw_bool(w, true);
         jw_key(w, "description"); jw_str(w,
             "スライドを見せながら話す。1 ページは、絵（svg。書き方は robot_draw と同じ）と、そのページで話す文 say の組。palette は全部のページで 1 つ。最後のページの右端の中央には、画面の印が重なるので、幅 100 ほど空けておく。12 ページまで、1 回の呼び出しで書く svg は合わせて 10000 字まで。"
-            "作ったページは本体に残る。続けて呼べば、足したり直したりできる。pages にはいつも完成形の並びを書き、前と同じページは name だけ、直すページは name と替える項目だけを書く。並びに書かなかったページは消える。初めて出すときは、全部のページの svg と say を 1 回の呼び出しで書く。"
+            "全部のページの svg と say を、1 回の呼び出しで書く。直すときも、全部のページを書いて呼び直す。"
             "呼ぶとすぐ 1 ページ目が出る。say は、そのあとの返事と一緒に 1 ページ目から順に読み上げられ、話が次の say に入るとページがめくられる。"
             "返事の文は最後のページのまま読み上げられるので、say と同じことは書かず、締めのひとことだけにする。"
             "svg の中を <a href=\"#ページの name\">…</a> で囲むと、そこが押せる。押せる所のあるページは、読み終えると押されるのを待ち、押されるとそのページへ飛んで、そこから読む。"

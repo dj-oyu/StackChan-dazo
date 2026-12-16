@@ -127,7 +127,7 @@ static bool read_slides(svg_ttf_font_t *font) {
         return true;
     }
     const size_t o = strlen(s_job.why);
-    snprintf(s_job.why + o, s_job.n - o, "直すときは、全部のページを書き直さず、直すページのほかは name だけでよい。");
+    snprintf(s_job.why + o, s_job.n - o, "直して、全部のページをもう一度渡す。");
     char why[128];
     if (js_type(s_live) != JS_NONE) read(s_live, why, sizeof why);
     return false;
