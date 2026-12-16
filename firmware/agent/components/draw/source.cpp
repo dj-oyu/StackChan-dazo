@@ -24,21 +24,6 @@ static void copy(jw *w, js_val from, js_val but) {   // from の項目のうち�
 
 bool page_ready(js_val page) { return js_type(js_get(page, "svg")) == JS_STR; }
 
-int deck_waiting(js_val all, char *out, size_t cap) {
-    int n = 0;
-    size_t o = 0;
-    out[0] = '\0';
-    js_iter it = js_iter_begin(js_get(all, "pages"));
-    for (js_val v; js_next(&it, nullptr, &v);) {
-        if (page_ready(v)) continue;
-        char name[kName] = "";
-        js_str(js_get(v, "name"), name, sizeof name);
-        if (o + strlen(name) + 4 < cap) o += (size_t)snprintf(out + o, cap - o, "%s%s", n ? "、" : "", name);
-        n++;
-    }
-    return n;
-}
-
 int32_t deck_merge(js_val old, js_val input, char *out, size_t cap, char *why, size_t n) {
     const js_val had = js_get(old, "pages"), pages = js_get(input, "pages"), palette = js_get(input, "palette"), none = {nullptr, 0};
     jw w;
@@ -47,6 +32,8 @@ int32_t deck_merge(js_val old, js_val input, char *out, size_t cap, char *why, s
     if (js_type(palette) != JS_NONE) jw_key(&w, "palette"), jw_raw(&w, palette.p, palette.n);
     jw_key(&w, "pages");
     jw_arr(&w);
+    char empty[200] = "";   // svg のない新しいページの名前
+    size_t e = 0;
     js_iter it = js_iter_begin(pages);
     for (js_val v; js_next(&it, nullptr, &v);) {
         if (js_type(v) != JS_OBJ) return snprintf(why, n, "pages の中身がページの形になっていない。"), -1;
@@ -54,6 +41,8 @@ int32_t deck_merge(js_val old, js_val input, char *out, size_t cap, char *why, s
         js_str(js_get(v, "name"), name, sizeof name);
         if (js_type(page_named(pages, name, v)) != JS_NONE) return snprintf(why, n, "「%s」というページが 2 回出てくる。", name), -1;
         const js_val was = page_named(had, name, none);
+        if (!page_ready(v) && !page_ready(was) && e + strlen(name) + 4 < sizeof empty)
+            e += (size_t)snprintf(empty + e, sizeof empty - e, "%s%s", e ? "、" : "", *name ? name : "名前のないページ");
         jw_obj(&w);
         copy(&w, v, none);
         if (js_type(was) != JS_NONE) copy(&w, was, v);
@@ -61,6 +50,7 @@ int32_t deck_merge(js_val old, js_val input, char *out, size_t cap, char *why, s
     }
     jw_arr_end(&w);
     jw_obj_end(&w);
+    if (e) return snprintf(why, n, "svg のないページがある: %s。ページは全部、svg と say を書いて 1 回で渡す。", empty), -1;
     const int32_t len = jw_end(&w);
     if (len < 0) snprintf(why, n, "全部のページを合わせると長すぎる。ページを減らすか、絵を簡単にする。");
     return len;

@@ -148,7 +148,7 @@ int main(int, char **argv) {
     CHECK(!slides({pg("a", R"(<a href=\"#b\"/>)", "b"), pg("b", "")}) && strstr(s_why, "1 ページ目") && strstr(s_why, "next"));
     CHECK(!slides({pg("a", "", "b"), pg("b", "", "a")}) && strstr(s_why, "回り続ける"));
     CHECK(slides({pg("a", R"(<a href=\"#b\"/>)"), pg("b", "", "a")}));   // 押されるのを待つページを挟む輪はよい
-    CHECK(!deck("{\"pages\":[" + pg("a", R"(<a href=\"#z\"/>)") + R"(,{"name":"z"}]})") && strstr(s_why, "「z」"));   // 行き先がまだ骨組み
+    CHECK(!deck("{\"pages\":[" + pg("a", R"(<a href=\"#z\"/>)") + R"(,{"name":"z"}]})") && strstr(s_why, "「z」"));   // 行き先に svg がない
     many = one;
     for (int i = 0; i < kPages; i++) many += "," + one;
     CHECK(!deck("{\"pages\":[" + many + "]}") && strstr(s_why, "ページまで"));
@@ -177,14 +177,9 @@ int main(int, char **argv) {
     CHECK(told("", base, 1, "\f3Aあ\f3Bい") && told(base, base, 0, ""));
     CHECK(told(base, merge(base, R"({"pages":[{"name":"a"},{"name":"c","svg":"<C/>","say":"う"},{"name":"b"}]})"), 2, "\f3A\f3Bう\f3C"));
     CHECK(told(base, merge(base, R"({"pages":[{"name":"b"},{"name":"a","svg":"<D/>"}]})"), 2, "\f3A\f3Bあ"));
-    // 骨組み: svg のないページは預かるだけで、数にも話にも入れない。あとで中身を書けば入る
-    const std::string plan = merge("", "{\"pages\":[{\"name\":\"表紙\"}," + one + R"(,{"name":"z","say":"あとで"}]})");
-    char names[64];
-    CHECK(deck_waiting(js_parse(made, plan.size()), names, sizeof names) == 2 && strcmp(names, "表紙、z") == 0);
-    CHECK(deck(plan) && k.pages == 1 && strcmp(k.say, "\f3Aはじめ。") == 0 && strstr(s_text, "<circle r=\"34\""));
-    CHECK(told("", plan, 1, "\f3Aはじめ。"));
-    CHECK(deck(merge(plan, "{\"pages\":[{\"name\":\"z\",\"svg\":\"<svg><rect/></svg>\"}]}")) && k.pages == 1 && strcmp(k.say, "\f3Aあとで") == 0);
-    CHECK(!deck(merge("", R"({"pages":[{"name":"z"}]})")) && strstr(s_why, "骨組み") && k.pages == 0);
+    // 全部のページを 1 回で書く。svg のない新しいページは預からずに断り、名前を挙げる
+    CHECK(merge("", "{\"pages\":[{\"name\":\"表紙\"}," + one + R"(,{"name":"z","say":"あとで"}]})").empty() && strstr(s_why, "表紙、z") && strstr(s_why, "1 回"));
+    CHECK(merge(base, R"({"pages":[{"name":"a"},{"name":"z"}]})").empty() && strstr(s_why, "ある: z。"));
     CHECK(merge(base, R"({"pages":[{"name":"a"},{"name":"a"}]})").empty() && strstr(s_why, "2 回"));
     CHECK(merge(base, R"({"pages":[{"name":"a"}]})", 40).empty() && strstr(s_why, "長すぎる"));
     CHECK(merge(base, R"({"pages":[1]})").empty() && s_why[0]);

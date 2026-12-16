@@ -109,12 +109,6 @@ static void put(const DrawPage &p, int page) {   // この絵を出す。送る�
     s_start = esp_timer_get_time();
 }
 
-static void waiting() {   // これから書くページがあれば、why に足す
-    char names[200];
-    const size_t o = strlen(s_job.why);
-    if (deck_waiting(s_draft, names, sizeof names)) snprintf(s_job.why + o, s_job.n - o, "svg がないので出していないページ: %s。", names);
-}
-
 static void rest(Slides &d) { d.phase = d.page[d.at].links ? SLIDE_WAITING : SLIDE_ENDED; }   // 読み上げずに、このページを見せている
 
 // スライドの引数を、前の中身と合わせて変換する。だめなら、見せていたスライドを戻す
@@ -132,9 +126,8 @@ static bool read_slides(svg_ttf_font_t *font) {
         s_second = js_type(s_told) != JS_NONE && strcmp(s->fresh, s->deck.say) != 0;   // 前に見せたページが混ざっている
         return true;
     }
-    waiting();
     const size_t o = strlen(s_job.why);
-    snprintf(s_job.why + o, s_job.n - o, "書いたものは全部取ってあるので、続きは、書くページのほかは name だけでよい。");
+    snprintf(s_job.why + o, s_job.n - o, "直すときは、全部のページを書き直さず、直すページのほかは name だけでよい。");
     char why[128];
     if (js_type(s_live) != JS_NONE) read(s_live, why, sizeof why);
     return false;
@@ -159,7 +152,6 @@ static bool read_job() {   // s_job の引数を読み、絵を出す
                  !s_first ? "話す文は前と同じなので、返事だけを読み上げる。" : s_second ? "新しいページと直したページの say だけを、返事と一緒に読み上げる。" : "say は、返事と一緒に読み上げる。",
                  d.page[stop].links ? "押せる所のあるページで止まり、押されるのを待つ。" : "");
         if (d.page[stop].links) snprintf(s_job.why + strlen(s_job.why), s_job.n - strlen(s_job.why), "（%d ページ目）", stop + 1);
-        waiting();
     } else if (js_type(js_get(s_job.input, "text")) == JS_STR) {
         s_job.deck = true;
         s_live = {nullptr, 0}, s->fresh[0] = '\0';
