@@ -292,9 +292,11 @@ const char *draw_tapped(bool can) {
         if (ask.kind == 'f' && to >= 1 && to <= s_pages) s_turn = to;
         return nullptr;
     }
-    const bool reply = ask.kind == 'p' && ask.arg < d.page[d.at].links && d.page[d.at].to[ask.arg] == kReply;   // 返事は、話し直せなくても渡す
+    const bool reply = ask.kind == 'p' && ask.arg >= 0 && ask.arg < d.page[d.at].links && d.page[d.at].to[ask.arg] == kReply;   // 返事は、話し直せなくても渡す
     if ((!can && !reply) || d.at != s_page - 1) return nullptr;   // 画面がまだ読み上げに追いついていない
-    if (!(ask.kind == 'p' ? slides_pick(d, ask.arg) : slides_flick(d, ask.arg))) return nullptr;
+    if (ask.kind == 'p' && ask.arg < 0) {   // 押せる所の外: 読み終えた最後のページなら、初めからもう一度（巻いた矢印の印）
+        if (d.phase != SLIDE_ENDED || d.at != d.pages - 1 || !slides_load(d)) return nullptr;
+    } else if (!(ask.kind == 'p' ? slides_pick(d, ask.arg) : slides_flick(d, ask.arg))) return nullptr;
     if (d.phase == SLIDE_REPLIED) return s_answer = s->deck.answer[s_page - 1][ask.arg], nullptr;
     s_turn = s_expect = d.at + 1, s_second = true;
     return deck_route(s->deck, s->deck.say, d.at + 1, s->again, sizeof s->again) ? s->again : nullptr;
@@ -313,7 +315,7 @@ static void pick(const char *line) {   // svgpick <絵の番号> <node の id>�
     const DrawPage &p = s->now;
     for (int id, n; sscanf(line + at, "%d%n", &id, &n) == 1; at += n)
         for (int k = 0; k < p.links; k++) if (p.link[k] == id && k > best) best = k;   // 重なっていれば、後ろ（上に描いた方）
-    if (best >= 0) s_ask = {'p', best};
+    s_ask = {'p', best};   // -1: 押せる所の外
 }
 
 static void flick(const char *line) {   // svgflick <-1 か 1>: 並び順の前か後ろのページ
