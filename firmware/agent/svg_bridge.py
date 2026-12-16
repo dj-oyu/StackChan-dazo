@@ -138,6 +138,10 @@ class Bridge:
                 was = m[1]
             elif m := re.search(r"svgshot \d+ \d+ \d+ \S*$", line):
                 self.part(m[0])
+            elif m := re.search(r"(svgpick[ \d]*|svgflick -?\d+)$", line):   # 触った部品とフリックは、そのまま本体へ
+                self.say("Guition:", m[1])
+                with self.sending:
+                    self.chan.write(f"{m[1]}\n".encode())
             elif m := re.search(r"svgtap (\d+) (\d+)$", line):
                 self.say(f"Guition が触られた: {m[1]}, {m[2]}")
                 self.tap(int(m[1]), int(m[2]))
@@ -156,6 +160,9 @@ class Bridge:
     def from_chan(self):
         for line in self.lines(self.chan):
             m = re.search(r'\{"svg":"([A-Za-z0-9+/=]*)"\}', line)
+            if (hit := re.search(r'\{"hit":\d+\}', line)) and self.gui:   # 押されたボタンを光らせる
+                self.gui.write(f"{hit[0]}\n".encode())
+                continue
             if m2 := re.search(r'\{"shot":(\d+)(,"at":\[([\d,]+)\])?\}', line):
                 at = int(m2[1])
                 if at == 0:

@@ -297,6 +297,10 @@ const char *draw_tapped(bool can) {
     if (ask.kind == 'p' && ask.arg < 0) {   // 押せる所の外: 読み終えた最後のページなら、初めからもう一度（巻いた矢印の印）
         if (d.phase != SLIDE_ENDED || d.at != d.pages - 1 || !slides_load(d)) return nullptr;
     } else if (!(ask.kind == 'p' ? slides_pick(d, ask.arg) : slides_flick(d, ask.arg))) return nullptr;
+    else if (ask.kind == 'p') {   // 押されたのが分かったことを、相手に光らせてもらう（次のページより先に送る）
+        char hit[24];
+        say_line(hit, (size_t)snprintf(hit, sizeof hit, "{\"hit\":%u}\n", (unsigned)s->now.link[ask.arg]));
+    }
     if (d.phase == SLIDE_REPLIED) return s_answer = s->deck.answer[s_page - 1][ask.arg], nullptr;
     s_turn = s_expect = d.at + 1, s_second = true;
     return deck_route(s->deck, s->deck.say, d.at + 1, s->again, sizeof s->again) ? s->again : nullptr;
