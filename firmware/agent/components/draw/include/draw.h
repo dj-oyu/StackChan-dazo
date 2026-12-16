@@ -4,7 +4,9 @@
 //   番号が今の絵と違えば、絵を初めから送り直す（あとからつないだとき、途中で欠けたとき）。3 秒来なければ、つながっていないとみなす。
 //   {"shot":<何文字目から>} と頼むと、画面の写真（JPEG を base64 にした文字）の一部を「svgshot …」の行（drawing.h の picture_take）で返す。0 で撮り直す
 //   動く絵は {"shot":0,"at":[<ms>,<ms>,<ms>,<ms>]} と頼む。相手は、映ってからその時刻の 4 つの絵を半分の大きさにして、左上から順に並べた 1 枚を撮る
-//   画面が触られると、相手は「svgtap <x> <y>」を送る。スライドか文書を映していれば、ページをめくる（スライドは、話している間は話の方に合わせる）。話し直すときは draw_tapped
+//   画面をフリックすると、相手は「svgflick <-1 か 1>」を送る。スライドか文書を映していれば、並び順の前か後ろのページにする。
+//   触ると「svgpick <映している絵の番号> <触った所を含む部品の node の id>…」を送る。スライドの <a href="#..."> なら、行き先のページから読み直すか、
+//   #reply なら中の文字を返事として渡す（draw_tapped・draw_answer。進み方は spec/slides.qnt）。座標は送らない。前の相手は「svgtap <x> <y>」（左の 3 分の 1 なら前）
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
@@ -15,12 +17,13 @@ enum DrawResult { DRAW_OK, DRAW_BAD, DRAW_NO_SCREEN };   // 出し始めた / �
 DrawResult draw_show(js_val input, char *why, size_t n);
 // 最後の draw_show が新しいスライドなら、まだ話していないページの話す文（ページの頭に印がある。source.h の deck_fresh）。違えば ""
 const char *draw_script();
-// 読み上げがスライド deck（印の番号）の page ページ目に来た。違うページを映していれば、めくる
+// 読み上げがスライド deck（印の番号）の page ページ目に来た。違うページを映していれば、めくる。読み上げていなければ deck は 0（読み終えたら、待つか終わる）
 void draw_turn(int deck, int page);
-// 触られたので話し直すなら、1 回だけ、話す文。なければ nullptr。deck は、いま喋っているスライドの印の番号（喋っていなければ 0）。主のタスクから呼ぶ
-//   最後のページの右（巻いた矢印の印を重ねてある）なら、初めのページから。2 周目を話している間にめくったなら、めくった先のページから
-//   1 周目を話している間は、めくらない（話の方に合わせる）。can は、いま話し直してよいか（replay_tap）。だめなら、画面もそのまま
-const char *draw_tapped(int deck, bool can);
+// 押されたかフリックされたので話し直すなら、1 回だけ、話す文（そのページから、押されるのを待つページまで）。なければ nullptr。主のタスクから呼ぶ
+//   can は、いま話し直してよいか（replay_tap）。だめなら、画面もそのまま。#reply は can によらず、draw_answer で渡す
+const char *draw_tapped(bool can);
+// #reply が押されたら、1 回だけ、中の文字（返事として Claude に渡す）。なければ nullptr。主のタスクから呼ぶ
+const char *draw_answer();
 // 最後に出した絵が画面に映ったところの写真。WAIT の間は、毎回呼んで待つ（呼ぶと進む）。OK なら jpeg に base64 の文字（次の draw_show まで読める）。主のタスクから呼ぶ
 enum DrawShot { SHOT_WAIT, SHOT_OK, SHOT_NONE, SHOT_MOMENTS };   // 待っている / 撮れた / 撮れなかった / 0.3、1.6、3.1、5.3 秒の 4 つの瞬間を 1 枚にして撮れた
 DrawShot draw_shot(const char **jpeg, size_t *n);

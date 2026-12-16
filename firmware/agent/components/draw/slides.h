@@ -6,6 +6,8 @@
 
 constexpr int kSlideMax = 12, kLinkMax = 8;   // ページの上限（drawing.h の kSlides）/ 1 ページの <a> の上限
 constexpr int8_t kReply = -1;                 // <a href="#reply">: 中の文字を、返事として Claude に渡す
+constexpr unsigned kAnswer = 160;             // <a> の中の文字の置き場
+typedef char SlideAnswers[kSlideMax][kLinkMax][kAnswer];
 struct SlidePage {
     int8_t to[kLinkMax];   // <a> ごとの行き先（ページの番号か kReply）
     uint8_t links;         // <a> の数。0 なら、読み終えても待たない

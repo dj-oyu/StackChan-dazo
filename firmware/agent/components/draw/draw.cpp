@@ -59,7 +59,10 @@ static std::atomic<int64_t> s_wire_heard;    // そのうち、UART の線から
 
 static DrawPicture s_pic;             // 今の絵の写真。ここからの 3 つは、主のタスクだけが使う
 static DrawShot s_shot = SHOT_NONE;
-static int s_tap;                     // 触られて、めくった先のページ（なければ 0）。主のタスクだけが使う。次の行も同じ
+static struct { char kind; int arg; } s_ask;   // 画面から来て、まだ扱っていない操作: 'p'（何番目の <a> が押された）か 'f'（フリック ±1）。主のタスクだけが使う。次の 4 行も同じ
+static int s_expect;                  // 押されて読み直すページ。読み上げがそこに来るまでは、前の読み上げが終わっても「読み終えた」としない
+static bool s_reading;                // 今のスライドを読み上げている
+static const char *s_answer;          // 返事として渡す <a> の中の文字（draw_answer で 1 回だけ）
 static bool s_second;                 // 最後のスライドは、2 周目に入っている
 static int64_t s_asked;               // 最後に頼んだ時刻
 
@@ -112,6 +115,8 @@ static void waiting() {   // これから書くページがあれば、why に�
     if (deck_waiting(s_draft, names, sizeof names)) snprintf(s_job.why + o, s_job.n - o, "svg がないので出していないページ: %s。", names);
 }
 
+static void rest(Slides &d) { d.phase = d.page[d.at].links ? SLIDE_WAITING : SLIDE_ENDED; }   // 読み上げずに、このページを見せている
+
 // スライドの引数を、前の中身と合わせて変換する。だめなら、見せていたスライドを戻す
 static bool read_slides(svg_ttf_font_t *font) {
     int to = 0;
@@ -144,18 +149,32 @@ static bool read_job() {   // s_job の引数を読み、絵を出す
     if (s_job.deck) {
         if (!read_slides(font)) return false;
         page = s_first ? s_first : 1;
-        snprintf(s_job.why, s_job.n, "スライドは全部で %d ページ。%d ページ目を出した。%s", s->deck.pages, (int)page,
-                 !s_first ? "話す文は前と同じなので、返事だけを読み上げる。" : s_second ? "新しいページと直したページの say だけを、返事と一緒に読み上げる。" : "say は、返事と一緒に読み上げる。");
+        Slides &d = s->deck.plan;
+        slides_load(d), d.at = (int)page - 1;
+        if (s_first && deck_route(s->deck, s->fresh, (int)page, s->again, sizeof s->again)) strlcpy(s->fresh, s->again, sizeof s->fresh);
+        else s->fresh[0] = '\0', rest(d);
+        int route[kSlideMax];
+        const int n = slides_route(d, d.at, route), stop = route[n - 1];
+        snprintf(s_job.why, s_job.n, "スライドは全部で %d ページ。%d ページ目を出した。%s%s", s->deck.pages, (int)page,
+                 !s_first ? "話す文は前と同じなので、返事だけを読み上げる。" : s_second ? "新しいページと直したページの say だけを、返事と一緒に読み上げる。" : "say は、返事と一緒に読み上げる。",
+                 d.page[stop].links ? "押せる所のあるページで止まり、押されるのを待つ。" : "");
+        if (d.page[stop].links) snprintf(s_job.why + strlen(s_job.why), s_job.n - strlen(s_job.why), "（%d ページ目）", stop + 1);
         waiting();
     } else if (js_type(js_get(s_job.input, "text")) == JS_STR) {
         s_job.deck = true;
         s_live = {nullptr, 0}, s->fresh[0] = '\0';
         if (!doc_read(s->deck, s->doc, s_job.input, s_width, s_height, s->work, font, s->slides, kIrMaxDeck, s->text, s_job.why, s_job.n)) return false;
-        snprintf(s_job.why, s_job.n, "文書を %d ページに組み、1 ページ目を出した。画面の右を触ると次、左を触ると前のページになる。", s->deck.pages);
+        s->deck.plan.pages = 0;   // 文書には押せる所がない
+        snprintf(s_job.why, s_job.n, "文書を %d ページに組み、1 ページ目を出した。画面をフリックすると、前後のページになる。", s->deck.pages);
         page = 1;
     } else if (js_int(js_get(s_job.input, "page"), &page)) {
-        if (!page && s->deck.pages && *s->deck.say) s_job.deck = s_second = true, page = 1, strlcpy(s->fresh, s->deck.say, sizeof s->fresh);   // 話す文も、もう一度渡す
+        if (!page && s->deck.pages && *s->deck.say) {   // 話す文も、もう一度渡す（初めのページから、押されるのを待つページまで）
+            s_job.deck = s_second = true, page = 1;
+            if (!deck_route(s->deck, s->deck.say, 1, s->fresh, sizeof s->fresh)) s->fresh[0] = '\0';
+            slides_load(s->deck.plan);
+        }
         if (page < 1 || page > s->deck.pages) return snprintf(s_job.why, s_job.n, "そのページはない。今あるのは %d ページ。", s->deck.pages), false;
+        if (!s_job.deck && s->deck.plan.pages) s->deck.plan.at = (int)page - 1, rest(s->deck.plan);   // 読み上げずに見せる
         snprintf(s_job.why, s_job.n, s_job.deck ? "初めのページを出した。前と同じ話だけを読み上げる。返事の文は読み上げない。" : "%d ページ目を出した。", (int)page);
     }
     if (page) return put(s->deck.page[page - 1], (int)page), true;
@@ -234,7 +253,7 @@ DrawResult draw_show(js_val input, char *why, size_t n) {
     if (!linked()) return snprintf(why, n, "絵の画面がつながっていないので、絵は出せない。"), DRAW_NO_SCREEN;
     const int64_t t0 = esp_timer_get_time();
     s_job = {input, why, n, false, false};
-    s_tap = 0;
+    s_ask = {}, s_expect = 0, s_answer = nullptr;
     xTaskNotifyGive(s_task);
     xSemaphoreTake(s_done, portMAX_DELAY);
     if (!s_job.ok) { ESP_LOGW(TAG, "絵を断った: %s", why); return DRAW_BAD; }
@@ -248,30 +267,63 @@ DrawResult draw_show(js_val input, char *why, size_t n) {
 const char *draw_script() { return s && s_job.ok && s_job.deck ? s->fresh : ""; }
 
 void draw_turn(int deck, int page) {
-    if (!deck || deck != s_deck) return;
+    if (!s) return;
+    Slides &d = s->deck.plan;
+    if (!deck || deck != s_deck || !d.pages) {   // 今のスライドを読み上げていない
+        if (s_reading && !s_expect && d.phase == SLIDE_READING) slides_said(d);   // 読み終えた: 押されるのを待つか、終わり
+        s_reading = false;
+        return;
+    }
+    s_reading = true;
+    if (s_expect && page != s_expect) return;   // 押す前の読み上げが、まだ残っている
+    s_expect = 0;
     s_turn = page;
     s_told = s_live;
+    if (page >= 1 && page <= d.pages) d.at = page - 1, d.phase = SLIDE_READING;   // 待たずに進んだ（sayDone）
 }
 
-const char *draw_tapped(int deck, bool can) {
-    const int to = s_tap;
-    s_tap = 0;
-    if (!to || !s_page) return nullptr;
-    const bool told = deck && deck == s_deck;
-    if (to > 0 && !told) return s_turn = to, nullptr;
-    if (!can || (to > 0 && !s_second)) return nullptr;
-    if (!deck_say(s->deck, to < 0 ? 1 : to, s->again, sizeof s->again)) return nullptr;
-    s_second = true;
-    s_turn = to < 0 ? 1 : to;
-    return s->again;
+const char *draw_tapped(bool can) {
+    const auto ask = s_ask;
+    s_ask = {};
+    if (!ask.kind || !s || !s_page) return nullptr;
+    Slides &d = s->deck.plan;
+    if (!d.pages) {   // 文書: 前後のページへ
+        const int to = s_page + ask.arg;
+        if (ask.kind == 'f' && to >= 1 && to <= s_pages) s_turn = to;
+        return nullptr;
+    }
+    const bool reply = ask.kind == 'p' && ask.arg < d.page[d.at].links && d.page[d.at].to[ask.arg] == kReply;   // 返事は、話し直せなくても渡す
+    if ((!can && !reply) || d.at != s_page - 1) return nullptr;   // 画面がまだ読み上げに追いついていない
+    if (!(ask.kind == 'p' ? slides_pick(d, ask.arg) : slides_flick(d, ask.arg))) return nullptr;
+    if (d.phase == SLIDE_REPLIED) return s_answer = s->deck.answer[s_page - 1][ask.arg], nullptr;
+    s_turn = s_expect = d.at + 1, s_second = true;
+    return deck_route(s->deck, s->deck.say, d.at + 1, s->again, sizeof s->again) ? s->again : nullptr;
 }
 
-static void tap(const char *line) {   // 画面の左の 3 分の 1 なら前、ほかは次のページ。スライドの最後のページの右の 3 分の 1 は、話をもう一度
+const char *draw_answer() {
+    const char *a = s_answer;
+    s_answer = nullptr;
+    return a;
+}
+
+static void pick(const char *line) {   // svgpick <絵の番号> <node の id>…: 触った所を含む部品（描く側の svg_renderer_pick）
+    unsigned shown;
+    int at = 0, best = -1;
+    if (sscanf(line, "svgpick %u%n", &shown, &at) != 1 || !s || !s_page || shown != s_id) return;   // 前の絵を触った
+    const DrawPage &p = s->now;
+    for (int id, n; sscanf(line + at, "%d%n", &id, &n) == 1; at += n)
+        for (int k = 0; k < p.links; k++) if (p.link[k] == id && k > best) best = k;   // 重なっていれば、後ろ（上に描いた方）
+    if (best >= 0) s_ask = {'p', best};
+}
+
+static void flick(const char *line) {   // svgflick <-1 か 1>: 並び順の前か後ろのページ
+    int dir;
+    if (sscanf(line, "svgflick %d", &dir) == 1 && (dir == 1 || dir == -1)) s_ask = {'f', dir};
+}
+
+static void tap(const char *line) {   // 前の描く側: svgtap <x> <y>。画面の左の 3 分の 1 なら前、ほかは次のページ
     int x;
-    if (sscanf(line, "svgtap %d", &x) != 1 || !s_page) return;
-    const int to = s_page + (x < s_width / 3 ? -1 : 1);
-    if (to >= 1 && to <= s_pages) s_tap = to;
-    else if (to > s_pages && *s->deck.say && x >= s_width * 2 / 3) s_tap = -1;   // 初めから
+    if (sscanf(line, "svgtap %d", &x) == 1) s_ask = {'f', x < s_width / 3 ? -1 : 1};
 }
 
 static void ask() {   // 写真の続きを頼む。動く絵は、4 つの瞬間を 1 枚にしてもらう（ms。draw.h の SHOT_MOMENTS と、それを説明する brain.cpp の文も同じ）
@@ -308,6 +360,8 @@ static bool screen_line(const char *line) {   // 画面から来た行なら tru
     if (strncmp(line, "svglink ", 8) == 0) return link_up(line), true;
     if (strncmp(line, "svgshot ", 8) == 0) return shot_line(line), true;
     if (strncmp(line, "svgtap ", 7) == 0) return tap(line), true;
+    if (strncmp(line, "svgpick ", 8) == 0) return pick(line), true;
+    if (strncmp(line, "svgflick ", 9) == 0) return flick(line), true;
     return false;
 }
 

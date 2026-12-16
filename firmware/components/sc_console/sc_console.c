@@ -31,7 +31,7 @@ static const char *EVENT[] = {
     "logOpen", "logSwitch", "logScroll", "logClose", "bubbleShow",
     "sleep", "touch",
     "kbdSetting", "kbdAsk", "kbdCancel",
-    "kbDown", "kbMove", "kbHold", "kbSlide", "kbUp",
+    "kbDown", "kbMove", "kbHold", "kbSlide", "kbUp", "slideReply",
     "wifiUp", "wifiDown", "internetUp",
     "tailnetUp", "tailnetDown", "remoteConnect", "remoteDisconnect",
     "remoteCmd", "remoteRelease", "ntpSync", "sentryStart", "sentryStop", "sentryFrame",

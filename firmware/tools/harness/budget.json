@@ -14,11 +14,12 @@
     "ReqSrc": 6,
     "Channel": 2
   },
-  "spec_max_events": 65,
+  "spec_max_events": 66,
   "files": {
     "_doc": "ファイルごとの行数の上限（空行・コメントも数える）",
     "firmware/spec/stackchan.qnt": 1050,
-    "firmware/components/sc_core/sc_core.c": 560,
+    "firmware/components/sc_core/sc_core.c": 565,
+    "firmware/agent/components/draw/draw.cpp": 420,
     "firmware/components/sc_core/include/sc_core.h": 225,
     "firmware/agent/main/devices/cores3.cpp": 478,
     "firmware/agent/main/main.cpp": 700,
@@ -44,7 +45,7 @@
       "max_files": 5
     },
     "firmware/test/host": {
-      "max_lines": 6120,
+      "max_lines": 6130,
       "max_files": 37
     },
     "firmware/tools/harness": {
@@ -80,7 +81,7 @@
       "max_files": 3
     },
     "firmware/agent/components/draw": {
-      "max_lines": 1860,
+      "max_lines": 1970,
       "max_files": 14
     },
     "firmware/agent/components/jscan": {
@@ -286,6 +287,8 @@
     "2026-12-14: 口パクを、顔にも画面にも依存しない部品 next/components/lipsync に分けた（ユーザーの希望: 使いどころが多そう）。face3d の lips.cpp・lips.h・mouth.h を移し、main.cpp にあった画面との時刻合わせを lip_aim、tts.cpp にあった口の記録を LipTape、sanoTTS の音素の表を lips_sanotts.cpp にした。mu には、決めた行が液晶に出た時刻（mu_watch_row と mu_frame_stats_t の watched）だけを足した。口の動きは、分ける前と同じ（PC で全バイト一致）",
     "2026-12-14: ホームで顔に重ねる物（入力欄・吹き出し）が途中までしか出ない不具合のテスト ui_test.cpp と、QR コードの代わりの shim を足した（test/host 5982 行・36 個）",
     "2026-12-16: 押せるスライドの進み方の仕様 spec/slides.qnt を足し、読み込むときの確かめ deck_links（source.cpp）を足した（ユーザーの希望: ツール側で簡単に確かめる）。<a href=\"#name\"> と next の行き先がないページ、押せる所のあるページの next、待たずに回り続ける輪を、Claude に誤りとして返す。テストは draw_test.cpp（draw 1766 行、test/host 6004 行。run.sh で slides の仕様のテストも回す）",
-    "2026-12-16: 押せるスライドを本体で進める slides.cpp（spec/slides.qnt をそのまま C++ にしたもの）と、仕様のランダムなトレースを再生する slides_test.cpp を足した（draw 1860 行・14 個、test/host 6120 行・37 個）"
+    "2026-12-16: 押せるスライドを本体で進める slides.cpp（spec/slides.qnt をそのまま C++ にしたもの）と、仕様のランダムなトレースを再生する slides_test.cpp を足した（draw 1860 行・14 個、test/host 6120 行・37 個）",
+    "2026-12-16: 遷移 slideReply を足した（66 個）。隣の画面のスライドで <a href=\"#reply\"> が押されたら、中の文字を本体で打った文として Claude に渡す。キーボードの決定と同じく受け箱に入れ、止めている間と受け箱がいっぱいのときは断る",
+    "2026-12-16: 押せるスライドを本体で動かした。draw.cpp に svgpick（触った所の部品）と svgflick（並び順の前後）と #reply を足し、draw は 1970 行、draw.cpp は 420 行に（押す・めくる・返事の受け口がそろっているほうが読みやすいので、分けずに上限を上げた）。sc_core.c は slideReply の 2 行で 565 行。test/host は draw_test の押せる所と返事の文字の確かめで 6130 行"
   ]
 }
