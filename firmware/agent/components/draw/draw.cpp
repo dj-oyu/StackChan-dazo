@@ -282,6 +282,11 @@ void draw_turn(int deck, int page) {
     if (page >= 1 && page <= d.pages) d.at = page - 1, d.phase = SLIDE_READING;   // 待たずに進んだ（sayDone）
 }
 
+static void turned(int dir, int page) {   // フリックの結果を相手の画面の上に出してもらう（dir 0 は、めくれなかった）
+    char t[48];
+    say_line(t, (size_t)snprintf(t, sizeof t, "{\"turn\":%d,\"page\":%d,\"pages\":%d}\n", dir, page, (int)s_pages));
+}
+
 const char *draw_tapped(bool can) {
     const auto ask = s_ask;
     s_ask = {};
@@ -289,14 +294,19 @@ const char *draw_tapped(bool can) {
     Slides &d = s->deck.plan;
     if (!d.pages) {   // 文書: 前後のページへ
         const int to = s_page + ask.arg;
-        if (ask.kind == 'f' && to >= 1 && to <= s_pages) s_turn = to;
+        const bool ok = ask.kind == 'f' && to >= 1 && to <= s_pages;
+        if (ask.kind == 'f') turned(ok ? ask.arg : 0, ok ? to : (int)s_page);
+        if (ok) s_turn = to;
         return nullptr;
     }
     const bool reply = ask.kind == 'p' && ask.arg >= 0 && ask.arg < d.page[d.at].links && d.page[d.at].to[ask.arg] == kReply;   // 返事は、話し直せなくても渡す
-    if ((!can && !reply) || d.at != s_page - 1) return nullptr;   // 画面がまだ読み上げに追いついていない
+    const bool ok = (can || reply) && d.at == s_page - 1;   // だめなら、画面がまだ読み上げに追いついていない
     if (ask.kind == 'p' && ask.arg < 0) {   // 押せる所の外: 読み終えた最後のページなら、初めからもう一度（巻いた矢印の印）
-        if (d.phase != SLIDE_ENDED || d.at != d.pages - 1 || !slides_load(d)) return nullptr;
-    } else if (!(ask.kind == 'p' ? slides_pick(d, ask.arg) : slides_flick(d, ask.arg))) return nullptr;
+        if (!ok || d.phase != SLIDE_ENDED || d.at != d.pages - 1 || !slides_load(d)) return nullptr;
+    } else if (!ok || !(ask.kind == 'p' ? slides_pick(d, ask.arg) : slides_flick(d, ask.arg))) {
+        if (ask.kind == 'f') turned(0, s_page);
+        return nullptr;
+    } else if (ask.kind == 'f') turned(ask.arg, d.at + 1);
     else if (ask.kind == 'p') {   // 押されたのが分かったことを、相手に光らせてもらう（次のページより先に送る）
         char hit[24];
         say_line(hit, (size_t)snprintf(hit, sizeof hit, "{\"hit\":%u}\n", (unsigned)s->now.link[ask.arg]));

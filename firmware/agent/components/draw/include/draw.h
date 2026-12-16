@@ -8,6 +8,7 @@
 //   触ると「svgpick <映している絵の番号> <触った所を含む部品の node の id>…」を送る。スライドの <a href="#..."> なら、行き先のページから読み直すか、
 //   #reply なら中の文字を返事として渡す（draw_tapped・draw_answer。進み方は spec/slides.qnt）。座標は送らない。前の相手は「svgtap <x> <y>」（左の 3 分の 1 なら前）
 //   押されたのが <a> なら、次のページより先に {"hit":<node の id>} を返す。相手はその部品を一瞬光らせ、押せたことを見せる
+//   フリックには {"turn":<1, -1 か、めくれなければ 0>,"page":<行き先>,"pages":<全部>} を返す。相手は向きとページを画面のいちばん上に出す
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
