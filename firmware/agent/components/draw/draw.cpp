@@ -248,7 +248,7 @@ DrawResult draw_show(js_val input, char *why, size_t n) {
     s_ask = {}, s_expect = 0, s_answer = nullptr;
     xTaskNotifyGive(s_task);
     xSemaphoreTake(s_done, portMAX_DELAY);
-    if (!s_job.ok) { ESP_LOGW(TAG, "絵を断った: %s", why); return DRAW_BAD; }
+    if (!s_job.ok) { ESP_LOGW(TAG, "絵を断った: %s 引数（頭）: %.*s", why, (int)(input.n < 1200 ? input.n : 1200), input.p); return DRAW_BAD; }
     ESP_LOGI(TAG, "%s: 読むのに %d ms。%s", s_job.deck ? "スライドか文書" : "絵", (int)((esp_timer_get_time() - t0) / 1000), why);
     s_pic = {s->pic, kPicMax, 0, 0, 0};
     s_shot = SHOT_WAIT;
