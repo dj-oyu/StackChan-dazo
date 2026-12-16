@@ -183,8 +183,10 @@ static void blank() {   // #reply で終わったスライドのボタンを残�
     snprintf(s->text, kSvgMax, "<svg viewBox=\"0 0 %d %d\"></svg>", s_width ? (int)s_width : 800, s_height ? (int)s_height : 480);
     DrawPage one;
     if (!drawing_svg(s->work, s->text, palette_of(s_live), s_font ? &s->font : nullptr, s->work_ir, kIrMax, why, sizeof why) ||
-        !drawing_page(s->work, sizeof s->work_ir, &one))
-        return (void)ESP_LOGW(TAG, "空の絵を作れない: %s", why);
+        !drawing_page(s->work, sizeof s->work_ir, &one)) {
+        ESP_LOGW(TAG, "空の絵を作れない: %s", why);
+        return;
+    }
     put(one, 0);
     ESP_LOGI(TAG, "返事で終わったので、空の絵に替えた");
 }
