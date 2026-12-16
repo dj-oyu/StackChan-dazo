@@ -11,6 +11,8 @@ constexpr size_t kSource = 64 * 1024;
 int32_t deck_merge(js_val old, js_val input, char *out, size_t cap, char *why, size_t n);
 bool page_ready(js_val page);                             // 画面に出せるページか
 int deck_waiting(js_val all, char *out, size_t cap);      // これから書くページの数。out に名前を並べる
+// 押せるスライドの行き先を確かめる（spec/slides.qnt の valid）。svg のあるページだけを並び順で見る。だめなら false で、why に理由
+bool deck_links(js_val all, char *why, size_t n);
 // 話していないページの話す文だけを out に並べる（heard は、前に話したときの全部。なければ「ない」で、全部を並べる）。どのページの頭にも印「\f<mark>」を置くので、
 // 読み上げが数えるページは合う。話す文も絵も前と同じページは、印だけになる。返すのは、話す最初のページ（なければ 0 で、out は ""）
 int deck_fresh(js_val all, js_val heard, char mark, char *out, size_t cap);

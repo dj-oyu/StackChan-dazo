@@ -205,6 +205,9 @@ eargs=(); [ -f "$kana" ] && eargs=("$out/en_kana.bin")
   "$out/en_kana_test.exe" "$out/en_kana_test.bin" "${eargs[@]}") >"$log/en_kana.txt" 2>&1 &
 pids+=("$!:en_kana")
 
+# 押せるスライドの進み方（spec/slides.qnt）。C の確かめ deck_links は draw_test が試す
+(cd "$spec" && q test slides_test.qnt && q run slides.qnt --invariant=safety --max-steps=30 --max-samples=1000) >"$log/slides.txt" 2>&1 &
+pids+=("$!:slides")
 mapfile -t names < <(sed -n 's/^  run \([A-Za-z0-9_]*Test\) *=.*/\1/p' "$spec/stackchan_test.qnt")
 for ((j = 0; j < jobs; j++)); do
   pick=()

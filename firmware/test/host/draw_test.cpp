@@ -121,6 +121,25 @@ int main(int, char **argv) {
     CHECK(!deck(R"({"pages":[]})") && k.pages == 0 && s_why[0]);
     CHECK(!deck("{\"pages\":[" + one + R"(,{"svg":"<svg></svg>","say":" "}]})") && strstr(s_why, "2 ページ目") && k.pages == 0);
     CHECK(!deck("{\"pages\":[" + one + R"(,{"svg":"x","say":"あ"}]})") && strstr(s_why, "2 ページ目"));
+    // 押せるスライド（spec/slides.qnt の valid）: <a href="#name"> と next の行き先は、svg のあるページ。押せる所のあるページに next はない。
+    // 押されるのを待たずに回り続ける輪はない。#reply は行き先を持たない
+    auto pg = [](const char *name, const char *links, const char *next = "") {
+        return std::string(R"({"name":")") + name + R"(","svg":"<svg viewBox=\"0 0 800 480\">)" + links + R"(<rect width=\"9\" height=\"9\"/></svg>","say":"あ")"
+               + (*next ? std::string(R"(,"next":")") + next + "\"" : "") + "}";
+    };
+    auto slides = [&](std::initializer_list<std::string> ps) {
+        std::string j = "{\"pages\":[";
+        for (const std::string &p : ps) j += (j.back() == '[' ? "" : ",") + p;
+        return deck(j + "]}");
+    };
+    const char *toBC = R"(<a href=\"#q1-right\"><rect width=\"9\" height=\"9\"/></a><a href='#q1-wrong'><text>×</text></a>)";
+    CHECK(slides({pg("q1", toBC), pg("q1-right", "", "end"), pg("q1-wrong", ""), pg("end", R"(<a href=\"#reply\"><text>もっと</text></a>)")}) && k.pages == 4);
+    CHECK(!slides({pg("q1", R"(<a href=\"#zz\"/>)"), pg("b", "")}) && strstr(s_why, "1 ページ目") && strstr(s_why, "「zz」"));
+    CHECK(!slides({pg("a", "", "zz"), pg("b", "")}) && strstr(s_why, "1 ページ目") && strstr(s_why, "「zz」"));
+    CHECK(!slides({pg("a", R"(<a href=\"#b\"/>)", "b"), pg("b", "")}) && strstr(s_why, "1 ページ目") && strstr(s_why, "next"));
+    CHECK(!slides({pg("a", "", "b"), pg("b", "", "a")}) && strstr(s_why, "回り続ける"));
+    CHECK(slides({pg("a", R"(<a href=\"#b\"/>)"), pg("b", "", "a")}));   // 押されるのを待つページを挟む輪はよい
+    CHECK(!deck("{\"pages\":[" + pg("a", R"(<a href=\"#z\"/>)") + R"(,{"name":"z"}]})") && strstr(s_why, "「z」"));   // 行き先がまだ骨組み
     many = one;
     for (int i = 0; i < kPages; i++) many += "," + one;
     CHECK(!deck("{\"pages\":[" + many + "]}") && strstr(s_why, "ページまで"));
