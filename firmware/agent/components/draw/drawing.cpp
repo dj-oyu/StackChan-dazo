@@ -150,6 +150,8 @@ bool drawing_page(const Drawing &d, size_t cap, DrawPage *p) {
     const svg_anim_timeline_t &m = d.motion;
     p->ir = d.svg.out_buf, p->ir_len = d.svg.out_len;
     p->nodes = (uint16_t)m.node_count, p->tracks = (uint16_t)m.track_count, p->paths = (uint16_t)m.motion_path_count;
+    p->links = (uint8_t)(d.svg.link_count < kLinkMax ? d.svg.link_count : kLinkMax);
+    memcpy(p->link, d.svg.link_node, p->links * sizeof *p->link);
     uint8_t *at = d.svg.out_buf + d.svg.out_len;
     p->size = p->ir_len + p->nodes * sizeof *m.nodes + p->tracks * sizeof *m.tracks + p->paths * sizeof *m.motion_paths;
     if (p->size > cap) return false;
@@ -172,10 +174,8 @@ bool deck_read(Deck &k, char mark, js_val input, Drawing &work, svg_ttf_font_t *
     size_t used = 0, said = 0;
     int pages = 0;
     k.pages = 0;
-    char waiting[200];
-    const int wait = deck_waiting(input, waiting, sizeof waiting), all = js_count(js_get(input, "pages")) - wait;
-    if (!all && wait) return snprintf(why, n, "骨組みを預かった。画面に出せるページはまだないので、svg と say を書く。"), false;
-    if (!deck_links(input, why, n)) return false;
+    const int all = js_count(js_get(input, "pages"));
+    if (!deck_links(input, &k.plan, &k.answer, text, kSvgMax, why, n)) return false;
     js_iter it = js_iter_begin(js_get(input, "pages"));
     for (js_val v; js_next(&it, nullptr, &v);) {
         if (!page_ready(v)) continue;
@@ -185,15 +185,17 @@ bool deck_read(Deck &k, char mark, js_val input, Drawing &work, svg_ttf_font_t *
         if (!read_picture(work, v, palette_of(input), pages + 1 == all, font, ir + used, left < IR_MAX_BUFFER_BYTES ? left : IR_MAX_BUFFER_BYTES, text, reason, sizeof reason))
             return snprintf(why, n, "%d ページ目: %s", pages + 1, reason), false;
         if (!drawing_page(work, left, &k.page[pages])) return snprintf(why, n, "%d ページ目: 全部のページを合わせると、絵が複雑すぎる。", pages + 1), false;
+        if (k.page[pages].links != k.plan.page[pages].links)   // 押されたのが何番目の <a> か、分からなくなる
+            return snprintf(why, n, "%d ページ目: 押せる所 <a href=\"#...\"> を <defs> や <use> の中に置かない。", pages + 1), false;
         used += (k.page[pages].size + 15) & ~(size_t)15;
         if (used > ir_cap) used = ir_cap;
-        char *say = k.say + said + 2;
-        const int32_t len = said + 3 < kSayMax ? js_str(js_get(v, "say"), say, kSayMax - said - 2) : (int32_t)kSayMax;
+        char *say = k.say + said + 3;
+        const int32_t len = said + 4 < kSayMax ? js_str(js_get(v, "say"), say, kSayMax - said - 3) : (int32_t)kSayMax;
         if (len < 0 || strspn(say, " \n\t\f") == (size_t)len) return snprintf(why, n, "%d ページ目: 話す文 say がない。", pages + 1), false;
-        if (said + 2 + (size_t)len >= kSayMax) return snprintf(why, n, "話す文 say が長すぎる。"), false;
+        if (said + 3 + (size_t)len >= kSayMax) return snprintf(why, n, "話す文 say が長すぎる。"), false;
         for (char *c = say; *c; c++) if (*c == '\f') *c = ' ';   // 印と間違えない
-        say[-2] = '\f', say[-1] = mark;
-        said += 2 + (size_t)len;
+        say[-3] = '\f', say[-2] = mark, say[-1] = (char)('A' + pages);
+        said += 3 + (size_t)len;
         pages++;
     }
     if (!pages) return snprintf(why, n, "pages がない。"), false;
@@ -201,13 +203,21 @@ bool deck_read(Deck &k, char mark, js_val input, Drawing &work, svg_ttf_font_t *
     return true;
 }
 
-bool deck_say(const Deck &k, int page, char *out, size_t cap) {
-    const char *from = k.say;
-    for (int i = 1; from && i < page; i++) from = strchr(from + 1, '\f');
-    if (!from || page < 1 || !*from || strlen(from) + 2 * (size_t)page > cap) return false;
-    for (int i = 1; i < page; i++) *out++ = k.say[0], *out++ = k.say[1];
-    strcpy(out, from);
-    return true;
+bool deck_route(const Deck &k, const char *say, int page, char *out, size_t cap) {
+    int route[kSlideMax];
+    const int n = page >= 1 && page <= k.plan.pages ? slides_route(k.plan, page - 1, route) : 0;
+    size_t o = 0;
+    for (int i = 0; i < n; i++) {
+        const char *at = say, *end;   // このページの印から、次の印の前まで
+        while ((at = strchr(at, '\f')) && at[1] && at[2] != 'A' + route[i]) at++;
+        if (!at) continue;
+        end = strchr(at + 1, '\f');
+        const size_t len = end ? (size_t)(end - at) : strlen(at);
+        if (o + len >= cap) return false;
+        memcpy(out + o, at, len), o += len;
+    }
+    out[o] = '\0';
+    return o > 0;
 }
 
 PictureStep picture_take(DrawPicture &p, const char *line) {

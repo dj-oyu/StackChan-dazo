@@ -29,6 +29,7 @@ static svg_renderer_ctx_t r; static uint16_t fb[800 * 480]; static uint8_t a[IR_
 __declspec(dllexport) void start(void) { svg_renderer_init(&r, fb, 800, 480); svg_renderer_attach_ir_buffers(&r, a, b, sizeof a); svg_renderer_set_antialias(&r, true); svg_renderer_set_filter_memory(&r, blur, sizeof blur, 0); }
 __declspec(dllexport) int apply(const uint8_t *p, size_t n) { return svg_renderer_apply_packet(&r, p, n); }
 __declspec(dllexport) const uint16_t *draw(void) { svg_renderer_render_active(&r, 0); return fb; }
+__declspec(dllexport) size_t pick(int x, int y, uint16_t *ids, size_t cap) { return svg_renderer_pick(&r, x, y, 12, ids, cap); }
 """
 
 
@@ -43,6 +44,8 @@ def renderer():
     lib = ctypes.CDLL(str(dll))
     lib.apply.argtypes = [ctypes.c_char_p, ctypes.c_size_t]
     lib.draw.restype = ctypes.POINTER(ctypes.c_uint16)
+    lib.pick.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.POINTER(ctypes.c_uint16), ctypes.c_size_t]
+    lib.pick.restype = ctypes.c_size_t
     lib.start()
     return lib
 
@@ -74,9 +77,20 @@ class Bridge:
         else:
             threading.Thread(target=self.beat, daemon=True).start()
 
-    def tap(self, x, y):   # 画面が触られた
+    def touch(self, x0, y0, x1, y1):   # PC の窓: 横に 60 以上ずらせばフリック、動かさなければ触った所の部品（Guition と同じ）
+        dx, dy = x1 - x0, y1 - y0
+        if abs(dx) >= 60 and abs(dx) > 2 * abs(dy):
+            line = f"svgflick {1 if dx < 0 else -1}"
+        elif abs(dx) < 60 and abs(dy) < 60:
+            ids = (ctypes.c_uint16 * 16)()
+            with self.lock:
+                n = self.lib.pick(x0, y0, ids, 16)
+            line = " ".join([f"svgpick {self.shown}"] + [str(ids[i]) for i in range(min(n, 16))])
+        else:
+            return
+        self.say("窓:", line)
         with self.sending:
-            self.chan.write(f"svgtap {x} {y}\n".encode())
+            self.chan.write(f"{line}\n".encode())
 
     def say(self, *a):
         print(f"[{time.time() - self.t0:6.1f} 秒]", *a, flush=True)
@@ -138,9 +152,10 @@ class Bridge:
                 was = m[1]
             elif m := re.search(r"svgshot \d+ \d+ \d+ \S*$", line):
                 self.part(m[0])
-            elif m := re.search(r"svgtap (\d+) (\d+)$", line):
-                self.say(f"Guition が触られた: {m[1]}, {m[2]}")
-                self.tap(int(m[1]), int(m[2]))
+            elif m := re.search(r"(svgpick[ \d]*|svgflick -?\d+)$", line):   # 触った部品とフリックは、そのまま本体へ
+                self.say("Guition:", m[1])
+                with self.sending:
+                    self.chan.write(f"{m[1]}\n".encode())
             elif "svg" in line:
                 self.say("Guition:", line)
 
@@ -156,6 +171,9 @@ class Bridge:
     def from_chan(self):
         for line in self.lines(self.chan):
             m = re.search(r'\{"svg":"([A-Za-z0-9+/=]*)"\}', line)
+            if (hit := re.search(r'\{"hit":\d+\}', line)) and self.gui:   # 押されたボタンを光らせる
+                self.gui.write(f"{hit[0]}\n".encode())
+                continue
             if m2 := re.search(r'\{"shot":(\d+)(,"at":\[([\d,]+)\])?\}', line):
                 at = int(m2[1])
                 if at == 0:
@@ -233,7 +251,9 @@ def main():
     win.title("StackChan の絵")
     label = tkinter.Label(win, bd=0)
     label.pack()
-    label.bind("<Button-1>", lambda e: br.tap(e.x * br.size[0] // W, e.y * br.size[1] // H))
+    down = {}
+    label.bind("<ButtonPress-1>", lambda e: down.update(x=e.x, y=e.y))
+    label.bind("<ButtonRelease-1>", lambda e: down and br.touch(down["x"], down["y"], e.x, e.y))
 
     def tick():
         label.img = ImageTk.PhotoImage(br.image())

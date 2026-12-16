@@ -93,7 +93,7 @@ int main(int, char **argv) {
     // フォントにない記号は、形の近い字で出す
     CHECK(read(R"({"svg":"<svg viewBox=\"0 0 800 480\"><text y=\"99\" font-size=\"40\">5−2≤3•</text></svg>"})") && strstr(s_text, ">5-2≦3・<"));
 
-    // スライド: ページごとに絵と話す文。話す文は、ページの頭に印（\f と資料の番号）を付けて 1 本につなぐ
+    // スライド: ページごとに絵と話す文。話す文は、ページの頭に印（\f と資料の番号とページ）を付けて 1 本につなぐ
     static Deck k;
     static uint8_t pool[kIrMaxDeck];
     alignas(16) static char js[4096];
@@ -103,12 +103,12 @@ int main(int, char **argv) {
     };
     const std::string one = R"({"svg":"<svg viewBox=\"0 0 800 480\"><rect width=\"40\" height=\"40\" fill=\"red\"/></svg>","say":"はじめ。"})";
     const std::string two = R"({"svg":"<svg viewBox=\"0 0 800 480\"><rect width=\"20\" height=\"20\" fill=\"red\"><animateTransform attributeName=\"transform\" type=\"translate\" additive=\"sum\" from=\"0 0\" to=\"200 0\" dur=\"2s\" repeatCount=\"indefinite\"/></rect></svg>","say":"つぎ\f。"})";
-    CHECK(deck("{\"pages\":[" + one + "," + two + "]}") && k.pages == 2 && strcmp(k.say, "\f3はじめ。\f3つぎ 。") == 0);
-    // 話し直す文は、途中のページからでも、読み上げが数えるページが合うよう、前のページの印を残す。印（巻いた矢印）は最後のページだけ
+    CHECK(deck("{\"pages\":[" + one + "," + two + "]}") && k.pages == 2 && strcmp(k.say, "\f3Aはじめ。\f3Bつぎ 。") == 0);
+    // 話し直す文は、そのページから待たずに進むページの分。印にページが書いてあるので、途中からでも読み上げのページは合う
     char again[64];
-    CHECK(deck_say(k, 1, again, sizeof again) && strcmp(again, k.say) == 0);
-    CHECK(deck_say(k, 2, again, sizeof again) && strcmp(again, "\f3\f3つぎ 。") == 0);
-    CHECK(!deck_say(k, 3, again, sizeof again) && !deck_say(k, 2, again, 8));
+    CHECK(deck_route(k, k.say, 1, again, sizeof again) && strcmp(again, k.say) == 0);
+    CHECK(deck_route(k, k.say, 2, again, sizeof again) && strcmp(again, "\f3Bつぎ 。") == 0);
+    CHECK(!deck_route(k, k.say, 3, again, sizeof again) && !deck_route(k, k.say, 2, again, 8));
     CHECK(strstr(s_text, "<circle r=\"34\""));
     CHECK(deck("{\"pages\":[" + one + "," + one + "]}") && k.page[1].ir_len > k.page[0].ir_len);
     CHECK(deck("{\"pages\":[" + one + "," + two + "]}"));
@@ -133,13 +133,22 @@ int main(int, char **argv) {
         return deck(j + "]}");
     };
     const char *toBC = R"(<a href=\"#q1-right\"><rect width=\"9\" height=\"9\"/></a><a href='#q1-wrong'><text>×</text></a>)";
-    CHECK(slides({pg("q1", toBC), pg("q1-right", "", "end"), pg("q1-wrong", ""), pg("end", R"(<a href=\"#reply\"><text>もっと</text></a>)")}) && k.pages == 4);
+    CHECK(slides({pg("q1", toBC), pg("q1-right", "", "end"), pg("q1-wrong", ""), pg("end", R"(<a href=\"#reply\"><text>もっと &amp; <tspan>知りたい</tspan></text></a>)")}) && k.pages == 4);
+    // 行き先は並び順の番号、#reply は kReply と中の文字。描く側が返す <a> の node の id も、文書の順にページに残る
+    CHECK(k.plan.pages == 4 && k.plan.page[0].links == 2 && k.plan.page[0].to[0] == 1 && k.plan.page[0].to[1] == 2 && k.plan.page[1].next == 3);
+    CHECK(k.plan.page[3].links == 1 && k.plan.page[3].to[0] == kReply && strcmp(k.answer[3][0], "もっと & 知りたい") == 0);
+    CHECK(k.page[0].links == 2 && k.page[0].link[0] && k.page[0].link[1] && k.page[0].link[0] != k.page[0].link[1] && k.page[1].links == 0);
+    CHECK(deck_route(k, k.say, 1, again, sizeof again) && strcmp(again, "\f3Aあ") == 0);   // 押せるページで止まる
+    CHECK(deck_route(k, k.say, 2, again, sizeof again) && strcmp(again, "\f3Bあ\f3Dあ") == 0);   // next で飛ぶ
+    CHECK(slides({pg("a", R"(<use href=\"#r\"/><a href=\"https://x\"><text>外</text></a><animate href=\"#r\"/>)"), pg("b", "")}) && k.plan.page[0].links == 0);   // <a href="#..."> だけを見る
+    CHECK(!slides({pg("a", R"(<a href=\"#reply\"><rect width=\"9\" height=\"9\"/></a>)")}) && strstr(s_why, "返事"));   // 返事に渡す文字がない
+    CHECK(!slides({pg("a", R"(<defs><a href=\"#b\"><rect id=\"r\" width=\"9\" height=\"9\"/></a></defs>)"), pg("b", "")}) && strstr(s_why, "<defs>"));
     CHECK(!slides({pg("q1", R"(<a href=\"#zz\"/>)"), pg("b", "")}) && strstr(s_why, "1 ページ目") && strstr(s_why, "「zz」"));
     CHECK(!slides({pg("a", "", "zz"), pg("b", "")}) && strstr(s_why, "1 ページ目") && strstr(s_why, "「zz」"));
     CHECK(!slides({pg("a", R"(<a href=\"#b\"/>)", "b"), pg("b", "")}) && strstr(s_why, "1 ページ目") && strstr(s_why, "next"));
     CHECK(!slides({pg("a", "", "b"), pg("b", "", "a")}) && strstr(s_why, "回り続ける"));
     CHECK(slides({pg("a", R"(<a href=\"#b\"/>)"), pg("b", "", "a")}));   // 押されるのを待つページを挟む輪はよい
-    CHECK(!deck("{\"pages\":[" + pg("a", R"(<a href=\"#z\"/>)") + R"(,{"name":"z"}]})") && strstr(s_why, "「z」"));   // 行き先がまだ骨組み
+    CHECK(!deck("{\"pages\":[" + pg("a", R"(<a href=\"#z\"/>)") + R"(,{"name":"z"}]})") && strstr(s_why, "「z」"));   // 行き先に svg がない
     many = one;
     for (int i = 0; i < kPages; i++) many += "," + one;
     CHECK(!deck("{\"pages\":[" + many + "]}") && strstr(s_why, "ページまで"));
@@ -165,17 +174,12 @@ int main(int, char **argv) {
         memcpy(old, heard.c_str(), heard.size() + 1), memcpy(js, all.c_str(), all.size() + 1);
         return deck_fresh(js_parse(js, all.size()), js_parse(old, heard.size()), '3', fresh, sizeof fresh) == first && strcmp(fresh, say) == 0;
     };
-    CHECK(told("", base, 1, "\f3あ\f3い") && told(base, base, 0, ""));
-    CHECK(told(base, merge(base, R"({"pages":[{"name":"a"},{"name":"c","svg":"<C/>","say":"う"},{"name":"b"}]})"), 2, "\f3\f3う\f3"));
-    CHECK(told(base, merge(base, R"({"pages":[{"name":"b"},{"name":"a","svg":"<D/>"}]})"), 2, "\f3\f3あ"));
-    // 骨組み: svg のないページは預かるだけで、数にも話にも入れない。あとで中身を書けば入る
-    const std::string plan = merge("", "{\"pages\":[{\"name\":\"表紙\"}," + one + R"(,{"name":"z","say":"あとで"}]})");
-    char names[64];
-    CHECK(deck_waiting(js_parse(made, plan.size()), names, sizeof names) == 2 && strcmp(names, "表紙、z") == 0);
-    CHECK(deck(plan) && k.pages == 1 && strcmp(k.say, "\f3はじめ。") == 0 && strstr(s_text, "<circle r=\"34\""));
-    CHECK(told("", plan, 1, "\f3はじめ。"));
-    CHECK(deck(merge(plan, "{\"pages\":[{\"name\":\"z\",\"svg\":\"<svg><rect/></svg>\"}]}")) && k.pages == 1 && strcmp(k.say, "\f3あとで") == 0);
-    CHECK(!deck(merge("", R"({"pages":[{"name":"z"}]})")) && strstr(s_why, "骨組み") && k.pages == 0);
+    CHECK(told("", base, 1, "\f3Aあ\f3Bい") && told(base, base, 0, ""));
+    CHECK(told(base, merge(base, R"({"pages":[{"name":"a"},{"name":"c","svg":"<C/>","say":"う"},{"name":"b"}]})"), 2, "\f3A\f3Bう\f3C"));
+    CHECK(told(base, merge(base, R"({"pages":[{"name":"b"},{"name":"a","svg":"<D/>"}]})"), 2, "\f3A\f3Bあ"));
+    // 全部のページを 1 回で書く。svg のない新しいページは預からずに断り、名前を挙げる
+    CHECK(merge("", "{\"pages\":[{\"name\":\"表紙\"}," + one + R"(,{"name":"z","say":"あとで"}]})").empty() && strstr(s_why, "表紙、z") && strstr(s_why, "1 回"));
+    CHECK(merge(base, R"({"pages":[{"name":"a"},{"name":"z"}]})").empty() && strstr(s_why, "ある: z。"));
     CHECK(merge(base, R"({"pages":[{"name":"a"},{"name":"a"}]})").empty() && strstr(s_why, "2 回"));
     CHECK(merge(base, R"({"pages":[{"name":"a"}]})", 40).empty() && strstr(s_why, "長すぎる"));
     CHECK(merge(base, R"({"pages":[1]})").empty() && s_why[0]);

@@ -59,7 +59,7 @@ vinc="-DSVG_ANIM_MAX_NODES=64u -DSVG_ANIM_MAX_TRACKS=96u -DSVG_RENDER_MAX_PATH_N
 (for c in interpreter/interpreter interpreter/svg_anim interpreter/svg_ttf_provider protocol/ir_framing renderer/renderer renderer/renderer_pie renderer/renderer_fx; do zig cc -std=c11 -O1 $vinc -c "$svg/$c.c" -o "$out/v_$(basename "$c").o" || exit 1; done &&
  for c in jscan jscan_cls; do zig cc -std=c11 -O1 -I"$jscan/include" -c "$jscan/$c.c" -o "$out/v_$c.o" || exit 1; done &&
  zig c++ -std=c++17 -O1 -g -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-trap=undefined $vinc -I"$draw" -I"$jscan/include" \
-   "$draw/drawing.cpp" "$draw/document.cpp" "$draw/pages.cpp" "$draw/palette.cpp" "$draw/source.cpp" "$here/draw_test.cpp" "$out"/v_*.o -o "$out/draw_test.exe" && "$out/draw_test.exe" "$agent/font/jp_sans.ttf") >"$log/draw.txt" 2>&1 &
+   "$draw/drawing.cpp" "$draw/document.cpp" "$draw/pages.cpp" "$draw/palette.cpp" "$draw/source.cpp" "$draw/slides.cpp" "$here/draw_test.cpp" "$out"/v_*.o -o "$out/draw_test.exe" && "$out/draw_test.exe" "$agent/font/jp_sans.ttf") >"$log/draw.txt" 2>&1 &
 pids+=("$!:draw")
 
 # JSON の読み書き（jscan）。素直な構文解析と cJSON を答え合わせの相手にする（docs/jscan-spec.md の 8 章）
@@ -205,8 +205,25 @@ eargs=(); [ -f "$kana" ] && eargs=("$out/en_kana.bin")
   "$out/en_kana_test.exe" "$out/en_kana_test.bin" "${eargs[@]}") >"$log/en_kana.txt" 2>&1 &
 pids+=("$!:en_kana")
 
-# 押せるスライドの進み方（spec/slides.qnt）。C の確かめ deck_links は draw_test が試す
-(cd "$spec" && q test slides_test.qnt && q run slides.qnt --invariant=safety --max-steps=30 --max-samples=1000) >"$log/slides.txt" 2>&1 &
+# 押せるスライドの進み方（spec/slides.qnt）。ランダムなトレースを行に直し、C++ の slides.cpp で再生する。読み込むときの確かめ deck_links は draw_test が試す
+(cd "$spec" && q test slides_test.qnt && q run slides.qnt --invariant=safety --max-steps=30 --max-samples=1000 &&
+ mkdir -p "$out/slides" && q run slides.qnt --mbt --max-steps=30 --max-samples=200 --n-traces=200 --seed=7 --out-itf="$out/slides/t_{seq}.itf.json" >/dev/null &&
+ python - "$out/slides" >"$out/slides.txt" <<'PY' &&
+import glob, json, sys
+num = lambda v: int(v["#bigint"])
+for f in sorted(glob.glob(sys.argv[1] + "/t_*.itf.json")):
+    print("trace")
+    for i, st in enumerate(json.load(open(f))["states"]):
+        s, act = st["s"], st["mbt::actionTaken"]
+        if i == 0:
+            for p in s["deck"]:
+                print("page", int(p["reply"]), num(p["next"]), *sorted(num(t) for t in p["links"]["#set"]))
+        pick = st["mbt::nondetPicks"]["t" if act == "pick" else "d"]
+        arg = num(pick["value"]) if pick["tag"] == "Some" else 0
+        print(act, arg, num(s["page"]), s["phase"]["tag"], num(s["replies"]))
+PY
+ zig c++ -std=c++17 -O1 -g -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-trap=undefined -I"$draw" "$draw/slides.cpp" "$here/slides_test.cpp" -o "$out/slides_test.exe" &&
+ "$out/slides_test.exe" "$out/slides.txt") >"$log/slides.txt" 2>&1 &
 pids+=("$!:slides")
 mapfile -t names < <(sed -n 's/^  run \([A-Za-z0-9_]*Test\) *=.*/\1/p' "$spec/stackchan_test.qnt")
 for ((j = 0; j < jobs; j++)); do

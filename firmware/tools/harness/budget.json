@@ -14,11 +14,12 @@
     "ReqSrc": 6,
     "Channel": 2
   },
-  "spec_max_events": 65,
+  "spec_max_events": 66,
   "files": {
     "_doc": "ファイルごとの行数の上限（空行・コメントも数える）",
     "firmware/spec/stackchan.qnt": 1050,
-    "firmware/components/sc_core/sc_core.c": 560,
+    "firmware/components/sc_core/sc_core.c": 565,
+    "firmware/agent/components/draw/draw.cpp": 440,
     "firmware/components/sc_core/include/sc_core.h": 225,
     "firmware/agent/main/devices/cores3.cpp": 478,
     "firmware/agent/main/main.cpp": 700,
@@ -44,8 +45,8 @@
       "max_files": 5
     },
     "firmware/test/host": {
-      "max_lines": 6004,
-      "max_files": 36
+      "max_lines": 6130,
+      "max_files": 37
     },
     "firmware/tools/harness": {
       "max_lines": 400,
@@ -80,8 +81,8 @@
       "max_files": 3
     },
     "firmware/agent/components/draw": {
-      "max_lines": 1766,
-      "max_files": 12
+      "max_lines": 1990,
+      "max_files": 14
     },
     "firmware/agent/components/jscan": {
       "max_lines": 1403,
@@ -285,6 +286,10 @@
     "2026-12-14: 口パクを足した（ユーザーの希望: あいうえおに合わせ、表情の動きは止めず、開きは声の大きさに付いてくる）。口の形は 1 つの変形の式にまとめ（face3d.cpp）、音素の並びと乱数の口を lips.cpp・lips.h・mouth.h、口だけの作り直しを raster.cpp に足した。tts.cpp は音の刻みごとの口を覚え、main.cpp は話す間だけ口の行を描き直す。待機の口は motion.cpp。lips_test.cpp を足した。main.cpp・raster.cpp・next/main の行数とファイル数は、この変更の前から上限を超えていた（main.cpp 619、raster.cpp 675 行）ので、今の値に合わせた。voice → net の依存は前からで、直していない",
     "2026-12-14: 口パクを、顔にも画面にも依存しない部品 next/components/lipsync に分けた（ユーザーの希望: 使いどころが多そう）。face3d の lips.cpp・lips.h・mouth.h を移し、main.cpp にあった画面との時刻合わせを lip_aim、tts.cpp にあった口の記録を LipTape、sanoTTS の音素の表を lips_sanotts.cpp にした。mu には、決めた行が液晶に出た時刻（mu_watch_row と mu_frame_stats_t の watched）だけを足した。口の動きは、分ける前と同じ（PC で全バイト一致）",
     "2026-12-14: ホームで顔に重ねる物（入力欄・吹き出し）が途中までしか出ない不具合のテスト ui_test.cpp と、QR コードの代わりの shim を足した（test/host 5982 行・36 個）",
-    "2026-12-16: 押せるスライドの進み方の仕様 spec/slides.qnt を足し、読み込むときの確かめ deck_links（source.cpp）を足した（ユーザーの希望: ツール側で簡単に確かめる）。<a href=\"#name\"> と next の行き先がないページ、押せる所のあるページの next、待たずに回り続ける輪を、Claude に誤りとして返す。テストは draw_test.cpp（draw 1766 行、test/host 6004 行。run.sh で slides の仕様のテストも回す）"
+    "2026-12-16: 押せるスライドの進み方の仕様 spec/slides.qnt を足し、読み込むときの確かめ deck_links（source.cpp）を足した（ユーザーの希望: ツール側で簡単に確かめる）。<a href=\"#name\"> と next の行き先がないページ、押せる所のあるページの next、待たずに回り続ける輪を、Claude に誤りとして返す。テストは draw_test.cpp（draw 1766 行、test/host 6004 行。run.sh で slides の仕様のテストも回す）",
+    "2026-12-16: 押せるスライドを本体で進める slides.cpp（spec/slides.qnt をそのまま C++ にしたもの）と、仕様のランダムなトレースを再生する slides_test.cpp を足した（draw 1860 行・14 個、test/host 6120 行・37 個）",
+    "2026-12-16: 遷移 slideReply を足した（66 個）。隣の画面のスライドで <a href=\"#reply\"> が押されたら、中の文字を本体で打った文として Claude に渡す。キーボードの決定と同じく受け箱に入れ、止めている間と受け箱がいっぱいのときは断る",
+    "2026-12-16: 押せるスライドを本体で動かした。draw.cpp に svgpick（触った所の部品）と svgflick（並び順の前後）と #reply を足し、draw は 1970 行、draw.cpp は 420 行に（押す・めくる・返事の受け口がそろっているほうが読みやすいので、分けずに上限を上げた）。sc_core.c は slideReply の 2 行で 565 行。test/host は draw_test の押せる所と返事の文字の確かめで 6130 行",
+    "2026-12-16: 押した手応え（ユーザーの希望: 押したかどうか、めくったかどうかが黙っていると分からない）。<a> に当たったら {\"hit\"}、フリックには {\"turn\"} を画面に返し、相手が部品を光らせ・向きとページを上に出す。draw.cpp 420 → 440、draw 1970 → 1990"
   ]
 }

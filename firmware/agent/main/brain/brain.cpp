@@ -274,13 +274,13 @@ static void run_tool() {
     chat_result_jpeg(&s_chat, i, o, text, jpeg, jpeg_len);
 }
 
-// 返事。スライドを出したターンでは、その話す文を前に付ける。印（\f と番号 1 字）は読み上げにだけ渡し、見せる文では改行にする
+// 返事。スライドを出したターンでは、その話す文を前に付ける。印（\f と番号とページの 2 字）は読み上げにだけ渡し、見せる文では改行にする
 static const char *reply(bool marks) {
     const char *text = s_chat.text ? s_chat.text : "";
     if (!s_script || !*s_script || !s_speech) return text;
     char *o = s_speech, *end = s_speech + kSpeechMax - 2;
     for (const char *p = s_script; *p && o < end; p++) {
-        if (*p == '\f' && !marks) { if (o > s_speech) *o++ = '\n'; p++; continue; }
+        if (*p == '\f' && !marks) { if (o > s_speech) *o++ = '\n'; p += p[1] ? 1 + !!p[2] : 0; continue; }
         *o++ = *p;
     }
     if (s_again) return *o = '\0', s_speech;

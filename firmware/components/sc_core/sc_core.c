@@ -345,6 +345,7 @@ bool sc_can(const sc_world_t *w, const sc_event_t *e) {
     case SC_EV_KB_HOLD: return w->kbd != SC_KOFF && sc_kb_can_hold(&w->kb);
     case SC_EV_KB_SLIDE: return w->kbd != SC_KOFF && sc_kb_can_slide(&w->kb);
     case SC_EV_KB_UP: return w->kbd != SC_KOFF && w->kb.press.kind != SC_PNONE;
+    case SC_EV_SLIDE_REPLY: return !a->paused && a->inbox_len < SC_MAX_INBOX;
 
     case SC_EV_WIFI_UP: return w->configured && !w->wifi && (w->screen == SC_AVATAR || w->screen == SC_SETTINGS);
     case SC_EV_WIFI_DOWN: return w->wifi;
@@ -451,6 +452,7 @@ sc_err_t sc_apply(sc_world_t *w, const sc_event_t *e) {
             close_kbd(w);
         } else sc_kb_up(&w->kb);
         break;
+    case SC_EV_SLIDE_REPLY: a->inbox[a->inbox_len++] = SC_FROM_DEVICE; break;
 
     case SC_EV_WIFI_UP: w->wifi = true; break;
     case SC_EV_WIFI_DOWN:   // 上のインターネットと tailnet、遠隔操作もまとめて落ちる
