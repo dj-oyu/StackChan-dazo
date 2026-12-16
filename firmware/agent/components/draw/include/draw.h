@@ -6,7 +6,7 @@
 //   動く絵は {"shot":0,"at":[<ms>,<ms>,<ms>,<ms>]} と頼む。相手は、映ってからその時刻の 4 つの絵を半分の大きさにして、左上から順に並べた 1 枚を撮る
 //   画面をフリックすると、相手は「svgflick <-1 か 1>」を送る。スライドか文書を映していれば、並び順の前か後ろのページにする。
 //   触ると「svgpick <映している絵の番号> <触った所を含む部品の node の id>…」を送る。スライドの <a href="#..."> なら、行き先のページから読み直すか、
-//   #reply なら中の文字を返事として渡す（draw_tapped・draw_answer。進み方は spec/slides.qnt）。座標は送らない。前の相手は「svgtap <x> <y>」（左の 3 分の 1 なら前）
+//   #reply なら中の文字を返事として渡す（draw_tapped・draw_answer。進み方は spec/slides.qnt）。座標は送らない
 //   押されたのが <a> なら、次のページより先に {"hit":<node の id>} を返す。相手はその部品を一瞬光らせ、押せたことを見せる
 #pragma once
 #include <stddef.h>
@@ -33,6 +33,6 @@ void draw_screen(int *w, int *h);
 // 画面と直につなぐ UART を始める。2 Mbps。poll は主のタスクから、くり返し呼ぶ
 void draw_wire_start(int tx, int rx);
 void draw_wire_poll();
-// USB の口の 1 行が、ここの命令なら true: svglink・svgshot・svgtap（上のとおり）/ draw <道具の引数の JSON>・drawshot（手で試す）。主のタスクから呼ぶ
+// USB の口の 1 行が、ここの命令なら true: svglink・svgshot・svgpick・svgflick（上のとおり）/ draw <道具の引数の JSON>・drawshot（手で試す）。主のタスクから呼ぶ
 constexpr size_t kDrawLine = 16 * 1024;   // 1 行の長さの上限
 bool draw_command(const char *line);

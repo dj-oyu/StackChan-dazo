@@ -327,11 +327,6 @@ static void flick(const char *line) {   // svgflick <-1 か 1>: 並び順の前�
     if (sscanf(line, "svgflick %d", &dir) == 1 && (dir == 1 || dir == -1)) s_ask = {'f', dir};
 }
 
-static void tap(const char *line) {   // 前の描く側: svgtap <x> <y>。画面の左の 3 分の 1 なら前、ほかは次のページ
-    int x;
-    if (sscanf(line, "svgtap %d", &x) == 1) s_ask = {'f', x < s_width / 3 ? -1 : 1};
-}
-
 static void ask() {   // 写真の続きを頼む。動く絵は、4 つの瞬間を 1 枚にしてもらう（ms。draw.h の SHOT_MOMENTS と、それを説明する brain.cpp の文も同じ）
     char line[48];
     if (!s_pic.len && s->now.tracks) strcpy(line, "{\"shot\":0,\"at\":[300,1600,3100,5300]}\n");
@@ -365,7 +360,6 @@ static void shot_line(const char *line) {
 static bool screen_line(const char *line) {   // 画面から来た行なら true
     if (strncmp(line, "svglink ", 8) == 0) return link_up(line), true;
     if (strncmp(line, "svgshot ", 8) == 0) return shot_line(line), true;
-    if (strncmp(line, "svgtap ", 7) == 0) return tap(line), true;
     if (strncmp(line, "svgpick ", 8) == 0) return pick(line), true;
     if (strncmp(line, "svgflick ", 9) == 0) return flick(line), true;
     return false;
