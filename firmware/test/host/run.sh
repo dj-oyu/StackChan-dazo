@@ -205,8 +205,25 @@ eargs=(); [ -f "$kana" ] && eargs=("$out/en_kana.bin")
   "$out/en_kana_test.exe" "$out/en_kana_test.bin" "${eargs[@]}") >"$log/en_kana.txt" 2>&1 &
 pids+=("$!:en_kana")
 
-# 押せるスライドの進み方（spec/slides.qnt）。C の確かめ deck_links は draw_test が試す
-(cd "$spec" && q test slides_test.qnt && q run slides.qnt --invariant=safety --max-steps=30 --max-samples=1000) >"$log/slides.txt" 2>&1 &
+# 押せるスライドの進み方（spec/slides.qnt）。ランダムなトレースを行に直し、C++ の slides.cpp で再生する。読み込むときの確かめ deck_links は draw_test が試す
+(cd "$spec" && q test slides_test.qnt && q run slides.qnt --invariant=safety --max-steps=30 --max-samples=1000 &&
+ mkdir -p "$out/slides" && q run slides.qnt --mbt --max-steps=30 --max-samples=200 --n-traces=200 --seed=7 --out-itf="$out/slides/t_{seq}.itf.json" >/dev/null &&
+ python - "$out/slides" >"$out/slides.txt" <<'PY' &&
+import glob, json, sys
+num = lambda v: int(v["#bigint"])
+for f in sorted(glob.glob(sys.argv[1] + "/t_*.itf.json")):
+    print("trace")
+    for i, st in enumerate(json.load(open(f))["states"]):
+        s, act = st["s"], st["mbt::actionTaken"]
+        if i == 0:
+            for p in s["deck"]:
+                print("page", int(p["reply"]), num(p["next"]), *sorted(num(t) for t in p["links"]["#set"]))
+        pick = st["mbt::nondetPicks"]["t" if act == "pick" else "d"]
+        arg = num(pick["value"]) if pick["tag"] == "Some" else 0
+        print(act, arg, num(s["page"]), s["phase"]["tag"], num(s["replies"]))
+PY
+ zig c++ -std=c++17 -O1 -g -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-trap=undefined -I"$draw" "$draw/slides.cpp" "$here/slides_test.cpp" -o "$out/slides_test.exe" &&
+ "$out/slides_test.exe" "$out/slides.txt") >"$log/slides.txt" 2>&1 &
 pids+=("$!:slides")
 mapfile -t names < <(sed -n 's/^  run \([A-Za-z0-9_]*Test\) *=.*/\1/p' "$spec/stackchan_test.qnt")
 for ((j = 0; j < jobs; j++)); do
