@@ -52,4 +52,6 @@ if("esp-mosaico-bsp" IN_LIST build_components)
     target_compile_definitions(${bsp_lib} PRIVATE BSP_LCD_PCLK_HZ=${SC_LCD_MHZ}000000)
 endif()
 # 画面の字のフォント（区画 font）も、idf.py flash でアプリと一緒に書く。QEMU のテストの flash イメージ（flash_args から作る）にも入る
-esptool_py_flash_to_partition(flash "font" "${CMAKE_CURRENT_SOURCE_DIR}/../font/jp_sans.ttf")
+# 書くファイルは、ビルドの場所に写してから渡す（device broker は、flasher_args.json がビルドの場所の外を指すと断る）
+configure_file("${CMAKE_CURRENT_SOURCE_DIR}/../font/jp_sans.ttf" "${CMAKE_BINARY_DIR}/jp_sans.ttf" COPYONLY)
+esptool_py_flash_to_partition(flash "font" "${CMAKE_BINARY_DIR}/jp_sans.ttf")
