@@ -44,7 +44,7 @@
       "max_files": 5
     },
     "firmware/test/host": {
-      "max_lines": 6039,
+      "max_lines": 6044,
       "max_files": 37
     },
     "firmware/tools/harness": {
@@ -72,8 +72,8 @@
       "max_files": 6
     },
     "firmware/agent/components/tts_dict": {
-      "max_lines": 315,
-      "max_files": 5
+      "max_lines": 327,
+      "max_files": 6
     },
     "firmware/agent/components/ml_json": {
       "max_lines": 460,
@@ -285,6 +285,7 @@
     "2026-12-14: 口パクを足した（ユーザーの希望: あいうえおに合わせ、表情の動きは止めず、開きは声の大きさに付いてくる）。口の形は 1 つの変形の式にまとめ（face3d.cpp）、音素の並びと乱数の口を lips.cpp・lips.h・mouth.h、口だけの作り直しを raster.cpp に足した。tts.cpp は音の刻みごとの口を覚え、main.cpp は話す間だけ口の行を描き直す。待機の口は motion.cpp。lips_test.cpp を足した。main.cpp・raster.cpp・next/main の行数とファイル数は、この変更の前から上限を超えていた（main.cpp 619、raster.cpp 675 行）ので、今の値に合わせた。voice → net の依存は前からで、直していない",
     "2026-12-14: 口パクを、顔にも画面にも依存しない部品 next/components/lipsync に分けた（ユーザーの希望: 使いどころが多そう）。face3d の lips.cpp・lips.h・mouth.h を移し、main.cpp にあった画面との時刻合わせを lip_aim、tts.cpp にあった口の記録を LipTape、sanoTTS の音素の表を lips_sanotts.cpp にした。mu には、決めた行が液晶に出た時刻（mu_watch_row と mu_frame_stats_t の watched）だけを足した。口の動きは、分ける前と同じ（PC で全バイト一致）",
     "2026-12-14: ホームで顔に重ねる物（入力欄・吹き出し）が途中までしか出ない不具合のテスト ui_test.cpp と、QR コードの代わりの shim を足した（test/host 5982 行・36 個）",
-    "2026-12-16: 標準と N80W の合成、破損・切り詰めの拒否を調べる tts_model_test.c を追加（test/host 1 ファイル）"
+    "2026-12-16: 標準と N80W の合成、破損・切り詰めの拒否を調べる tts_model_test.c を追加（test/host 1 ファイル）",
+    "2026-12-18: N80W の音量補正と PCM の上下限をテスト。補正と飽和処理を PC と実機で共有（test/host に 5 行、tts_dict に 1 ファイル 13 行追加）"
   ]
 }

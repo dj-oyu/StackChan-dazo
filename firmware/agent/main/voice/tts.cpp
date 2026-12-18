@@ -16,6 +16,7 @@
 #include "en_kana.h"
 #include "lips.h"
 #include "tts_text.h"
+#include "tts_gain.h"
 extern "C" {
 #include "jdict.h"
 #include "saan_kanji.h"
@@ -122,18 +123,18 @@ static void store(const float *x, int n, int frame) {   // frame は、文の何
         if (s_stop) return;
         vTaskDelay(pdMS_TO_TICKS(10));
     }
+    const float gain = tts_gain(s_w.base);
     for (int i = 0; i < n; i += SAAN_HOP) {
         float sq = 0;
         for (int j = 0; j < SAAN_HOP; j++) sq += x[i + j] * x[i + j];
-        float lv = sqrtf(sq / SAAN_HOP) * 5.0f;   // 話し声の RMS はおよそ 0.02〜0.2
+        float lv = sqrtf(sq / SAAN_HOP) * gain * 5.0f;   // 話し声の RMS はおよそ 0.02〜0.2
         const uint32_t at = (s_head + i) / SAAN_HOP % (kRing / SAAN_HOP);
         s_level[at] = (uint8_t)(lv > 1 ? 255 : lv * 255);
         const int k = frame + i / SAAN_HOP;
         lip_tape_put(s_tape, s_head + i, k < s_track_n ? &s_track[k] : nullptr, lv);
     }
     for (int i = 0; i < n; i++) {
-        float v = x[i] * 32767.0f;
-        s_ring[(s_head + i) % kRing] = (int16_t)(v > 32767 ? 32767 : v < -32768 ? -32768 : v);
+        s_ring[(s_head + i) % kRing] = tts_pcm(x[i], gain);
     }
     s_head += n;
 }

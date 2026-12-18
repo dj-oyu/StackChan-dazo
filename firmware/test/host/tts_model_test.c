@@ -1,5 +1,6 @@
 // Local model files only. Exercise both decoders with partition-sized input.
 #include "saanotts_stream.h"
+#include "../../agent/components/tts_dict/include/tts_gain.h"
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>
@@ -15,6 +16,10 @@ static void check(const char *path, int slim) {
     fclose(f);
     saan_weights w;
     assert(saan_weights_open(&w, model, sizeof model) == SAAN_OK);
+    float gain = tts_gain(w.base);
+    assert(gain == (slim ? 1.63f : 1.0f));
+    assert(tts_pcm(1.2f, gain) == 32767 && tts_pcm(-1.2f, gain) == -32768);
+    assert(tts_pcm(0.5f, gain) == (slim ? 26705 : 16383));
     saan_arena a;
     saan_stream st;
     int32_t ids[] = {1, 4, 6, 2, 9, 3, 1};
