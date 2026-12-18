@@ -13,7 +13,7 @@
   uv run svg_bridge.py COM9 --draw x.json --look y.jpg   # 本体に画面の写真も取らせ、通った写真を保存する
   uv run svg_bridge.py COM9 --shot x.png --seconds 8   # 窓を出さず、8 秒後の絵を保存して終わる
 
-描くのは agent/svg の renderer（Guition と同じコード）を zig でビルドしたもの。1 行 1 パケットの形は components/draw/include/draw.h。
+描くのは agent/svg の renderer（Guition と同じコード）を zig でビルドしたもの。送られてくるバイナリーの形は components/draw/include/draw.h。
 """
 import argparse, base64, ctypes, io, json, pathlib, re, struct, subprocess, sys, threading, time, zlib
 import numpy as np
@@ -22,7 +22,8 @@ from PIL import Image
 
 HERE = pathlib.Path(__file__).resolve().parent
 W, H = 800, 480
-SCENE, XFORM, COMMIT = 1, 2, 4
+SCENE, XFORM, COMMIT, COMMAND = 1, 2, 4, 0x40
+MAGIC = struct.pack("<I", 0x53564732)
 SHIM = """
 #include "renderer.h"
 static svg_renderer_ctx_t r; static uint16_t fb[800 * 480]; static uint8_t a[IR_MAX_BUFFER_BYTES], b[IR_MAX_BUFFER_BYTES], blur[4 << 20];
@@ -55,6 +56,41 @@ def open_port(name):   # DTR と RTS を動かすと ESP32 が再起動するの
     s.port, s.dtr, s.rts = name, False, False
     s.open()
     return s
+
+
+def uncobs(b):
+    out, i = bytearray(), 0
+    while i < len(b):
+        code = b[i]
+        if not code or i + code > len(b):
+            return b""
+        out += b[i + 1:i + code]
+        i += code
+        if code < 255 and i < len(b):
+            out.append(0)
+    return bytes(out)
+
+
+def packet(frame):   # 0 と 0 の間のバイト列から、パケットと、そのままの形を取り出す。壊れていれば None
+    for f in (frame, frame.replace(b"\r\n", b"\n")):   # 本体の USB の口は、\n の前に \r を 1 つ足す
+        p = uncobs(f)
+        if len(p) >= 16 and len(p) == 16 + struct.unpack_from("<I", p, 8)[0] and zlib.crc32(p[:12] + bytes(4) + p[16:]) == struct.unpack_from("<I", p, 12)[0]:
+            return p, f
+    return None
+
+
+def split(buf):   # 届いた分を、(パケットの形, 文字の行) の並びと、まだ途中の残りに分ける。ログの文字は 0 で区切られずに混ざる
+    out = []
+    *whole, buf = buf.split(b"\0")
+    for part in whole:
+        if part[1:5] == MAGIC:
+            out.append((part, None))
+        else:
+            out += [(None, ln) for ln in part.split(b"\n") if ln.strip()]
+    if b"\n" in buf and buf[1:5] != MAGIC:
+        text, buf = buf.rsplit(b"\n", 1)
+        out += [(None, ln) for ln in text.split(b"\n") if ln.strip()]
+    return [(f, ln and ln.decode("utf-8", "replace").strip()) for f, ln in out], buf
 
 
 class Bridge:
@@ -168,53 +204,55 @@ class Bridge:
             for ln in whole:
                 yield ln.decode("utf-8", "replace").strip()
 
+    def command(self, text, frame):   # {"hit":…} と {"shot":…}
+        if self.gui:
+            if '"shot":0' in text:
+                self.parts = {}
+            self.gui.write(b"\0" + frame + b"\0")
+        elif m := re.fullmatch(r'\{"shot":(\d+)(,"at":\[([\d,]+)\])?\}', text):
+            if int(m[1]) == 0:
+                self.parts = {}
+            if not m[3]:
+                self.shot(int(m[1]))
+            elif not self.sheeting:
+                self.sheeting = True
+                threading.Thread(target=self.sheet, args=([int(t) / 1000 for t in m[3].split(",")],), daemon=True).start()
+
     def from_chan(self):
-        for line in self.lines(self.chan):
-            m = re.search(r'\{"svg":"([A-Za-z0-9+/=]*)"\}', line)
-            if (hit := re.search(r'\{"hit":\d+\}', line)) and self.gui:   # 押されたボタンを光らせる
-                self.gui.write(f"{hit[0]}\n".encode())
-                continue
-            if m2 := re.search(r'\{"shot":(\d+)(,"at":\[([\d,]+)\])?\}', line):
-                at = int(m2[1])
-                if at == 0:
-                    self.parts = {}
-                if self.gui:
-                    self.gui.write(f"{m2[0]}\n".encode())
-                elif m2[3]:
-                    if not self.sheeting:
-                        self.sheeting = True
-                        threading.Thread(target=self.sheet, args=([int(t) / 1000 for t in m2[3].split(",")],), daemon=True).start()
-                else:
-                    self.shot(at)
-                continue
-            if not m:
-                if "draw" in line and "svglink" not in line:
+        buf = b""
+        while True:
+            got, buf = split(buf + self.chan.read(max(1, self.chan.in_waiting)))
+            for frame, line in got:
+                if frame:
+                    self.take(frame)
+                elif "draw" in line and "svglink" not in line:
                     self.say("StackChan:", line)
-                continue
+
+    def take(self, frame):
+        pkt, frame = packet(frame) or (b"", frame)
+        if pkt and pkt[5] == COMMAND:
+            self.command(pkt[16:].decode(), frame)
+            return
+        with self.lock:
+            ok = pkt and self.lib.apply(pkt, len(pkt))
+        if not ok:
+            self.bad += 1
+            self.say("壊れたパケットを捨てた")
+            return
+        self.good += 1
+        if self.gui:
             try:
-                pkt = base64.b64decode(m[1], validate=True)
-                with self.lock:
-                    ok = self.lib.apply(pkt, len(pkt))
-            except ValueError:
-                ok = False
-            if not ok:
-                self.bad += 1
-                self.say("壊れたパケットを捨てた")
-                continue
-            self.good += 1
-            if self.gui:
-                try:
-                    self.gui.write(f'{{"svg":"{m[1]}"}}\n'.encode())
-                except serial.SerialTimeoutException:
-                    self.say("Guition が受け取らない。Guition で Drawing の画面を開く")
-            kind, (crc,) = pkt[5], struct.unpack_from("<I", pkt, 12)
-            if kind == SCENE:
-                self.scene = crc
-                self.say(f"絵が届いた: 番号 {crc}、{len(pkt)} バイト")
-            elif kind == COMMIT:
-                self.shown = self.scene
-            elif kind == XFORM:
-                self.moves += 1
+                self.gui.write(b"\0" + frame + b"\0")
+            except serial.SerialTimeoutException:
+                self.say("Guition が受け取らない。Guition で Drawing の画面を開く")
+        kind, (crc,) = pkt[5], struct.unpack_from("<I", pkt, 12)
+        if kind == SCENE:
+            self.scene = crc
+            self.say(f"絵が届いた: 番号 {crc}、{len(pkt)} バイト")
+        elif kind == COMMIT:
+            self.shown = self.scene
+        elif kind == XFORM:
+            self.moves += 1
 
     def send_draw(self):
         data, self.draw = f"draw {self.draw}\n".encode(), None

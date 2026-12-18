@@ -220,6 +220,23 @@ bool deck_route(const Deck &k, const char *say, int page, char *out, size_t cap)
     return o > 0;
 }
 
+size_t frame_pack(const uint8_t *packet, size_t n, uint8_t *out, size_t cap) {
+    const size_t len = cap > 1 ? ir_cobs_encode(packet, n, out + 1, cap - 1) : 0;
+    if (len) out[0] = 0;
+    return len ? len + 1 : 0;
+}
+
+size_t frame_command(const char *text, uint8_t *out, size_t cap) {
+    uint8_t p[sizeof(ir_packet_header_t) + kCommandMax];
+    const size_t n = strlen(text);
+    if (n >= kCommandMax) return 0;
+    ir_packet_header_t h = {IR_MAGIC, IR_PROTOCOL_VERSION, kPktCommand, 0, (uint32_t)n, 0};   // 種類が ir_packet_type_t にないので、ir_packet_pack は使わない
+    memcpy(p, &h, sizeof h), memcpy(p + sizeof h, text, n);
+    h.crc32 = ir_crc32(p, sizeof h + n);
+    memcpy(p, &h, sizeof h);
+    return frame_pack(p, sizeof h + n, out, cap);
+}
+
 PictureStep picture_take(DrawPicture &p, const char *line) {
     unsigned at, total, crc;
     int head = 0;

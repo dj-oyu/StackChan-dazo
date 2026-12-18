@@ -7,6 +7,7 @@
 #include <fstream>
 #include <iterator>
 #include <string>
+#include "ir_framing.h"
 #include "renderer.h"
 
 static int s_bad;
@@ -285,6 +286,21 @@ int main(int, char **argv) {
     CHECK(got(0, 12, crc, "AAAABBBBCC=X") == PICTURE_SKIP && p.len == 0);                                     // 壊れていたら、初めから
     CHECK(got(0, 4, crc, "AAAABBBB") == PICTURE_SKIP && got(0, 16, crc, "AAAA") == PICTURE_NONE);             // 長さが合わない / 置き場に入らない
     CHECK(got(0, 0, 0, "") == PICTURE_NONE && picture_take(p, "svgshot x") == PICTURE_SKIP);                  // 撮れなかった
+
+    // 画面に送る形: 中に 0 が出ず、前後が 0。いちばん大きいパケットも入り、ほどくと元に戻る
+    static uint8_t frame[kFrameMax], back[sizeof s_pkt];
+    for (size_t i = 0; i < sizeof s_ir; i++) s_ir[i] = (uint8_t)(i % 1021 < 700 ? i | 1 : i);   // 0 のない長い並びと、0 のある所
+    const size_t full = ir_packet_pack(s_pkt, sizeof s_pkt, IR_PKT_SCENE_FULL, 0, s_ir, sizeof s_ir);
+    size_t size = frame_pack(s_pkt, full, frame, sizeof frame);
+    CHECK(full == sizeof s_pkt && size && !frame[0] && !frame[size - 1] && !memchr(frame + 1, 0, size - 2));
+    CHECK(ir_cobs_decode(frame + 1, size - 2, back, sizeof back) == full && !memcmp(back, s_pkt, full));
+    CHECK(!frame_pack(s_pkt, full, frame, size - 1) && frame_pack(s_pkt, full, frame, size) == size);
+    ir_packet_header_t h;
+    const uint8_t *body;
+    size = frame_command("{\"hit\":5}", frame, sizeof frame);
+    CHECK(size && ir_packet_validate(back, ir_cobs_decode(frame + 1, size - 2, back, sizeof back), &h, &body));
+    CHECK(h.pkt_type == kPktCommand && h.payload_len == 9 && !memcmp(body, "{\"hit\":5}", 9) && !svg_renderer_apply_packet(&r, back, sizeof h + 9));
+    CHECK(!frame_command(std::string(kCommandMax, 'x').c_str(), frame, sizeof frame));
 
     if (s_bad) return 1;
     puts("draw_test: ok");
