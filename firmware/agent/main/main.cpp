@@ -296,6 +296,7 @@ static void offer_candidate() {
 
 #if !CONFIG_SC_BOARD_QEMU
 static char s_heard[512];   // 声で聞き取ったかな（エージェントに渡す）
+static const char *s_answer;   // スライドの #reply で押された <a> の中の文字（draw_answer。渡すまで残る）
 #endif
 
 static void apply(const sc_event_t *e) {
@@ -317,7 +318,7 @@ static void apply(const sc_event_t *e) {
     if (e->kind == SC_EV_WIFI_UP) ui_set_url(net_url());   // 見張りの画面の QR コード
     if (e->kind == SC_EV_INTERNET_UP) net_tailnet_start();
     if (w->n.stall_alerts > alerts) net_tg_send_photo("StackChan: 動きが止まりました（5 分間変化なし）");
-    if (w->ag.inbox_len > inbox && w->ag.inbox[inbox] == SC_FROM_DEVICE) brain_typed(typed);
+    if (w->ag.inbox_len > inbox && w->ag.inbox[inbox] == SC_FROM_DEVICE) brain_typed(e->kind == SC_EV_SLIDE_REPLY ? s_answer : typed);
     if (w->ag.inbox_len > inbox && w->ag.inbox[inbox] == SC_FROM_VOICE) brain_typed(s_heard);
     if (w->n.saves > saves) ui_set_item(w->kbd_item, net_save_config(kConfigKeys[w->kbd_item], typed) ? ITEM_SAVED : ITEM_FAILED);
     if (w->outfit != outfit) net_save_choice("outfit", w->outfit == SC_HACKER);
@@ -409,10 +410,16 @@ static void slides_tick() {   // スライドは、話に合わせてめくる�
     int deck, page;
     sc_event_t e;
     const bool told = voice_page(&deck, &page), can = replay_tap(mode_world(), &e);
-    if (const char *script = draw_tapped(told ? deck : 0, can)) {
+    if (const char *script = draw_tapped(can)) {
         if (e.kind != SC_EV_NOTICE) apply(&e);
         if (!announce(script)) ESP_LOGW("main", "スライドを話し直せない");
-    } else if (told) draw_turn(deck, page);
+    } else draw_turn(told ? deck : 0, page);
+    if ((s_answer = draw_answer())) {   // #reply: 中の文字を、本体で打った文として渡す
+        sc_event_t r = {};
+        r.kind = SC_EV_SLIDE_REPLY;
+        if (sc_can(mode_world(), &r)) apply(&r);
+        else ESP_LOGW("main", "スライドの返事を渡せない（止めているか、受け箱がいっぱい）");
+    }
 }
 #endif
 

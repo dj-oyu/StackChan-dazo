@@ -42,7 +42,7 @@
     {
         "url": "https://github.com/dj-oyu/esp32-dual-svg-renderer.git",
         "path": "agent/svg",
-        "branch": "8f95b793c1756f6057ec1b11597cb61b252a3286"
+        "branch": "255263d2d719eff9cc195618ed300d7d562669fd"
     },
     {
         "url": "https://github.com/DaveGamble/cJSON.git",

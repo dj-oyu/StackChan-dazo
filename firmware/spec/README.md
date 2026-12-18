@@ -12,6 +12,7 @@ C の中心部 [`components/sc_core`](../components/sc_core) は、この仕様�
 | [stackchan_test.qnt](stackchan_test.qnt) | シナリオのテスト（成功の経路と、失敗のそれぞれの経路） |
 | [voice.qnt](voice.qnt) | 音声チャット（本体だけで聞いて、考えて、喋る）の段階と数。`stackchan.qnt` が読み込む |
 | [kbd.qnt](kbd.qnt) | 本体のキーボード（4×4 のフリック + SKK）の中身。`stackchan.qnt` が読み込む |
+| [slides.qnt](slides.qnt) と [slides_test.qnt](slides_test.qnt) | 押せるスライド（`robot_slides`）のページの進み方。`<a href="#name">` で移り、`#reply` のときだけ AI を呼ぶ。押せる所のないページは並び順で次へ（行き先のページでも）、`next` で合流、フリックは並び順の前後。読み込める組み方（`valid`）は、C の `deck_links`（`agent/components/draw/source.cpp`）が同じに確かめ、`draw_test.cpp` が試す。`stackchan.qnt` とは独立で、`run.sh` がテストとランダムな探索を回す |
 | [../components/sc_core](../components/sc_core) | C の実装（`sc_can()` / `sc_apply()`）。入出力も ESP-IDF への依存もない |
 | [../components/sc_console](../components/sc_console) | イベントの名前を読み、状態を JSON 1 行で出す（PC・QEMU・実機で共通） |
 | [../test/host](../test/host) | PC 上のテスト。Quint のトレースを C で 1 歩ずつ再生して、状態と、その状態で許される遷移の一覧（`obs.can`）が一致するかを比べる |

@@ -389,6 +389,10 @@ module stackchan_test {
     homeOnline.then(settingsOpen).expect(canKbdSetting(w, 5) and not(canKbdSetting(w, 6)) and not(canKbdSetting(w, -1)))
 
   // 頼みごとを送っても、設定は保存しない
+  // スライドの返事は、本体で打った文として受け取る。止めている間と、受け箱がいっぱいのときは断る
+  run slideReplyTest =
+    homeOnline.then(slideReply).expect(w.ag.inbox == [FromDevice])
+
   run kbdAskDoesNotSaveTest =
     homeOnline.then(touch).then(kbdAsk).then(tap(0)).then(enter).then(enter).expect(w.kbd == KOff and w.n.saves == 0)
 

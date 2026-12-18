@@ -5,6 +5,7 @@
 #include "interpreter.h"
 #include "jscan.h"
 #include "palette.h"
+#include "slides.h"
 #include "svg_ttf_provider.h"
 
 constexpr size_t kSvgMax = 64 * 1024;
@@ -25,20 +26,24 @@ struct DrawPage {
     const uint8_t *ir;
     size_t ir_len, size;              // size は、すぐ後ろの動きの表も入れた大きさ
     uint16_t nodes, tracks, paths;    // 動く部品、動き、動く道の数
+    uint16_t link[kLinkMax];          // <a href="#..."> の node の id（文書の順。描く側が、触った所の id を返す）
+    uint8_t links;
 };
 constexpr int kSlides = 12, kPages = 24;   // スライドのページの上限 / 文書（document.h）のページの上限
 constexpr size_t kIrMaxDeck = 640 * 1024, kSayMax = 16 * 1024;
 struct Deck {
     DrawPage page[kPages];
     int pages;
-    char say[kSayMax];   // 全部のページの話す文。ページの頭に印「\f<mark>」を付けてつなぐ（読み上げが、これで今のページを知る）
+    char say[kSayMax];   // 全部のページの話す文。ページの頭に印「\f<mark><ページ>」を付けてつなぐ（ページは 'A' が 1。読み上げが、これで今のページを知る）
+    Slides plan;          // 押せる所と行き先（スライドだけ）
+    SlideAnswers answer;  // <a> の中の文字
 };
 bool drawing_page(const Drawing &d, size_t cap, DrawPage *p);      // 動きの表を IR の後ろに足す。cap（IR の頭から数える）に入らなければ false
 void drawing_motion(const DrawPage &p, svg_anim_timeline_t &m);   // 足した表を戻す
 // ir は全部のページの IR を詰める所、work は変換に使う。だめなら false で、pages は 0
 bool deck_read(Deck &k, char mark, js_val input, Drawing &work, svg_ttf_font_t *font, uint8_t *ir, size_t ir_cap, char *text, char *why, size_t n);
-// page ページ目（1 から）から後ろの話す文。前のページの印だけを先に並べるので、読み上げが数えるページも合う。だめなら false
-bool deck_say(const Deck &k, int page, char *out, size_t cap);
+// page ページ目（1 から）から、待たずに進むページ（slides_route）の話す文を、say（k.say か deck_fresh の文）から順に並べる。だめなら false
+bool deck_route(const Deck &k, const char *say, int page, char *out, size_t cap);
 
 // 画面の写真（JPEG を base64 にした文字）。相手は少しずつ送るので、続きを順に集める
 struct DrawPicture {

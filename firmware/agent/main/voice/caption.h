@@ -27,13 +27,12 @@ inline size_t caption_sentence(const char *s, size_t n) {
     return n;
 }
 
-// スライドの話す文（components/draw）は、ページの頭に印「\f<資料の番号 1 字>」がある。*s が印なら飛ばして、資料の番号と、その何ページ目かを進める
+// スライドの話す文（components/draw）は、ページの頭に印「\f<資料の番号 1 字><ページ 1 字>」がある。ページは 'A' が 1 ページ目。
+// 押されて飛ぶので、並び順に数えずに印に書く。*s が印なら飛ばして、資料の番号とページを返す
 inline bool caption_break(const char **s, const char *end, int *deck, int *page) {
-    if (end - *s < 2 || **s != '\f') return false;
-    const int d = (*s)[1];
-    *page = d == *deck ? *page + 1 : 1;
-    *deck = d;
-    *s += 2;
+    if (end - *s < 3 || **s != '\f' || (*s)[2] < 'A' || (*s)[2] > 'Z') return false;
+    *deck = (*s)[1], *page = (*s)[2] - 'A' + 1;
+    *s += 3;
     return true;
 }
 

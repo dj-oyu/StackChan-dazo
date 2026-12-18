@@ -279,7 +279,7 @@ module stackchan {
       ("settingsOpen", canSettingsOpen(w)), ("settingsClose", canSettingsClose(w)),
       ("settingsReboot", canSettingsReboot(w)), ("outfitNext", canOutfitNext(w)), ("providerNext", canProviderNext(w)), ("logOpen", canLogOpen(w)),
       ("logSwitch", canLogSwitch(w)), ("logClose", canLogClose(w)), ("sleep", canSleep(w)),
-      ("touch", canTouch(w)), ("kbdAsk", canKbdAsk(w)), ("kbdCancel", canKbdCancel(w)), ("kbHold", canKbHold(w)), ("kbUp", canKbUp(w)),
+      ("touch", canTouch(w)), ("kbdAsk", canKbdAsk(w)), ("kbdCancel", canKbdCancel(w)), ("kbHold", canKbHold(w)), ("kbUp", canKbUp(w)), ("slideReply", canSlideReply(w)),
       ("wifiUp", canWifiUp(w)), ("wifiDown", canWifiDown(w)), ("internetUp", canInternetUp(w)),
       ("tailnetUp", canTailnetUp(w)), ("tailnetDown", canTailnetDown(w)), ("remoteConnect", canRemoteConnect(w)),
       ("remoteDisconnect", canRemoteDisconnect(w)), ("remoteCmd", canRemoteCmd(w)), ("sentryStart", canSentryStart(w)),
@@ -469,6 +469,9 @@ module stackchan {
   pure def fKbHold(w: World): World = { ...w, kb: kbHoldTo(w.kb) }
   pure def canKbSlide(w: World, n: int): bool = w.kbd != KOff and canSlide(w.kb)
   pure def fKbSlide(w: World, n: int): World = { ...w, kb: kbSlideTo(w.kb, n) }
+  // スライドの返事: 隣の画面で <a href="#reply"> が押された。中の文字を、本体で打った文として渡す（spec/slides.qnt の reply）
+  pure def canSlideReply(w: World): bool = not(w.ag.paused) and w.ag.inbox.length() < MAX_INBOX
+  pure def fSlideReply(w: World): World = { ...w, ag: { ...w.ag, inbox: w.ag.inbox.append(FromDevice) } }
   pure def canKbUp(w: World): bool = w.kbd != KOff and w.kb.press != PNone
   pure def fKbUp(w: World): World =
     if (isSubmit(w.kb)) (if (canKbdSubmit(w)) fKbdSubmit(w) else { ...w, kb: kbUpTo(w.kb) })
@@ -803,6 +806,7 @@ module stackchan {
   action kbHold = all { canKbHold(w), moveTo(fKbHold(w), { ...EV0, name: "kbHold" }) }
   action kbSlide(n: int): bool = all { canKbSlide(w, n), moveTo(fKbSlide(w, n), { ...EV0, name: "kbSlide", arg: n }) }
   action kbUp = all { canKbUp(w), moveTo(fKbUp(w), { ...EV0, name: "kbUp" }) }
+  action slideReply = all { canSlideReply(w), moveTo(fSlideReply(w), { ...EV0, name: "slideReply" }) }
 
   action wifiUp = all { canWifiUp(w), moveTo(fWifiUp(w), { ...EV0, name: "wifiUp" }) }
   action wifiDown = all { canWifiDown(w), moveTo(fWifiDown(w), { ...EV0, name: "wifiDown" }) }
@@ -883,7 +887,7 @@ module stackchan {
   action step = any {
     bootDone, onboardSkip, guideNext, guidePrev,
     settingsOpen, settingsClose, settingsReboot, outfitNext, providerNext, sleep, touch,
-    kbdAsk, kbdCancel, kbHold, kbUp,
+    kbdAsk, kbdCancel, kbHold, kbUp, slideReply,
     wifiUp, wifiDown, internetUp, tailnetUp, tailnetDown,
     remoteConnect, remoteDisconnect, remoteCmd, remoteRelease, ntpSync, sentryStart, sentryStop,
     wake, talkConnected, talkConnectFail, userSpoke, responseDone, bargeIn, talkEnd, talkDrop, heard, heardNothing,
