@@ -308,7 +308,9 @@ pwsh -File firmware/test/qemu/run.ps1 -Interactive
 
 初期設定の画面に、手順を 7 ページで出します（`main/apps/ui.cpp`）。詳しい図入りの手順書は [docs/telegram-setup.html](../docs/telegram-setup.html) です。2 つは同じ流れにそろえています。トークンと chat ID は、`provision.ps1` か本体の設定画面で入れます。Telegram では、エージェントと話せます。見張り中に動きが止まったときは、写真つきの知らせも届きます。
 
-## CoreS3 で読み上げモデルを比較する（実験用）
+## CoreS3 で読み上げモデルを比較する（旧ファームの実験用）
+
+以下の区画切り替えは HN112 組み込み前のファーム専用です。現在のビルドは [HN112 の自動取得](#hn112-の自動取得) を参照してください。
 
 標準の SAAN v4 int8 と、出力ヘッドを 48 チャネルに保った N80W（425,888 B）を自動判別します。
 N80W の Decoder の中間幅は順に 13、22、27、26、27 です。iSTFT と共有する作業領域と区画の広さは変えません。
@@ -345,10 +347,16 @@ CPU1 で合成が休んでも、接続処理が続くとアイドルタスクに
 
 確認するときは Tailscale を有効にし、再起動後のピア接続と 30 秒以上の読み上げを重ねる。開始時刻をずらして繰り返し、TWDT の警告が出ず、接続処理も進むことを確かめる。DMA を計測する場合は通知間隔が約 5 ms で、完了位置とドライバーの位置にずれが生じないことを確認する。フラッシュ消去中の遅延は別途調べる。
 
-### HN112 のローカルビルド
+## HN112 の自動取得
 
-CoreS3 と ESP-Mosaico の両方で、子音を調整した HN112 を使える。重みはリポジトリに含めない。依存先の sanoTTS-jp を取得したあと、手元の HN112 を指定して次を実行する。
+CoreS3 と ESP-Mosaico は、初回のビルド設定時または `voice_data.ps1` の実行時に
+[HN112](https://huggingface.co/dj-oyu/sanoTTS-jp-HN112) の固定版を自動取得する。
+先に `firmware` で `python fetch_repos.py agent/sanotts` を実行しておく。
+取得した重みと `patches/hn112.patch` から作るデコーダーは SHA-256 を確認して
+`voice_data/hn112/` に置く。次回からは手元の重みを再利用する。
+オフラインで準備する場合はリポジトリのルートで次を実行する。
 
     python firmware/agent/prepare_hn112.py /path/to/hn112.bin
 
-`patches/hn112.patch` からデコーダーを作り、重みとともに SHA256 を確認して `voice_data/hn112/` に置く。既存のビルドは CMake を再構成してから書き込む。HN112 を組み込むとアプリが重みを持ち、上記のモデル区画の切り替えは使わない。辞書などのデータは引き続き必要。フォルダのない新規チェックアウトでは従来のモデル区画を読む。
+重みはファームに組み込むため、tts_model 区画への書き込みは不要。辞書などのデータは引き続き必要。
+ファームを再配布する場合は [モデルの利用条件](https://huggingface.co/dj-oyu/sanoTTS-jp-HN112/blob/main/LICENSE-MODEL.md) に従う。

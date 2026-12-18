@@ -12,6 +12,7 @@ out="${OUT:-$here/build}"   # 同時に別のテストを回すときは OUT で
 
 # 過剰設計・過剰実装の検査（budget.json）。ここで落ちたら、テストより先に直す
 python "$here/../../tools/harness/check.py"
+python -B "$here/hn112_test.py"
 rm -rf "$out"; mkdir -p "$out/traces"
 
 exe="$out/sc_replay"

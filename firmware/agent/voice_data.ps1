@@ -11,7 +11,6 @@ $sanotts = "https://github.com/ayutaz/sanoTTS-jp/releases/download/v1.2.0"
 $espsr = "https://raw.githubusercontent.com/espressif/esp-sr/11beb35c0c219e6cb7b9d1b291385ee7fb22ed61/model"
 $files = @(   # 区画, ファイル, URL, SHA256
     @("stt", "ralomi_w16a16_stream100.espdl", "https://huggingface.co/ayousanz/ralomi/resolve/main/esp32s3/ralomi_w16a16_stream100.espdl", "80db75b2ed89e74948eeac0259919ea5a49cd684d5f14c7c94d5aee5a0c4323c"),
-    @("tts_model", "saanotts-jp-v4-int8.bin", "$sanotts/saanotts-jp-v4-int8.bin", "a1eb6b0812e2ad2a228836088a3e34160cb66731492fb957a5891605db2fa1b6"),
     @("tts_dict", "k1-dict-135000-4mb.bin", "$sanotts/k1-dict-135000-4mb.bin", "5010ed9fd100914333cb1f3b973f0fb2a5c746f5c14841f42beb08f3fb0dbc2c"),
     @("", "LICENSE-MODEL.md", "$sanotts/LICENSE-MODEL.md", ""),
     @("", "kanalizer-dataset.jsonl", "https://huggingface.co/datasets/VOICEVOX/kanalizer-dataset/resolve/9920e8f5503e17a8b0647e0265e47923255df5dd/dataset/dataset.jsonl", "554dcec40d62afa1a482174c62ba503b1c9b875278f307d91afa4c1a4770dbeb"),
@@ -19,10 +18,8 @@ $files = @(   # 区画, ファイル, URL, SHA256
     @("", "wn9_histackchan_tts3\wn9_data", "$espsr/wakenet_model/wn9_histackchan_tts3/wn9_data", "dbba353b4b5cb923984de753012671aa122cd4373739173956d2071ba9618eb3"),
     @("", "wn9_histackchan_tts3\wn9_index", "$espsr/wakenet_model/wn9_histackchan_tts3/wn9_index", "5810ee84beac8e73b4080a7b765e09900627ff973f2654811dd6a8557f0769b4")
 )
-if (Test-Path "$agent/voice_data/hn112") {
-    $files = @($files | Where-Object { $_[0] -ne "tts_model" })
-    Write-Host "HN112 はファーム内にあるため tts_model 区画は更新しません"
-}
+python -I "$agent/prepare_hn112.py"
+if ($LASTEXITCODE -ne 0) { exit 1 }
 New-Item -ItemType Directory -Force "$dl\wn9_histackchan_tts3" | Out-Null
 foreach ($f in $files) {
     $path = "$dl\$($f[1])"
