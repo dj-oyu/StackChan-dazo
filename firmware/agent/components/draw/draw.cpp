@@ -46,6 +46,7 @@ static TaskHandle_t s_task;
 static SemaphoreHandle_t s_done;      // s_job が終わった
 static int s_first;                   // draw_script の話す文が始まるページ
 static std::atomic<int> s_deck, s_turn;   // 最後のスライドの印の番号（'0'〜'9'。なければ 0）/ めくってほしいページ（なければ 0）
+static std::atomic<bool> s_blank;         // 空の絵に替えてほしい（#reply で終わった）
 static std::atomic<int> s_page, s_pages;   // 映しているスライドか文書のページ。どちらでもなければ 0 / 全部のページ
 static js_val s_draft, s_live;        // 受け取った最後の中身（変換できなかったページがあっても残す。次はここに足す）/ 見せているスライドの中身（スライドでなければ「ない」）
 static js_val s_told;                 // 最後に話したスライドの中身。足したあとは、これと違うページだけを話す
@@ -179,6 +180,19 @@ static bool read_job() {   // s_job の引数を読み、絵を出す
     return true;
 }
 
+static void blank() {   // #reply で終わったスライドのボタンを残さない: 背景だけの絵に替える
+    char why[64];
+    snprintf(s->text, kSvgMax, "<svg viewBox=\"0 0 %d %d\"></svg>", s_width ? (int)s_width : 800, s_height ? (int)s_height : 480);
+    DrawPage one;
+    if (!drawing_svg(s->work, s->text, palette_of(s_live), s_font ? &s->font : nullptr, s->work_ir, kIrMax, why, sizeof why) ||
+        !drawing_page(s->work, sizeof s->work_ir, &one)) {
+        ESP_LOGW(TAG, "空の絵を作れない: %s", why);
+        return;
+    }
+    put(one, 0);
+    ESP_LOGI(TAG, "返事で終わったので、空の絵に替えた");
+}
+
 static void task(void *) {
     int sent = 0;
     uint32_t id = 0;
@@ -189,7 +203,8 @@ static void task(void *) {
             xSemaphoreGive(s_done);
         }
         const int turn = s_turn.exchange(0);
-        if (turn && turn != s_page && turn <= s->deck.pages) {
+        if (s_blank.exchange(false)) blank();
+        else if (turn && turn != s_page && turn <= s->deck.pages) {
             put(s->deck.page[turn - 1], turn);
             ESP_LOGI(TAG, "%d ページ目にめくった", turn);
         }
@@ -260,6 +275,7 @@ const char *draw_script() { return s && s_job.ok && s_job.deck ? s->fresh : ""; 
 void draw_turn(int deck, int page) {
     if (!s) return;
     Slides &d = s->deck.plan;
+    if (d.phase == SLIDE_REPLIED) return;   // 返事で終わった。残りの読み上げでめくらない
     if (!deck || deck != s_deck || !d.pages) {   // 今のスライドを読み上げていない
         if (s_reading && !s_expect && d.phase == SLIDE_READING) slides_said(d);   // 読み終えた: 押されるのを待つか、終わり
         s_reading = false;
@@ -293,7 +309,7 @@ const char *draw_tapped(bool can) {
         snprintf(hit, sizeof hit, "{\"hit\":%u}", (unsigned)s->now.link[ask.arg]);
         say_command(hit);
     }
-    if (d.phase == SLIDE_REPLIED) return s_answer = s->deck.answer[s_page - 1][ask.arg], nullptr;
+    if (d.phase == SLIDE_REPLIED) return s_blank = true, s_answer = s->deck.answer[s_page - 1][ask.arg], nullptr;   // 光らせたあと、空の絵に替わる
     s_turn = s_expect = d.at + 1, s_second = true;
     return deck_route(s->deck, s->deck.say, d.at + 1, s->again, sizeof s->again) ? s->again : nullptr;
 }

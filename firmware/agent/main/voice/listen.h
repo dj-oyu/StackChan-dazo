@@ -29,6 +29,13 @@ constexpr int kMaxFrames = 1000;     // 10 秒で打ち切る
 constexpr float kMarginDb = 10, kFloorDb = -55;   // 声とみなすのは、周りの音より 10 dB 大きく、-55 dBFS より大きいとき
 constexpr float kSilentDb = -100;                 // これより小さいのはマイクを始めた直後の無音。周りの音に数えない
 enum Ep { EP_MORE, EP_END, EP_SILENT };   // まだ聞く / 話し終わった（打ち切りも）/ 何も言わなかった
+// 送信する声の前後に 0.3 秒ずつ付け、録れたサンプルの範囲に収める。
+inline bool cloud_range(int onset, int frames, int quiet, int recorded, int &from, int &to) {
+    from = onset > 30 ? (onset - 30) * kHop : 0;
+    to = (frames - quiet + 30) * kHop;
+    if (to > recorded) to = recorded;
+    return onset >= 0 && to > from;
+}
 struct Endpoint {
     int frames, loud, quiet;   // 聞いたフレーム、続いている大きいフレーム、話し始めてから続いている静かなフレーム
     bool spoke, known;         // 話し始めた、周りの音の大きさが分かった
