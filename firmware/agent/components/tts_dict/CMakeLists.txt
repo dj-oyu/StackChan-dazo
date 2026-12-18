@@ -11,15 +11,51 @@ if(NOT CMAKE_BUILD_EARLY_EXPANSION AND NOT EXISTS "${s}/jdict.c")
     message(FATAL_ERROR "sanoTTS-jp がない。firmware で python fetch_repos.py agent/sanotts を実行する")
 endif()
 file(GLOB oj "${s}/openjtalk/*.c")   # text2mecab.c も入る
+# ローカルの HN112 は重みとデコーダーを対で使う。片方だけの更新は拒否する。
+set(hn "${CMAKE_CURRENT_LIST_DIR}/../../voice_data/hn112")
+set(stream_src "${s}/saanotts_stream.c")
+if(EXISTS "${hn}")
+    set(stream_src "${hn}/hn_stream.c")
+    if(NOT CMAKE_BUILD_EARLY_EXPANSION)
+        file(SHA256 "${hn}/hn112.bin" weights_sha)
+        file(READ "${stream_src}" decoder_src)
+        string(REPLACE "\r\n" "\n" decoder_src "${decoder_src}")
+        string(SHA256 decoder_sha "${decoder_src}")
+        if(NOT weights_sha STREQUAL "16054d4fd0939d3df11c020a09127e0857f45148cde0abe07abe99ac38dc7a4b" OR
+           NOT decoder_sha STREQUAL "35782f2d613d7f346eb1301bdb27e6337ffd13ed52d87bcc62b8bc2aeed505be")
+            message(FATAL_ERROR "HN112 の重みとデコーダーを確認してください")
+        endif()
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${hn}/hn112.bin" "${stream_src}")
+    endif()
+endif()
 idf_component_register(
     SRCS "${s}/jdict.c" "tts_inflate.c" "en_kana.c" "tts_text.c"
-         "${s}/saanotts.c" "${s}/saanotts_stream.c" "${s}/fft.c" "${s}/saanotts_int8.c" "${s}/g2p.c" "${s}/line.c"
+         "${s}/saanotts.c" "${stream_src}" "${s}/fft.c" "${s}/saanotts_int8.c" "${s}/g2p.c" "${s}/line.c"
          "${s}/accent.c" "${s}/njd_rules.c" "${s}/label_ids.c" ${oj}
          "${e}/main/saan_kanji.c" "${e}/components/saanotts_core/oj_heap_psram.c"
     INCLUDE_DIRS "${s}" "${s}/openjtalk" "${e}/main" "include"
     PRIV_INCLUDE_DIRS "${e}/components/saanotts_core"
     PRIV_REQUIRES esp_rom heap
 )
+if(EXISTS "${hn}")
+    if(IDF_TARGET STREQUAL "esp32s3")
+        # CoreS3 の IDF 6.0.1 は target_add_binary_data の ALIGN に未対応。
+        set(asm_src "${CMAKE_CURRENT_BINARY_DIR}/hn112_aligned.S")
+        file(GENERATE OUTPUT "${asm_src}" CONTENT
+".section .rodata.hn112,\"a\"
+.balign 16
+.global _binary_hn112_bin_start, _binary_hn112_bin_end
+_binary_hn112_bin_start:
+.incbin \"${hn}/hn112.bin\"
+_binary_hn112_bin_end:
+")
+        set_source_files_properties("${asm_src}" PROPERTIES OBJECT_DEPENDS "${hn}/hn112.bin")
+        target_sources(${COMPONENT_LIB} PRIVATE "${asm_src}")
+    else()
+        target_add_binary_data(${COMPONENT_LIB} "${hn}/hn112.bin" BINARY ALIGN 16)
+    endif()
+    target_compile_definitions(${COMPONENT_LIB} PUBLIC SC_HN112=1)
+endif()
 target_compile_definitions(${COMPONENT_LIB} PUBLIC CHARSET_UTF_8 SAAN_KANJI=1 LABEL_IDS_EXTERNAL_SCRATCH=1 LABEL_IDS_MAX_TOKENS=256)
 target_compile_definitions(${COMPONENT_LIB} PRIVATE SAAN_INT8_ACT=1 SAAN_PIE=1 "SAAN_PORT_HEADER=\"saan_port_esp32.h\"")
 set_source_files_properties(${oj} PROPERTIES COMPILE_OPTIONS "-include;${s}/oj_heap_psram.h")

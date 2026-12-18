@@ -5,7 +5,7 @@
 static const char *TAG = "dev";
 
 void voice_wakenet(bool on) { ESP_LOGI(TAG, "wakenet=%d", on); }
-// Realtime（voice/realtime.cpp）は CoreS3 だけ（喋りながら聞くのに esp-sr のエコーキャンセルを使う。esp-sr は ESP32-S31 に対応していない）。
+// Realtime（voice/realtime.cpp）は CoreS3 だけ。
 // 読み上げ（voice/tts.cpp）と文字起こし（voice/stt.cpp）は CoreS3 と ESP-Mosaico
 #if CONFIG_SC_BOARD_QEMU || CONFIG_SC_BOARD_MOSAICO
 void voice_realtime(bool on) { ESP_LOGI(TAG, "realtime=%d", on); }

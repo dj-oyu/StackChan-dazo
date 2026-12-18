@@ -6,6 +6,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include "devices/devices.h"
+#include "devices/audio_memory.h"
+#include <new>
 #include "dl_model_base.hpp"
 #include "esp_attr.h"
 #include "esp_heap_caps.h"
@@ -246,7 +248,14 @@ static void listen_once() {
 static void task(void *) {
     for (;;) {
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-        if (s_on) listen_once();
+        if (s_on && audio_gate.take()) {
+            [[maybe_unused]] auto *in = new (&audio_memory.input) AudioMemory::Input;
+#if CONFIG_SC_BOARD_MOSAICO
+            s_rec = in->record, s_opus_pool = in->opus, s_body = in->body, s_opus_off = in->offsets;
+#endif
+            listen_once();
+            audio_gate.release();
+        } else s_result = 0;
         s_busy = false;
     }
 }
@@ -287,11 +296,9 @@ void voice_listen_init() {
     }
     s_chunk = s_in->shape[1];
 #if CONFIG_SC_BOARD_MOSAICO
-    s_rec = (int16_t *)heap_caps_malloc(kRecMax * sizeof *s_rec, MALLOC_CAP_SPIRAM);
-    s_opus_pool = (uint8_t *)heap_caps_malloc(kOpusPool, MALLOC_CAP_SPIRAM);
-    s_body = (uint8_t *)heap_caps_malloc(kOpusPool + 2 * kOpusMax, MALLOC_CAP_SPIRAM);
-    s_opus_off = (uint32_t *)heap_caps_malloc((kOpusMax + 1) * sizeof *s_opus_off, MALLOC_CAP_SPIRAM);
-    if (!s_opus_pool || !s_body || !s_opus_off) free(s_opus_pool), s_opus_pool = nullptr;   // Opus なしで（無圧縮で送る）
+    auto &mic = audio_memory.input;
+    static_assert(sizeof mic.record == kRecMax * sizeof *s_rec && sizeof mic.opus == kOpusPool);
+    static_assert(sizeof mic.body == kOpusPool + 2 * kOpusMax && sizeof mic.offsets == (kOpusMax + 1) * sizeof *s_opus_off);
 #endif
     s_feat = (float *)heap_caps_malloc(sizeof(float) * kMel * s_chunk, MALLOC_CAP_SPIRAM);
     ESP_LOGI(TAG, "モデルを開いた（%d ms）: %d フレームずつ、状態 %d 個、読み %d 個", (int)((esp_timer_get_time() - t0) / 1000), s_chunk, s_states,

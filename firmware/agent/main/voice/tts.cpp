@@ -4,6 +4,8 @@
 #include <math.h>
 #include <string.h>
 #include "devices/devices.h"
+#include "devices/audio_memory.h"
+#include <new>
 #include "esp_heap_caps.h"
 #include "esp_attr.h"
 #include "esp_log.h"
@@ -48,6 +50,8 @@ EXT_RAM_BSS_ATTR static int32_t s_ids[kIdsCap];   // 読み上げだけが使う
 // 合成した音をためる輪（PSRAM）。合成は音とほぼ同じ速さ（音の 0.7〜0.85 倍）なので、
 // 文の途中から鳴らし始めても合成が追いつくところ（speak_piece）まで待って鳴らし、鳴らしている間に続きを合成する。数は起動からのサンプル数（2^32 で一周しても輪とずれない）
 static constexpr uint32_t kRing = 1u << 19;   // 約 24 秒
+EXT_RAM_BSS_ATTR AudioMemory audio_memory;
+AudioGate audio_gate;
 static int16_t *s_ring;
 EXT_RAM_BSS_ATTR static uint8_t s_level[kRing / SAAN_HOP];     // 256 サンプルごとの声の大きさ（口の開き具合）
 EXT_RAM_BSS_ATTR static LipFrame s_lips[kRing / SAAN_HOP];     // 同じ刻みの口（形は音素、開きは声の大きさ）
@@ -91,7 +95,14 @@ static const void *map(const char *label, size_t *n) {
 
 static bool open_all() {
     size_t nw = 0, nd = 0, ne = 0;
-    const void *w = map("tts_model", &nw), *d = map("tts_dict", &nd), *e = map("en_kana", &ne);
+#ifdef SC_HN112
+    extern const uint8_t hn_start[] asm("_binary_hn112_bin_start"), hn_end[] asm("_binary_hn112_bin_end");
+    const void *w = hn_start;
+    nw = hn_end - hn_start;
+#else
+    const void *w = map("tts_model", &nw);
+#endif
+    const void *d = map("tts_dict", &nd), *e = map("en_kana", &ne);
     bool fast = s_arena != nullptr;
     if (!s_arena) s_arena = (uint8_t *)heap_caps_aligned_alloc(16, s_arena_n, MALLOC_CAP_SPIRAM);   // 内蔵に取れなかったら PSRAM（遅い）
     s_karena = (uint8_t *)heap_caps_aligned_alloc(16, kArena, MALLOC_CAP_SPIRAM);
@@ -100,8 +111,8 @@ static bool open_all() {
     s_raw = (char *)heap_caps_malloc(kPiece, MALLOC_CAP_SPIRAM);
     s_tmp = (char *)heap_caps_malloc(kTmp, MALLOC_CAP_SPIRAM);
     s_full = (char *)heap_caps_malloc(kFull, MALLOC_CAP_SPIRAM);
-    s_ring = (int16_t *)heap_caps_malloc(kRing * sizeof(int16_t), MALLOC_CAP_SPIRAM);
-    if (!w || !d || !e || !s_arena || !s_karena || !pool || !ebuf || !s_raw || !s_tmp || !s_full || !s_ring) {
+    static_assert(sizeof audio_memory.output.pcm == kRing * sizeof(int16_t));
+    if (!w || !d || !e || !s_arena || !s_karena || !pool || !ebuf || !s_raw || !s_tmp || !s_full) {
         ESP_LOGE(TAG, "区画か作業領域がない（model=%d dict=%d en_kana=%d）", w != nullptr, d != nullptr, e != nullptr);
         return false;
     }
@@ -363,6 +374,13 @@ static void task(void *) {
     char *text;
     // 最初の文を受け取ったら、合成の前にスピーカーを起こす（アンプの PLL がロックするまで少しかかる。起動の時点ではまだ I2C がない）
     for (bool awake = false; xQueueReceive(s_q, &text, portMAX_DELAY) == pdTRUE; awake = true) {
+        if (!audio_gate.take()) {
+            ESP_LOGE(TAG, "録音中のため再生できない");
+            free(text);
+            s_busy = false;
+            continue;
+        }
+        s_ring = (new (&audio_memory.output) AudioMemory::Output)->pcm;
         if (!awake) devices_play(SAAN_SR, nullptr, 0);
         s_first = true;
         speak(text);
@@ -376,6 +394,7 @@ static void task(void *) {
         portENTER_CRITICAL(&s_mux);   // 字幕が指す原文を放す前に、印を消す
         s_marks = 0;
         portEXIT_CRITICAL(&s_mux);
+        audio_gate.release();
         free(text);
         s_busy = false;
     }
@@ -389,10 +408,7 @@ void voice_init() {
     s_arena = arena_init(s_arena_n);   // 作業領域は読み上げがいちばん大きく使うので、その大きさで取る
     s_q = xQueueCreateWithCaps(1, sizeof(char *), MALLOC_CAP_SPIRAM);
     s_fifo = xQueueCreateWithCaps(4, sizeof(char *), MALLOC_CAP_SPIRAM);   // 仕様の queue は 3 まで
-    // 合成は重いので、描画とネットワークのある core 0 とは別の core 1 で回す。
-    // ESP-Mosaico では、core 1 にある Tailscale の ml_coord（5）・ml_wg_mgr（7）より上にする。起動の直後は
-    // 鍵の交換が続いて、1 文に 16 秒かかっていた。合成は 1 文で 0.5 秒ほどで、そのあいだ待たせるだけ。
-    // CoreS3 は core 1 にマイク（7）と AEC（6）があり、上にすると録音が落ちるので変えない
+    // CPU1 で合成する。Mosaico は接続中の ml_wg_mgr（7）より上にして読み上げを先に進める。
 #if CONFIG_SC_BOARD_MOSAICO
     constexpr UBaseType_t kPrio = 8;
 #else

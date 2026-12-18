@@ -19,7 +19,7 @@ CONFIG_HTTPD_MAX_REQ_HDR_LEN=1024
 # Tailscale（microlink）。設定用の HTTP サーバー（ML_ENABLE_CONFIG_HTTPD）は入れない。受信は tailnet の ACL に従う（既定）
 CONFIG_ML_DERP_REGION=7
 # NVS が 16KB しかないので、覚えておく相手を減らす（既定の 64 台は約 5.9KB）
-CONFIG_ML_NVS_MAX_PEERS=16
+CONFIG_ML_NVS_MAX_PEERS=4
 # ページ 2 口 + microlink + Telegram + 時刻合わせ
 CONFIG_LWIP_MAX_SOCKETS=24
 CONFIG_LWIP_TCPIP_RECVMBOX_SIZE=64

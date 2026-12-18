@@ -432,7 +432,6 @@ static void touched(bool down, int x, int y, int64_t t) {   // x, y は液晶の
 }
 
 static void console_line(char *line) {
-    if (strncmp(line, "echo", 4) == 0) { devices_echo_probe(strcmp(line, "echo talk") == 0 ? 1 : strcmp(line, "echo rec") == 0 ? 2 : 0); return; }   // スピーカーからマイクへのエコーを測る（tools/echo_probe.py）
 #if CONFIG_SC_BOARD_MOSAICO   // USB で続けて送る中身を flash に書く（flash・crc。devices/mosaico_usb.c）・文字にする（stt pcm <サンプル数>。stt mic はマイクで聞く）。PC は agent/mosaico_usb_send.py
     if (mosaico_usb_command(line)) return;
     if (strncmp(line, "stt ", 4) == 0) return voice_stt_test(line + 4);
@@ -618,7 +617,7 @@ extern "C" void app_main(void) {
 #if !CONFIG_SC_BOARD_QEMU   // QEMU のテストはトレースどおりのイベントだけを流すので、時間で起きることは止めておく
         sentry_tick(w);
         battery_tick();
-        bool tailnet = net_tailnet_up();   // 通知の取りこぼしがないよう、状態どうしを見比べる
+        bool tailnet = net_tailnet_tick();   // 通知の取りこぼしがないよう、状態どうしを見比べる
         if (w->internet && tailnet != w->tailnet) {
             sc_event_t t = {};
             t.kind = tailnet ? SC_EV_TAILNET_UP : SC_EV_TAILNET_DOWN;

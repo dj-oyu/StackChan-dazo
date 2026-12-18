@@ -24,10 +24,30 @@ index a867393..9e85297 100644
      SRCS ${SRCS}
      INCLUDE_DIRS
 diff --git a/components/microlink/Kconfig b/components/microlink/Kconfig
-index 71ee2ad..83e611f 100644
+index 71ee2ad..7d96bbf 100644
 --- a/components/microlink/Kconfig
 +++ b/components/microlink/Kconfig
-@@ -127,10 +127,9 @@ menu "MicroLink V2 Configuration"
+@@ -87,14 +87,15 @@ menu "MicroLink V2 Configuration"
+     config ML_NVS_MAX_PEERS
+         int "Maximum cached peers in NVS"
+         default 64
+-        range 16 1024
++        range 4 1024
+         help
+             Maximum number of peers stored in the NVS flash cache. Peers are
+             persisted across reboots so DISCO probing can start immediately
+             before control plane registration completes.
+-
++
+             Storage is a single packed blob: each peer uses 92 bytes.
+-            When the cache is full, the least-recently-used peer is evicted.
++            With four slots, keep the first peers until removal and learn
++            endpoints in RAM only. Larger caches use LRU eviction.
+-
++
+             Examples:
+             - 16:   ~1.5KB NVS blob (small IoT deployments)
+@@ -127,10 +128,9 @@ menu "MicroLink V2 Configuration"
          default 512
          range 64 2048
          help
@@ -41,7 +61,7 @@ index 71ee2ad..83e611f 100644
  
              Match this to ML_H2_BUFFER_SIZE_KB unless you have a reason
              to set them differently.
-@@ -614,6 +613,10 @@ menu "MicroLink V2 Configuration"
+@@ -614,6 +614,10 @@ menu "MicroLink V2 Configuration"
  
          config ML_ENABLE_CONFIG_HTTPD
              bool "Enable HTTP configuration server"
@@ -2155,3 +2175,65 @@ index 7f93b71..ae8ceee 100644
          /* JSON null or absent: unchanged. */
          policy_t *pol = policy_parse_or_deny(single, "base");
          FLT_LOCK(); set_replace_locked("base", pol); s_configured = true; FLT_UNLOCK();
+diff --git a/components/microlink/src/ml_peer_nvs.c b/components/microlink/src/ml_peer_nvs.c
+index c01a9ff..ec0c456 100644
+--- a/components/microlink/src/ml_peer_nvs.c
++++ b/components/microlink/src/ml_peer_nvs.c
+@@ -197,6 +197,7 @@ esp_err_t ml_peer_nvs_save(const ml_peer_t *peer) {
+     entry.derp_region = peer->derp_region;
+     entry.lru_counter = s_table->lru_clock;
+-
++
++#if ML_NVS_MAX_PEERS > 4
+     /* Store up to 2 endpoints */
+     int stored = 0;
+     for (int i = 0; i < peer->endpoint_count && stored < 2; i++) {
+@@ -207,6 +208,7 @@ esp_err_t ml_peer_nvs_save(const ml_peer_t *peer) {
+         }
+     }
+     entry.endpoint_count = stored;
++#endif
+-
++
+     /* Truncated hostname for display */
+     strncpy(entry.hostname_short, peer->hostname, sizeof(entry.hostname_short) - 1);
+@@ -239,6 +241,11 @@ esp_err_t ml_peer_nvs_save(const ml_peer_t *peer) {
+         s_table->entries[slot] = entry;
+         s_table->count++;
+     } else {
++#if ML_NVS_MAX_PEERS == 4
++        /* A full netmap can exceed the boot cache. Cycling all peers through
++         * four slots would dirty flash even for an identical map. */
++        return ESP_OK;
++#else
+         /* LRU eviction: find entry with lowest lru_counter */
+         int lru_idx = 0;
+         uint16_t min_lru = s_table->entries[0].lru_counter;
+@@ -252,6 +259,7 @@ esp_err_t ml_peer_nvs_save(const ml_peer_t *peer) {
+                  s_table->entries[lru_idx].hostname_short, lru_idx, min_lru);
+         s_table->entries[lru_idx] = entry;
+         slot = lru_idx;
++#endif
+     }
+-
++
+     esp_err_t err = flush_table();
+@@ -286,6 +294,7 @@ int ml_peer_nvs_load_all(ml_peer_t *peers, int max_peers) {
+         memcpy(p->hostname, entry->hostname_short, sizeof(entry->hostname_short));
+         p->hostname[sizeof(entry->hostname_short)] = '\0';
+-
++
++#if ML_NVS_MAX_PEERS > 4
+         /* Restore endpoints. Flash is not trusted: drop anything that is
+          * not a usable underlay address (the same filter CallMeMaybe uses). */
+         p->endpoint_count = 0;
+@@ -300,6 +309,7 @@ int ml_peer_nvs_load_all(ml_peer_t *peers, int max_peers) {
+             p->endpoints[k].is_ipv6 = false;
+         }
+-
++
++#endif
+         loaded++;
+-
++
+         char ip_str[16];

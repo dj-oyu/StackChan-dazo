@@ -1,0 +1,369 @@
+--- a/hn_stream.c
++++ b/hn_stream.c
+@@ -349,19 +349,10 @@
+         if (!acblk_resolve(w, "acoustic.token", i, &im->tokw[i])) return SAAN_ERR_MISSING;
+     for (int i = 0; i < 5; ++i)
+         if (!acblk_resolve(w, "acoustic.frame", i, &im->acw[i])) return SAAN_ERR_MISSING;
+-    for (int i = 0; i < 5; ++i)
+-        if (!decblk_resolve(w, i, &im->decw[i])) return SAAN_ERR_MISSING;
+-    im->ow  = saan_w(w, "acoustic.out.weight");
+-    im->iw  = saan_w(w, "decoder.inp.weight");
+-    im->ib  = saan_tf(w, "decoder.inp.bias");
+-    im->hdw = saan_w(w, "decoder.hdown.weight");
+-    im->hdb = saan_tf(w, "decoder.hdown.bias");
+-    im->how = saan_w(w, "decoder.hout.weight");
+-    im->hob = saan_tf(w, "decoder.hout.bias");
+-    im->emb = saan_tf(w, "acoustic.emb.weight");
+-    im->pos = saan_tf(w, "acoustic.pos.weight");
+-    if (!SAAN_W_OK(im->ow) || !SAAN_W_OK(im->iw) || !SAAN_W_OK(im->hdw)
+-        || !SAAN_W_OK(im->how) || !im->emb || !im->pos) return SAAN_ERR_MISSING;
++    im->ow = saan_w(w,"acoustic.out.weight");
++    im->emb = saan_tf(w,"acoustic.emb.weight");
++    im->pos = saan_tf(w,"acoustic.pos.weight");
++    if(!SAAN_W_OK(im->ow)||!im->emb||!im->pos) return SAAN_ERR_MISSING;
+     return SAAN_OK;
+ }
+
+@@ -642,10 +633,9 @@
+     SAAN_TRY(saan_dwconv1d_wr(im->w_full, pb, dw, DEC_W, 7, W,
+                               p->pad, p->pad + CH, st->a));
+     for (size_t k = 0; k < (size_t)DEC_W * CH; ++k) im->w_full[k] += im->w_g[k];
+-    const int width = saan_decoder_width(st->w, i);
+-    SAAN_TRY(saan_conv1d_w(im->w_e, im->w_full, p1w, p1b, DEC_W, width, 1, CH, st->a));
+-    saan_gelu(im->w_e, (size_t)width * CH);
+-    SAAN_TRY(saan_conv1d_w(h_out, im->w_e, p2w, p2b, width, DEC_W, 1, CH, st->a));
++    SAAN_TRY(saan_conv1d_w(im->w_e, im->w_full, p1w, p1b, DEC_W, E, 1, CH, st->a));
++    saan_gelu(im->w_e, (size_t)E * CH);
++    SAAN_TRY(saan_conv1d_w(h_out, im->w_e, p2w, p2b, E, DEC_W, 1, CH, st->a));
+     for (int c = 0; c < DEC_W; ++c)
+         for (int m = 0; m < CH; ++m)
+             h_out[(size_t)c * CH + m] =
+@@ -973,6 +963,83 @@
+ }
+
+ /* パイプラインを CH フレーム進める。出力は `pcm`（CH * HOP サンプル） */
++#include "fft.h"
++#include <stdio.h>
++typedef struct {const int8_t *w; const float *scale,*bias;} Layer;
++typedef struct {float f,v,a[48],b[64];} Control;
++typedef struct {
++ Layer layer[4];
++ int width,ready,done,mixed;
++ uint32_t seed,phase,offset[48];
++ float features[16][40],in[200],tmp[2][116];
++ Control ctrl[8];
++} HN;
++typedef char hn_fits[sizeof(HN)<=1539*HEAD_COLS*sizeof(float)?1:-1];
++
++static float limit01(float x){ return fminf(1.f,fmaxf(0.f,x)); }
++static int hn_start(HN *d,const saan_weights *w){
++ memset(d,0,sizeof *d);
++ d->seed=123;
++ for(int i=0;i<48;i++)d->offset[i]=(uint32_t)(-(int64_t)i*(i+1)*4294967296LL/36);
++ for(int i=0;i<4;i++){
++    char name[32];uint32_t dims[4],ty;uint64_t nb;
++    Layer *l=d->layer+i;
++    snprintf(name,sizeof name,"hn.%d.weight",2*i);
++    l->w=saan_tensor(w,name,&ty,dims,&nb);
++    if(!i)d->width=dims[0];
++    int rows=i==3?115:d->width, cols=i?d->width:200;
++    if(!l->w||ty!=1||(d->width!=48&&d->width!=112)||dims[0]!=rows||dims[1]!=cols||nb!=rows*cols)return 0;
++    snprintf(name,sizeof name,"hn.%d.weight.scale",2*i);
++    l->scale=saan_tensor(w,name,NULL,NULL,&nb);
++    if(!l->scale||nb!=rows*4)return 0;
++    snprintf(name,sizeof name,"hn.%d.bias",2*i);
++    l->bias=saan_tensor(w,name,NULL,NULL,&nb);
++    if(!l->bias||nb!=rows*4)return 0;
++ }
++ return 1;
++}
++static void predict_ctrl(HN*d,int t,int n){
++ for(int j=0;j<5;j++){
++    int u=t+j-2;
++    if(u<0||u>=n)memset(d->in+j*40,0,160);
++    else memcpy(d->in+j*40,d->features[u&15],160);
++ }
++ float*x=d->in;
++ for(int i=0;i<4;i++){
++    Layer *l=d->layer+i;
++    int rows=i==3?115:d->width,cols=i?d->width:200;
++    float*y=d->tmp[i&1];
++    const int8_t*w=l->w;
++    for(int r=0;r<rows;r++,w+=cols){
++        float a=0,b=0,c=0,e=0;
++        for(int j=0;j<cols;j+=4){
++            a+=x[j]*w[j];b+=x[j+1]*w[j+1];c+=x[j+2]*w[j+2];e+=x[j+3]*w[j+3];
++        }
++        float val=(a+b+c+e)*l->scale[r]+l->bias[r];
++        y[r]=i==3?val:val/(1.f+expf(-val));
++    }
++    x=y;
++ }
++ Control*m=&d->ctrl[t&7];
++ m->f=fminf(510.f,fmaxf(110.f,245.f*expf(.25f*(x[0]+1.2f))));
++ m->v=1.f/(1.f+expf(-x[1]));
++ float level=fminf(.3f,fmaxf(0,expf(x[2]-4.f)-.00001f)), sum=1e-12f;
++ for(int j=0;j<112;j++){
++    float a=fminf(.4f,fmaxf(0,expf(x[j+3]-8.f)-.00001f));
++    if(j<48)m->a[j]=a*=limit01((11000.f-m->f*(j+1))*.001f);
++    else m->b[j-48]=a;
++    sum+=a*a;
++ }
++ float scale=level/sqrtf(sum);
++ for(int j=0;j<48;j++)m->a[j]*=scale;
++ for(int j=0;j<64;j++)m->b[j]*=scale;
++}
++static inline float hsine(const float*win,uint32_t p){
++ // Hann table shifted by one quarter cycle.
++ unsigned i=((p>>22)+256)&1023;
++ float u=(float)(p&4194303)*(1.f/4194304.f);
++ return 2.f*(win[i]+u*(win[(i+1)&1023]-win[i]))-1.f;
++}
+ static saan_status step_chunk_body(saan_stream *st) {
+     struct saan_stream_impl *im = (struct saan_stream_impl *)st->impl;
+     const saan_wref ow = im->ow, hdw = im->hdw, how = im->how;   /* init で解決済み（S1） */
+@@ -999,175 +1066,74 @@
+     float *c_cur = b;
+     SAAN_TRY(saan_conv1d_w(c_cur, a, ow, NULL, AC_W, CD, 1, CH, st->a));
+
+-    if (st->dbg_c) {          /* デバッグ: c を絶対時刻で控える */
+-        for (int m = 0; m < CH; ++m) {
+-            const int32_t tt = t + m;   /* t は ac 5 段を通った後の出力時刻 */
+-            if (tt < 0 || tt >= st->dbg_cap) continue;
+-            for (int ch = 0; ch < CD; ++ch)
+-                st->dbg_c[(size_t)ch * st->dbg_cap + tt] = c_cur[(size_t)ch * CH + m];
+-        }
+-    }
+-
+-    /* c をリングに 1 回だけ押し込む（T4。旧: dinp と 5 段がそれぞれ cdel に push）。
+-     * t はこの時点で c_cur の先頭の絶対時刻 */
+-    cring_push(im, c_cur, t);
+-
+-    float *h = im->w_full;      /* [DEC_W][CH] として使い回す */
+-    t -= im->dinp.pad;
+-    saan_status s = dec_inp_step(st, c_cur, h, t);
+-    if (s != SAAN_OK) return s;
+-
+-    /* 段ごとに h を進める。**c は毎段とも元の入力**（参照実装どおり）で、各段が自分の出力時刻の
+-     * 位置をリングから読む。
+-     * ⚠️ h は **in-place**（h_in == h_out == w_full。T4 = MEM-2 (c)）。以前は static h_tmp / c_tmp
+-     *    （3,712 B .bss）に出して memcpy で戻していた。in-place が安全な根拠（dec_step_body の順序）:
+-     *    先頭の pipe_push が h_in を窓に写した後、h_in は読まれない（dw も残差も p->buf を読む）。
+-     *    w_full は dw の出力 + g として使われ、pw1 が読み終わった時点で死ぬ。pw2 が h_out（= w_full）
+-     *    を書くのはその後で、pw2 の入力は w_e。残差は p->buf と h_out だけを読む。 */
+-    for (int i = 0; i < 5; ++i) {
+-        t -= im->dblk[i].pad;
+-        s = dec_step(st, i, h, h, t);
+-        if (s != SAAN_OK) return s;
+-    }
+-
+-    SAAN_PROF_BEGIN(SAAN_PROF_HEAD);
+-    SAAN_TRY(saan_conv1d_w(im->hr, h, hdw, hdb, DEC_W, SAAN_DEC_HEAD, 1, CH, st->a));
+-    saan_gelu(im->hr, (size_t)SAAN_DEC_HEAD * CH);
+-
+-    /* ⚠️ **既定では hout を CH フレームまとめて計算する。** 1 フレームずつにすると
+-     * `o1539` が 49,248 B → 6,160 B に減る（`-DSAAN_MEM_HEAD_PF=1`）。
+-     * ⚠️ **ここに「全体が 35% 遅くなる（0.023 → 0.031 × RT）」と書いてあったが、
+-     *    それは fp32 時代の**ホスト**の値だった**（[C-055](../docs/decisions.md#c-055):
+-     *    ホストの時間は実機の内訳を予測しない）。**実機（CoreS3 / W8A8+PIE）で
+-     *    測り直した値は M-139 §6 にある（粒度 4 で xRT 0.483 / 粒度 1 で 0.700）。** */
+-    SAAN_PROF_END(SAAN_PROF_HEAD);
+-
+-    /* HEAD_COLS 列ずつ hout を計算して iSTFT に流す。**既定は HEAD_COLS == CH = 1 群**で、
+-     * そのとき `saan_conv1d_wr(..., 0, CH, ...)` は `saan_conv1d_w(..., CH, ...)` の
+-     * 定義そのもの（saanotts_internal.h）なので、既定の経路は 1 命令も変わらない。 */
+-    const float *mag = im->o1539;
+-    const float *cosv = im->o1539 + (size_t)513 * HEAD_COLS;
+-    const float *sinv = im->o1539 + (size_t)1026 * HEAD_COLS;
+-    for (int g0 = 0; g0 < CH; g0 += HEAD_COLS) {
+-    /* 群のフレームが全部「発話の外」なら hout を計算しない。出力は捨てられるので
+-     * 値は変わらない（下の m のループが同じ条件で continue する）。
+-     * ⚠️ HEAD_COLS == CH（既定）では 1 群しか無いので、効くのはプリロール中の
+-     *    t < 0 の step だけ。粒度を下げると効く群が増える。 */
+-    if (t + g0 + HEAD_COLS - 1 < 0 || t + g0 >= st->n_frames) continue;
+-    SAAN_PROF_BEGIN(SAAN_PROF_HEAD);
+-    SAAN_TRY(saan_conv1d_wr(im->o1539, im->hr, how, hob, SAAN_DEC_HEAD, 1539, 1,
+-                            CH, g0, g0 + HEAD_COLS, st->a));
+-    SAAN_PROF_END(SAAN_PROF_HEAD);
+-    for (int m = g0; m < g0 + HEAD_COLS; ++m) {
+-        const int32_t tt = t + m;          /* decoder 最終段の出力の絶対時刻 */
+-        if (tt < 0 || tt >= st->n_frames) continue;   /* 発話に存在しない */
+-        istft_push(im, mag, cosv, sinv, m - g0, HEAD_COLS, tt);
+-        while (istft_ready(im, st->n_frames)) {
+-            if (im->skip_hops > 0) {          /* 一括版が捨てる先頭 N/2 に相当 */
+-                istft_pop(im, im->obuf + (size_t)im->ofill * SAAN_HOP);
+-                --im->skip_hops;
+-                continue;                     /* ofill は増やさない = 捨てる */
+-            }
+-            /* ⚠️ obuf の深さは SAAN_OBUF_HOPS で閉じている（導出は saanotts_stream.h）。
+-             *    超えるなら隣のバッファを黙って壊すので、書く前に止める */
+-            if (im->ofill >= SAAN_OBUF_HOPS) return SAAN_ERR_ARENA;
+-            istft_pop(im, im->obuf + (size_t)im->ofill * SAAN_HOP);
+-            ++im->ofill;
+-        }
+-    }
+-    }   /* HEAD_COLS 群 */
++    HN *d=(HN*)im->o1539;
++    for(int j=0;j<CH;j++){
++        int index=t+j;
++        if(index<0||index>=st->n_frames)continue;
++        for(int k=0;k<CD;k++) d->features[index&15][k]=c_cur[k*CH+j];
++        d->ready=index+1;
++    }
+     return SAAN_OK;
+ }
+-
+-static saan_status step_chunk(saan_stream *st) {
+-    SAAN_PROF_BEGIN(SAAN_PROF_STEP);
+-    const saan_status s = step_chunk_body(st);
+-    SAAN_PROF_END(SAAN_PROF_STEP);
+-    return s;
+-}
+-
+-/* 前回 `saan_stream_pull_ptr` が返した分を obuf から退ける（MEM-8）。
+- * ⚠️ **コピー版と同じ場所で同じことをする。** 2 回書かない。 */
+-static void obuf_retire(saan_stream *st, struct saan_stream_impl *im) {
+-    const int32_t n = im->opend;
+-    if (n <= 0) return;
+-    if (im->ofill > n)
+-        memmove(im->obuf, im->obuf + (size_t)n * SAAN_HOP,
+-                sizeof(float) * (size_t)(im->ofill - n) * SAAN_HOP);
+-    im->ofill -= n;
+-    st->emitted += n;
+-    im->opend = 0;
+-}
+-
+-/* MEM-8: **obuf の中を指して返す。** 呼び出し側の CH×HOP の float バッファ
+- * （ESP32 の雛形では `g_chunk` = 8,192 B）が丸ごと要らなくなる。
+- *
+- * ⚠️ **返ったポインタは次に `pull` / `pull_ptr` / `free` を呼ぶまでだけ有効。**
+- *    端末側の消費者は 2 つとも即座に int16 へ変換してコピーするので問題ない
+- *    （`saan_audio_write_f32` / `saan_audio_preroll_push`）。**保持する呼び出し側は
+- *    コピー版 `saan_stream_pull` を使うこと。**
+- * ⚠️ **`st->emitted` は「返した分」を含まない** — 次の呼び出しの先頭で進む。
+- *    発話の最後は n=0 が返る呼び出しで退けるので、ループを抜けた後の値は正しい。 */
+-saan_status saan_stream_pull_ptr(saan_stream *st, const float **pcm, int32_t *n_out) {
+-    struct saan_stream_impl *im = (struct saan_stream_impl *)st->impl;
+-    *n_out = 0;
+-    *pcm = NULL;
+-    obuf_retire(st, im);                                  /* 前回返した分をここで退ける */
+-    if (st->emitted >= st->n_frames) return SAAN_OK;      /* 発話の終わり */
+-
+-    /* CH フレームぶん溜まるまでパイプラインを進める。
+-     * warmup（遅延 38 フレーム）の間は obuf に何も溜まらない。
+-     * ⚠️ **まだ出していないフレームが残っている間だけ step する**（T1）。
+-     *    iSTFT は `istft_ready` で n_frames hop ちょうどで止まるので、
+-     *    `emitted + ofill == n_frames` になったら obuf に全フレームが出そろっている。
+-     *    そこで ofill < CH でも回し続けると、末尾の pull だけ出力に 1 sample も
+-     *    寄与しない step_chunk が 3 回走る（106 frames の 1 文で 21 → 18 step。
+-     *    出力サンプル列は不変 = stream G2 が bit 一致で示す）。
+-     *    ⚠️ 陽性対照は `- 1` では**落ちない**（実測）。pull の境目では常に
+-     *    `emitted + ofill = 8m + 2`、`fpush = 8m + 4` で、fpush が n_frames に届く step が
+-     *    残りを**全部一度に**吐く（istft_ready）ため、境目に残る r = n_frames − (8m + 2) が
+-     *    3..10 フレームの範囲でしか壊れない。demo_ids.h の prefix 1..53（n_frames mod 8 の
+-     *    8 残差すべて + T=2 / T=5 の短い発話）を一括版と memcmp した実測（fp32 / W8A8）:
+-     *      `- 1`  0/53 落ちない
+-     *      `- 3`  5/53: n_frames ≡ 5 (mod 8) の 4/4 **と** T=2（ループが一度も回らず出力 0）
+-     *      `- 8`  40/53: demo（106 ≡ 2）は 98 で切れるが **≡ 3, 4 (mod 8) は素通り**（r が 9〜10）
+-     *      `- 10` 53/53（= `- (CH+2)`。全残差で落ちる唯一の値）
+-     *    「1 フレーム早く」は検出できず `- 8` も 2 残差を見逃すので、条件を触るなら `- (CH+2)` で
+-     *    確かめること（`make stream` の多文 G2 は ≡ 3, 4 の文を含む = T2a）。 */
+-    while (im->ofill < CH && st->emitted + im->ofill < st->n_frames) {
+-        saan_status s = step_chunk(st);
+-        if (s != SAAN_OK) return s;
+-        /* ⚠️ `used` ではなく `peak` を見る。W8A8 の activation 作業領域は
+-         * conv の中で確保して**すぐ返す**ので、`used` では捕まらない */
+-        if (st->a->peak > st->peak_used) st->peak_used = st->a->peak;
+-        if (im->ofill > st->ofill_max) st->ofill_max = im->ofill;
+-        /* 入力を出し切ってなお足りないなら打ち切る（無限ループ防止）。
+-         * ⚠️ **真に必要な余剰は遅延 SAAN_LATENCY + iSTFT の 2 フレームだけ。**
+-         * 以前は `+ 4*CH + 16` の安全マージンを積んでいたが、それは
+-         * **48 フレーム（5 チャンク）ぶん出力に寄与しない純粋な無駄**で、
+-         * 外しても PCM は bit 一致する（short で −18.6%、D-3b の照合）。
+-         * チャンク境界で切り上がるぶんだけ余裕を持たせる */
+-        if (st->pushed > st->n_frames + SAAN_LATENCY + 2 + 2 * CH) break;
+-    }
+-
+-    int32_t n = im->ofill < CH ? im->ofill : CH;
+-    if (st->emitted + n > st->n_frames) n = st->n_frames - st->emitted;
+-    *pcm = im->obuf;
+-    *n_out = n;
+-    im->opend = n;          /* 退けるのは次の呼び出し（呼び出し側が読み終わってから） */
+-    return SAAN_OK;
+-}
+-
+-/* コピー版。**中身は pull_ptr に 1 本化してある**（同じ計算の 2 つ目の実装を持たない
+- * = [C-103](../docs/decisions.md#c-103)）。保持したい呼び出し側・ホストのゲート・
+- * wasm・Arduino はこちらを使う。 */
+-saan_status saan_stream_pull(saan_stream *st, float *pcm, int32_t *n_out) {
+-    const float *p = NULL;
+-    SAAN_TRY(saan_stream_pull_ptr(st, &p, n_out));
+-    if (*n_out > 0) {
+-        memcpy(pcm, p, sizeof(float) * (size_t)*n_out * SAAN_HOP);
+-        /* コピー版は「読み終わった」ので即座に退ける（ポインタを外に出さない） */
+-        obuf_retire(st, (struct saan_stream_impl *)st->impl);
+-    }
+-    return SAAN_OK;
+-}
++static void mix_noise(struct saan_stream_impl*im,HN*d,int t,int n){
++ Control*m=d->ctrl+(t&7);
++ float prev=t?d->ctrl[(t-1)&7].v:0, next=t+1<n?d->ctrl[(t+1)&7].v:0;
++ float gate=limit01(1.75f*fmaxf(m->v,(m->v+prev+next)/3.f));
++ for(int i=0;i<64;i++){
++    float b=m->b[i],hz=(i+.5f)*(22050.f/128);
++    if(hz<1650){
++        float pos=hz/m->f;
++        int k=(int)(pos+.5f);if(k<1)k=1;
++        float h=m->a[k-1]*m->a[k-1];
++        float rel=limit01(h/(h+b*b+1e-12f)/.55f);
++        float cut=gate*sqrtf(rel)*limit01(1.7f-2.f*fabsf(pos-k))*.995f*limit01((1650.f-hz)/650.f);
++        b*=sqrtf(1.f-cut);
++    }
++    // Lift consonant noise, preserving voiced harmonics and the low-band gate.
++    float band=limit01((hz-1500.f)/1300.f)*limit01((8800.f-hz)/2400.f);
++    b*=256.f*(1.f+.62f*band*(1.f-.85f*gate));
++    for(int j=8*i;j<8*i+8;j++){
++       uint32_t s=d->seed;s^=s<<13;s^=s>>17;s^=s<<5;d->seed=s;
++       im->re[j]=b*hsine(im->win,s+0x40000000u);
++       im->im[j]=b*hsine(im->win,s);
++    }
++ }
++ im->re[512]=im->im[512]=0;
++ saan_irfft_1024(im->re,im->im,im->frm);
++ for(int j=t<2?512-256*t:0;j<1024;j++)im->ola[(256*t+j)&1023]+=im->frm[j]*im->win[j]*.81649658f;
++}
++saan_status saan_stream_pull_ptr(saan_stream*st,const float**pcm,int32_t*got){
++ struct saan_stream_impl*im=st->impl;
++ HN*d=(HN*)im->o1539;
++ int n=st->n_frames,t=st->emitted;
++ *got=0;
++ if(t>=n)return SAAN_OK;
++ if(!t&&!hn_start(d,st->w))return SAAN_ERR_SHAPE;
++ while(d->done<n&&d->done<=t+3){
++    while(d->ready<n&&d->ready<=d->done+2){
++       SAAN_TRY(step_chunk_body(st));
++    }
++    predict_ctrl(d,d->done,n);
++    d->done++;
++ }
++ while(d->mixed<n&&d->mixed<=t+2){
++    mix_noise(im,d,d->mixed,n);d->mixed++;
++ }
++ Control*m=&d->ctrl[t&7],*q=t+1<n?&d->ctrl[(t+1)&7]:m;
++ uint32_t phase=d->phase;
++ for(int j=0;j<256;j++){
++    float u=j*(1.f/256.f);
++    phase+=(uint32_t)((m->f+u*(q->f-m->f))*(4294967296.f/22050.f));
++    float s=0;
++    for(int k=0;k<48;k++){
++       float amp=m->a[k]+u*(q->a[k]-m->a[k]);
++       if(amp>0)s+=amp*hsine(im->win,phase*(k+1)+d->offset[k]);
++    }
++    int idx=((t+2)*256+j)&1023;
++    im->obuf[j]=s*1.41421356f+im->ola[idx];
++    im->ola[idx]=0;
++ }
++ d->phase=phase;st->emitted++;
++ *got=1;*pcm=im->obuf;
++ return SAAN_OK;
++}

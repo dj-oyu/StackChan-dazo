@@ -33,7 +33,7 @@ typedef void (*net_state_fn)(char *json, size_t n);  // ページに見せる様
 void net_web_start(net_post_fn post, net_state_fn state);
 // Tailscale: インターネットに出られるようになるたびに主のタスクから呼ぶ（初めは参加、2 回目からは口を開き直す）
 void net_tailnet_start();
-bool net_tailnet_up();   // いま tailnet につながっているか
+bool net_tailnet_tick();   // 主ループから呼び、CPU1 を譲る必要があれば優先度を調整する。戻り値は接続状態
 // Telegram に写真つきで知らせる（別タスクで送る。失敗はログに出すだけ）
 void net_tg_start();   // 写真を送るタスクを作る（1 回だけ）
 void net_tg_send_photo(const char *caption);   // caption は消えない文字列にする（あとで送る）

@@ -1,13 +1,15 @@
 // Realtime の声の会話（OpenAI Realtime API。実機だけ）。WebSocket（TLS）で api.openai.com につなぎ、
 // 音は G.711 μ-law・8 kHz で行き来する（形の変換は voice/rt.cpp）。仕様の Talk の間だけ動く（mode.cpp が voice_realtime で切り替える）。
 //   聞く: マイク（16 kHz）→ 8 kHz → μ-law → 100 ms ごとに input_audio_buffer.append。話し終わりはサーバーが決めて返事を作る。
-//         半二重（仕様には書かない。ここだけの決まり）: 返事の途中と鳴らし終えた直後は送らない。AEC では割り込みの声まで消えた（tools/echo_probe.py --rec）
+//         半二重。応答中は録音を止め、最後の書き込みが終わってから 400 ms 待つ。
 //   喋る: 届いた音を PSRAM の輪にためて鳴らす。返事の途中に顔をタッチされたら黙る（voice_rt_barge）
 // 鍵は NVS "sc" の oai_key（agent/provision.ps1 で書く）。ログにも画面にも出さない
 #include <fcntl.h>
 #include <math.h>
 #include <string.h>
 #include "devices/devices.h"
+#include "devices/audio_memory.h"
+#include <new>
 #include "esp_crt_bundle.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -42,11 +44,11 @@ static volatile bool s_want, s_running, s_barge;
 static volatile float s_level;
 // 確保は最初の 1 回だけ（PSRAM）。会話のたびに使い回す
 static uint8_t *s_rx, *s_tx, *s_g711;
-static int16_t *s_ring;
+static_assert(kRing * sizeof(int16_t) <= sizeof audio_memory.output.pcm);
 static size_t s_rx_n;
 static char s_key[256];                         // 鍵。voice_realtime(true) が呼んだタスクで NVS から読み（rt のスタックは PSRAM なので flash を読めない）、要求を作ったら消す
 // 返事の音の輪。書くのは rt のタスク、鳴らすのは再生のタスク（DMA を切らさないよう、送受信とは別に回す。切れるとプツプツ鳴り、エコーの参照もずれる）
-static volatile uint32_t s_head, s_tail, s_cut;  // 書いたところ / 鳴らしたところ / ここまで捨てる（rt が返事を取り消したとき）
+static std::atomic<uint32_t> s_head, s_tail, s_cut;  // 書いたところ / 鳴らしたところ / ここまで捨てる（rt が返事を取り消したとき）
 static TaskHandle_t s_player;
 
 static void post(VoiceRt e) {
@@ -143,7 +145,7 @@ static void add_audio(const RtMsg &m) {
     if (n < 0) { ESP_LOGW(TAG, "音を読めない（%u 字）", (unsigned)m.n); return; }
     if (s_head - s_tail + (uint32_t)n > kRing) { ESP_LOGW(TAG, "返事の音が輪に入りきらない"); n = (int)(kRing - (s_head - s_tail)); }
     uint32_t h = s_head;
-    for (int i = 0; i < n; i++) s_ring[h++ % kRing] = rt_unulaw(s_g711[i]);
+    for (int i = 0; i < n; i++) audio_memory.output.pcm[h++ % kRing] = rt_unulaw(s_g711[i]);
     s_head = h;   // 書き終えてから見せる（再生のタスクが読む）
 }
 
@@ -158,27 +160,36 @@ struct Talk {
     int64_t hushed;  // 返事をやめた（鳴らし終えた・タッチで止めた）時刻
 };
 
-static void listen(Talk &t, bool on) {
-    if (t.mic == on) return;
+static bool listen(Talk &t, bool on) {
+    if (t.mic == on) return true;
+    if (on) new (&audio_memory.input) AudioMemory::Input;
+    if (!devices_mic(on)) return false;
     t.mic = on;
-    if (!devices_mic(on)) ESP_LOGE(TAG, "マイクを%s", on ? "つけられない" : "止めても作業領域が返らない");
     if (on) t.heard = esp_timer_get_time();
+    return true;
+}
+
+static void discard() {
+    s_cut = s_head.load();
+    while (s_tail != s_head) vTaskDelay(1);
 }
 
 static bool on_message(esp_tls_t *tls, Talk &t, char *json, size_t n) {
     RtMsg m;
     switch (rt_read(json, n, &m)) {
     case RT_M_SESSION:
-        if (!t.ready) { t.ready = true; post(VRT_CONNECTED); listen(t, true); }
+        if (!t.ready) { t.ready = true; post(VRT_CONNECTED); }
         break;
     case RT_M_SPEECH:   // 話し始めた。返事の途中なら、サーバーが返事を取り消すので、鳴らすのをやめる
         t.heard = esp_timer_get_time();
         ESP_LOGI(TAG, "話し始めた（サーバーの判定）%s", t.replying ? "。返事をやめる" : "");
-        if (t.replying) { t.replying = false, t.hushed = t.heard; s_cut = s_head; post(VRT_BARGED); }
+        if (t.replying) { t.replying = false, discard(); t.hushed = esp_timer_get_time(); post(VRT_BARGED); }
         break;
     case RT_M_RESPONSE:
+        if (!listen(t, false)) return false;
+        discard();
+        new (&audio_memory.output) AudioMemory::Output;
         t.replying = true, t.done = false;
-        s_cut = s_head;
         post(VRT_RESPONDING);
         break;
     case RT_M_AUDIO: if (t.replying) add_audio(m); break;
@@ -222,12 +233,11 @@ static bool pump(esp_tls_t *tls, Talk &t) {
     return true;
 }
 
-// 聞いている間: 20 ms 分を読んで 8 kHz の μ-law にし、100 ms たまったら送る。send でなければ読み捨てる（半二重。たまった古い音を後で送らない）
-static bool send_mic(esp_tls_t *tls, RtDown &down, size_t &have, bool send) {
+// 聞いている間: 20 ms 分を読んで 8 kHz の μ-law にし、100 ms たまったら送る
+static bool send_mic(esp_tls_t *tls, RtDown &down, size_t &have) {
     EXT_RAM_BSS_ATTR static int16_t pcm[kFrame], half[kFrame / 2];
     EXT_RAM_BSS_ATTR static uint8_t out[kSend + kFrame / 2];
     int n = devices_mic_read(pcm, kFrame) & ~1;
-    if (!send) { have = 0; return true; }
     int m = rt_down(down, pcm, n, half);
     for (int i = 0; i < m; i++) out[have++] = rt_ulaw(half[i]);
     if (have < kSend) return true;
@@ -246,9 +256,9 @@ static void player(void *) {
         if (have == 0) { s_level = 0; vTaskDelay(pdMS_TO_TICKS(10)); continue; }
         int n = have < (uint32_t)kPlay ? (int)have : kPlay;
         float sq = 0;
-        for (int i = 0; i < n; i++) chunk[i] = (int16_t)(s_ring[(tail + i) % kRing] / 2), sq += (float)chunk[i] * chunk[i];
+        for (int i = 0; i < n; i++) chunk[i] = (int16_t)(audio_memory.output.pcm[(tail + i) % kRing] / 2), sq += (float)chunk[i] * chunk[i];
+        devices_play(8000, chunk, n);   // 半分の大きさで（振幅 4000 を超えるとスピーカーが線形でなくなる）
         s_tail = tail + n;
-        devices_play(8000, chunk, n);   // 半分の大きさで（振幅 4000 を超えるとスピーカーが線形でなくなる。tools/echo_probe.py）
         float lv = sqrtf(sq / n) / 32768.0f * 10.0f;   // 半分で鳴らす分を戻す
         s_level = lv > 1 ? 1 : lv;
     }
@@ -273,16 +283,19 @@ static VoiceRt talk() {
         if (s_barge) {   // タッチで黙らせた: 返事を取り消す（声で割り込んだときは、もう返事をしていない）
             s_barge = false;
             if (t.replying) ok = send_text(tls, rt_cancel((char *)s_tx + 14, kTx - 14));
-            t.replying = false, t.hushed = now;
-            s_cut = s_head;
+            discard();
+            t.replying = false, t.hushed = now = esp_timer_get_time();
         }
         if (t.replying && t.done && s_head == s_tail) t.replying = false, t.heard = t.hushed = now, post(VRT_DONE);   // 鳴らし終えた。黙っている時間は、ここから数える
-        if (t.mic) ok = ok && send_mic(tls, down, have, rt_sends_mic(t.replying, now - t.hushed));   // 半二重。割り込みは顔のタッチ
+        if (rt_mic_allowed(t.ready, t.replying, s_head == s_tail, now - t.hushed)) {
+            if (!t.mic) { rt_down_reset(down); have = 0; }
+            ok = ok && listen(t, true) && send_mic(tls, down, have);
+        }
         else vTaskDelay(pdMS_TO_TICKS(10));
         if (t.mic && !t.replying && !t.quiet && now - t.heard > kQuietUs) { t.quiet = true; post(VRT_QUIET); }
     }
     listen(t, false);
-    s_cut = s_head;   // 鳴らし残しを捨てる（再生のタスクは次の会話まで待つ）
+    discard();
     esp_tls_conn_destroy(tls);
     if (!s_want) return VRT_NONE;
     return t.ready ? VRT_DROPPED : VRT_FAILED;
@@ -292,7 +305,11 @@ static void task(void *) {
     for (;;) {
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
         if (s_want) {
-            VoiceRt end = talk();
+            VoiceRt end = VRT_FAILED;
+            if (audio_gate.take()) {
+                end = talk();
+                audio_gate.release();
+            }
             if (end != VRT_NONE) post(end);
         }
         s_running = false;
@@ -306,8 +323,7 @@ void voice_realtime(bool on) {
         s_rx = (uint8_t *)heap_caps_aligned_alloc(16, kRx + 16, MALLOC_CAP_SPIRAM);   // jscan は 16 バイトの切り上げまで読む
         s_tx = (uint8_t *)heap_caps_malloc(kTx, MALLOC_CAP_SPIRAM);
         s_g711 = (uint8_t *)heap_caps_malloc(kRx / 2, MALLOC_CAP_SPIRAM);
-        s_ring = (int16_t *)heap_caps_malloc(kRing * sizeof(int16_t), MALLOC_CAP_SPIRAM);
-        if (!s_events || !s_rx || !s_tx || !s_g711 || !s_ring ||
+        if (!s_events || !s_rx || !s_tx || !s_g711 ||
             xTaskCreatePinnedToCoreWithCaps(player, "rt_play", 3072, nullptr, 6, &s_player, 0, MALLOC_CAP_SPIRAM) != pdPASS ||
             xTaskCreatePinnedToCoreWithCaps(task, "rt", 8192, nullptr, 6, &s_task, 0, MALLOC_CAP_SPIRAM) != pdPASS) {
             ESP_LOGE(TAG, "Realtime の作業領域がない");

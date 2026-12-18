@@ -18,7 +18,7 @@ QEMU（ESP32-S3）と実機（M5Stack CoreS3 + StackChan の胴体、ESP-Mosaico
 | `main/dict.cpp` | かな漢字変換の辞書を引く（PC で試せる）。下の「かな漢字変換」 |
 | `main/apps/text.cpp` | 帯に矩形と文字を描く。字は区画 `font` の TrueType を mu（`components/mu_ttf`）で描く |
 | `components/face3d/` | 3D の顔の描画。形を作る道具と PC での確かめ方は [tools/face3d](../tools/face3d/README.md) |
-| `main/devices/` | ハードの入口。実機は `cores3.cpp`（電源・液晶・タッチ・カメラ・首のサーボ）、ESP-Mosaico は `mosaico.cpp`（と USB の `mosaico_usb.c`）、QEMU は `qemu.cpp`。ほかに、マイクと AEC の `mic.cpp`、25 kHz → 16 kHz の `pcm.cpp`、内蔵 RAM の作業領域の `arena.cpp` |
+| `main/devices/` | ハードの入口。実機は `cores3.cpp`（電源・液晶・タッチ・カメラ・首のサーボ）、ESP-Mosaico は `mosaico.cpp`（と USB の `mosaico_usb.c`）、QEMU は `qemu.cpp`。ほかに、CoreS3 のマイク用 `mic.cpp`、両機共通の `audio_memory.h`、25 kHz → 16 kHz の `pcm.cpp`、内蔵 RAM の作業領域の `arena.cpp` |
 | `main/net/` | 実機の通信。Wi-Fi と設定（`net.cpp`）、ブラウザのページと映像（`web.cpp`）、Telegram の写真（`tg.cpp`）、Tailscale（`tailnet.cpp`） |
 | `main/brain/` | エージェント。`brain.cpp` が今の状態を見て通信とツールを進める。Claude とやりとりする JSON を作って読むのは `components/zclaw/zc_json.c`（PC で試せる） |
 | `components/zclaw/` | zclaw（`agent/zclaw/`。下の「実機で動かす」で取る）の通信・Telegram・回数制限を使う口と、会話の組み立て（`zc_json.c`）。記憶と定期実行の道具もビルドに入っているが、まだ呼ばない（[docs/zclaw-boundary.md](../docs/zclaw-boundary.md) の段 2） |
@@ -166,7 +166,7 @@ pwsh -File firmware/agent/flash_mosaico.ps1
 - 板は Kconfig の `SC_BOARD_MOSAICO` で、ESP32-S31 なら自動で選ばれます（`sdkconfig.defaults.mosaico`）
 - 顔は液晶の大きさ（480×480、1.6 倍）で描き、手も出します。手のしぐさは動きごとに決めます（`robot/motion.cpp` の `kClips`。考える → あご、喜ぶ → 頬、怒る → 構えて突く など）。CoreS3 の 240 行では手が切れるので、出しません
 - 2D の画面（設定・キーボード・ログ・吹き出し）は 320×240 の座標のまま、1.5 倍に広げて描きます（`apps/text.h` の `band_at`）。上下に 60 行ずつ余ります。タッチは 320×240 の座標に直してから渡します
-- まだないもの: Realtime の会話とウェイクワード（esp-sr が ESP32-S31 に対応していない）、カメラ、首のサーボ（`devices/mosaico.cpp` は空の実装）。読み上げ・文字起こし（VChat）と、マイク・スピーカー（ES8311）はある
+- まだないもの: Realtime の会話とウェイクワード、カメラ、首のサーボ（`devices/mosaico.cpp` は空の実装）。読み上げ・文字起こし（VChat）と、マイク・スピーカー（ES8311）はある
 - 設定は `provision.ps1` で入れられるはずです（ポートは CDC の COM。まだ試していない）。CDC は esptool の DTR/RTS の並びでダウンロードモードに入るので、ほかの道具でポートを開くときは DTR/RTS を交互に切り替えないでください
 
 ## かな漢字変換（SKK）
@@ -326,3 +326,27 @@ PC では両方の重みを用意し、次の追加テストを実行できま�
     s=firmware/agent/sanotts/csrc
     gcc -O2 -DSAAN_INT8_ACT=1 -I"$s" firmware/test/host/tts_model_test.c "$s"/{saanotts,saanotts_stream,saanotts_int8,fft}.c -lm -o check_model
     ./check_model firmware/agent/voice_data/dl/saanotts-jp-v4-int8.bin ./N80W.bin
+
+### 録音と再生の切り替え
+
+CoreS3 と ESP-Mosaico は、PSRAM の 1 MiB を読み上げ・録音・文字起こしで交互に使う。マイクの読み取りタスクが最後の書き込みを終え、文字起こしの送信が済むまで次の用途へ渡さない。カメラと合成が借りる内蔵 RAM の作業領域とは別。
+
+CoreS3 の Realtime もこの領域を使う。応答中はマイクを停止する。割り込みは顔のタッチで行い、停止時も最後の音声書き込みから 400 ms 待ってマイクを起動する。起動時の雑音を除くため ES7210 の最初の 200 ms は捨てる。
+
+### Tailscale の起動用キャッシュ
+
+CoreS3 と ESP-Mosaico は実行中のピア上限を 16 台に保ち、再起動用に先着 4 台（最大 372 バイト）だけを NVS に保存する。満杯の間は登録済みの端末が削除されるまで入れ替えない。接続先 IP とポートは RAM だけで管理する。旧形式で 4 台を超える一覧は読み飛ばし、制御サーバーから受け取った一覧で作り直す。端末自身の認証情報は別に管理する。
+
+### ESP-Mosaico の CPU1 と音声再生
+
+CPU1 で合成が休んでも、接続処理が続くとアイドルタスクに順番が回らない。5 秒間休めないと CPU0 でタスクウォッチドッグの診断が走り、I2S の完了通知が遅れる。主ループの `net_tailnet_tick()` は CPU1 のアイドルを 1.5 秒間観測できなかったときだけ `ml_wg_mgr` と `ml_coord` をアイドルと同じ優先度にする。アイドルの実行を確認した次の主ループで両方を起動時の優先度へ戻す。タスク名と、再接続で同じタスクを使うことに依存する。
+
+確認するときは Tailscale を有効にし、再起動後のピア接続と 30 秒以上の読み上げを重ねる。開始時刻をずらして繰り返し、TWDT の警告が出ず、接続処理も進むことを確かめる。DMA を計測する場合は通知間隔が約 5 ms で、完了位置とドライバーの位置にずれが生じないことを確認する。フラッシュ消去中の遅延は別途調べる。
+
+### HN112 のローカルビルド
+
+CoreS3 と ESP-Mosaico の両方で、子音を調整した HN112 を使える。重みはリポジトリに含めない。依存先の sanoTTS-jp を取得したあと、手元の HN112 を指定して次を実行する。
+
+    python firmware/agent/prepare_hn112.py /path/to/hn112.bin
+
+`patches/hn112.patch` からデコーダーを作り、重みとともに SHA256 を確認して `voice_data/hn112/` に置く。既存のビルドは CMake を再構成してから書き込む。HN112 を組み込むとアプリが重みを持ち、上記のモデル区画の切り替えは使わない。辞書などのデータは引き続き必要。フォルダのない新規チェックアウトでは従来のモデル区画を読む。
