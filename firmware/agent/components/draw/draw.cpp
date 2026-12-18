@@ -16,10 +16,9 @@
 #include "freertos/idf_additions.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
-#include "mbedtls/base64.h"
 
 static const char *TAG = "draw";
-static constexpr size_t kIrMax = IR_MAX_BUFFER_BYTES, kPktMax = kIrMax + sizeof(ir_packet_header_t), kB64Max = (kPktMax + 2) / 3 * 4 + 16;   // {"svg":"…"} と改行も入る
+static constexpr size_t kIrMax = IR_MAX_BUFFER_BYTES;
 static constexpr size_t kPicMax = 64 * 1024;
 static constexpr int64_t kLinkUs = 3000 * 1000, kResendUs = 2500 * 1000, kAskUs = 500 * 1000, kShotUs = 20 * 1000 * 1000;
 static constexpr int kTickMs = 33;
@@ -33,7 +32,8 @@ struct Store {
     Deck deck;                        // 最後のスライドか文書。IR は slides にある
     svg_anim_timeline_t motion;       // 今の絵の動き
     uint8_t ir[kIrMax], work_ir[kIrMax + sizeof(svg_anim_timeline_t)], slides[kIrMaxDeck], pkt[kPktMax];
-    char b64[kB64Max], text[kSvgMax], pic[kPicMax];
+    uint8_t frame[kFrameMax];
+    char text[kSvgMax], pic[kPicMax];
     DocWork doc;
     char again[kSayMax + 2 * kSlides], fresh[kSayMax];   // 話し直す文 / まだ話していないページの話す文
     svg_ttf_font_t font;
@@ -69,19 +69,20 @@ static int64_t s_asked;               // 最後に頼んだ時刻
 static bool fresh(int64_t at) { return at && esp_timer_get_time() - at < kLinkUs; }
 static bool linked() { return fresh(s_heard); }
 
-static void say_line(const char *line, size_t n) {   // 相手に 1 行送る。改行も line に入れる。1 回で渡すので、ほかのタスクの行と混ざらない
-    if (fresh(s_wire_heard)) uart_write_bytes(kWire, line, n);
-    else fwrite(line, 1, n, stdout);
+static void say(const uint8_t *frame, size_t n) {   // 相手に 1 つ送る（drawing.h の frame_pack の形）。1 回で渡すので、ほかのタスクのものと混ざらない
+    if (fresh(s_wire_heard)) uart_write_bytes(kWire, frame, n);
+    else fwrite(frame, 1, n, stdout), fputc('\n', stdout), fflush(stdout);   // 口は \n が来るまで溜めるので、後ろに足す（ないと、動きが 1 秒ほどまとまって届く）。\n の前に足される \r は中継が戻す
+}
+
+static void say_command(const char *text) {
+    uint8_t frame[96];
+    say(frame, frame_command(text, frame, sizeof frame));
 }
 
 static bool say_packet(const uint8_t *p, size_t len) {
-    static const char head[] = "{\"svg\":\"";
-    size_t out = 0;
-    memcpy(s->b64, head, sizeof head - 1);
-    if (mbedtls_base64_encode((unsigned char *)s->b64 + sizeof head - 1, kB64Max - sizeof head - 3, &out, p, len)) return false;
-    memcpy(s->b64 + sizeof head - 1 + out, "\"}\n", 3);
-    say_line(s->b64, sizeof head - 1 + out + 3);
-    return true;
+    const size_t n = frame_pack(p, len, s->frame, sizeof s->frame);
+    if (n) say(s->frame, n);
+    return n != 0;
 }
 
 static uint32_t send(ir_packet_type_t type, const void *payload, size_t n) {   // 送ったパケットの crc32
@@ -199,12 +200,10 @@ static void task(void *) {
             id = send(IR_PKT_SCENE_FULL, s->now.ir, s->now.ir_len);
             send_moves(ms, true);
             send(IR_PKT_FRAME_COMMIT, nullptr, 0);
-            fflush(stdout);
             sent = s_have, sent_at = esp_timer_get_time(), s_id = id;
             ESP_LOGI(TAG, "絵を送った（IR %u B、動く部品 %u 個、%d ms）", (unsigned)s->now.ir_len, (unsigned)s->now.nodes, (int)((sent_at - now) / 1000));
         } else if (s_have && s->now.nodes) {
             send_moves(ms, false);
-            fflush(stdout);
         }
     }
 }
@@ -291,7 +290,8 @@ const char *draw_tapped(bool can) {
     } else if (!ok || !(ask.kind == 'p' ? slides_pick(d, ask.arg) : slides_flick(d, ask.arg))) return nullptr;
     else if (ask.kind == 'p') {   // 押されたのが分かったことを、相手に光らせてもらう（次のページより先に送る）
         char hit[24];
-        say_line(hit, (size_t)snprintf(hit, sizeof hit, "{\"hit\":%u}\n", (unsigned)s->now.link[ask.arg]));
+        snprintf(hit, sizeof hit, "{\"hit\":%u}", (unsigned)s->now.link[ask.arg]);
+        say_command(hit);
     }
     if (d.phase == SLIDE_REPLIED) return s_answer = s->deck.answer[s_page - 1][ask.arg], nullptr;
     s_turn = s_expect = d.at + 1, s_second = true;
@@ -321,10 +321,9 @@ static void flick(const char *line) {   // svgflick <-1 か 1>: 並び順の前�
 
 static void ask() {   // 写真の続きを頼む。動く絵は、4 つの瞬間を 1 枚にしてもらう（ms。draw.h の SHOT_MOMENTS と、それを説明する brain.cpp の文も同じ）
     char line[48];
-    if (!s_pic.len && s->now.tracks) strcpy(line, "{\"shot\":0,\"at\":[300,1600,3100,5300]}\n");
-    else snprintf(line, sizeof line, "{\"shot\":%u}\n", (unsigned)s_pic.len);
-    say_line(line, strlen(line));
-    fflush(stdout);
+    if (!s_pic.len && s->now.tracks) strcpy(line, "{\"shot\":0,\"at\":[300,1600,3100,5300]}");
+    else snprintf(line, sizeof line, "{\"shot\":%u}", (unsigned)s_pic.len);
+    say_command(line);
     s_asked = esp_timer_get_time();
 }
 
