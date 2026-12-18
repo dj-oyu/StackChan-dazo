@@ -45,8 +45,8 @@
       "max_files": 5
     },
     "firmware/test/host": {
-      "max_lines": 6214,
-      "max_files": 38
+      "max_lines": 6245,
+      "max_files": 39
     },
     "firmware/tools/harness": {
       "max_lines": 400,
@@ -177,6 +177,7 @@
     ]
   },
   "reasons": [
+    "HN112 の取得時と再利用時に不正な重みを拒否し、既存ファイルを保護するオフライン試験を追加（host +1 ファイル、run.sh を含め +31 行）。",
     "next/main の上限を 6010 行・49 ファイルに：AEC を別のタスクに分け（読むタスクで AEC をかけるとマイクの DMA があふれ、参照とずれた）、Realtime のときは作業領域（内蔵 RAM）から借りて作る devices_aec を足した（PSRAM では 1 回分 32 ms の音に平均 18〜23 ms）。mic.cpp が 400 行を超えたので、エコーの試しを devices/echo.cpp に分けた",
     "next/main の上限を 5920 に：エコーの試しに echo talk（静か・声だけ・声に似た音だけ・両方 と進めて、マイク・参照・AEC の後・門を録る）を足した。しきい値を耳で合わせるのをやめ、tools/echo_probe.py で声とエコーを分ける値を決めるため",
     "next/main の上限を 5870、main.cpp を 457 に：エコーの試し（シリアルの echo。掃引音を流してマイクと参照を録る、devices/mic.cpp と tools/echo_probe.py）を足した。参照が DMA のたまり方で 0〜40 ms ずれ、スピーカーは振幅 4000 を超えると線形でないと分かり、参照を I2S の送り終わりで写すよう直した",

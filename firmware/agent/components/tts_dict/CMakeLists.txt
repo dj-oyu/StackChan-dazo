@@ -11,8 +11,17 @@ if(NOT CMAKE_BUILD_EARLY_EXPANSION AND NOT EXISTS "${s}/jdict.c")
     message(FATAL_ERROR "sanoTTS-jp がない。firmware で python fetch_repos.py agent/sanotts を実行する")
 endif()
 file(GLOB oj "${s}/openjtalk/*.c")   # text2mecab.c も入る
-# ローカルの HN112 は重みとデコーダーを対で使う。片方だけの更新は拒否する。
+# HN112 は重みとデコーダーを対で使う。片方だけの更新は拒否する。
 set(hn "${CMAKE_CURRENT_LIST_DIR}/../../voice_data/hn112")
+if(NOT CMAKE_BUILD_EARLY_EXPANSION AND
+   (NOT EXISTS "${hn}/hn112.bin" OR NOT EXISTS "${hn}/hn_stream.c"))
+    idf_build_get_property(python PYTHON)
+    execute_process(COMMAND "${python}" -I "${CMAKE_CURRENT_LIST_DIR}/../../prepare_hn112.py"
+                    RESULT_VARIABLE hn_result)
+    if(NOT hn_result STREQUAL "0")
+        message(FATAL_ERROR "HN112 の準備に失敗しました")
+    endif()
+endif()
 set(stream_src "${s}/saanotts_stream.c")
 if(EXISTS "${hn}")
     set(stream_src "${hn}/hn_stream.c")
