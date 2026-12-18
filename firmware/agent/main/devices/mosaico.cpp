@@ -7,6 +7,7 @@
 #include "bsp/display.h"
 #include "bsp/esp_mosaico.h"
 #include "devices/devices.h"
+#include "devices/audio_memory.h"
 #include "esp_attr.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -130,15 +131,17 @@ static void audio_init() {
     if (!s_mic) ESP_LOGE(TAG, "マイクを開けない");
 }
 
+static int16_t s_io[2 * 3 * 320];   // マイクと再生で共用
+
 void devices_play(int rate, const int16_t *pcm, size_t n) {
     if (!s_spk || !pcm) return;
-    static int16_t buf[2 * 512];   // 左右
+    int16_t *buf = s_io;   // 左右
     static int16_t last;
     static uint32_t phase;   // 前のサンプル last から次のサンプルまでの位置（16 bit の小数）
     const uint32_t step = (uint32_t)((uint64_t)rate * 65536 / kOutRate);
     for (size_t i = 0; i < n;) {
         size_t m = 0;
-        while (i < n && m < sizeof buf / sizeof *buf) {
+        while (i < n && m < 2 * 512) {
             if (phase >= 65536) { phase -= 65536; last = pcm[i++]; continue; }
             buf[m] = buf[m + 1] = (int16_t)(last + ((int32_t)(pcm[i] - last) * (int32_t)phase >> 16));
             m += 2;
@@ -147,6 +150,7 @@ void devices_play(int rate, const int16_t *pcm, size_t n) {
         if (m) esp_codec_dev_write(s_spk, buf, m * sizeof *buf);
     }
 }
+
 
 // ---------- 辞書（flash の skk_dict 区画） ----------
 const uint8_t *devices_dict(size_t *bytes) {
@@ -187,8 +191,6 @@ size_t devices_camera_jpeg(uint8_t *) { return 0; }
 bool devices_camera_gray(uint8_t *) { return false; }
 void devices_servo(int, int, int) {}
 int devices_servo_zero(int id) { return id == 1 ? 460 : 620; }
-void devices_echo_probe(int) { ESP_LOGW(TAG, "エコーの試しは CoreS3 だけ（文字起こしの試しは agent/mosaico_usb_send.py stt）"); }
-void devices_aec(bool) {}
 // 内蔵 RAM の作業領域。使うのは読み上げだけ（文字起こしの esp-dl は PSRAM で動かし、マイクの DMA は I2S のドライバーが持つ）なので、取って渡すだけ
 uint8_t *arena_init(size_t n) { return (uint8_t *)heap_caps_aligned_alloc(16, n, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT); }
 void arena_lend(bool) {}
@@ -199,19 +201,19 @@ bool arena_free() { return true; }
 static constexpr int kDecim = 3, kTaps = 48;   // タップは 3 の倍数（間引きの位相ごとに同じ数）
 static float s_fir[kTaps], s_hist[2 * kTaps];   // 係数と、入れた音の履歴（2 倍に持って、折り返さずに読む）
 static int s_hpos;
-static int16_t s_raw[2 * kDecim * 320];   // 左右・48 kHz。stt.cpp が一度に読むのは 320 サンプル（20 ms）
+static_assert(sizeof s_io == 2 * kDecim * 320 * sizeof(int16_t));   // 左右・48 kHz。stt.cpp が一度に読むのは 320 サンプル（20 ms）
 
 // 48 kHz の左右を 20 ms 読み、16 kHz・モノラルにして pcm に書く（読むタスクだけが呼ぶ）
 static int mic_read_raw(int16_t *pcm) {
     constexpr int n = 320;
-    if (esp_codec_dev_read(s_mic, s_raw, n * kDecim * 2 * sizeof *s_raw) != ESP_CODEC_DEV_OK) return 0;
+    if (esp_codec_dev_read(s_mic, s_io, n * kDecim * 2 * sizeof *s_io) != ESP_CODEC_DEV_OK) return 0;
     int64_t el = 0, er = 0;
-    for (int i = 0; i < n * kDecim; i++) el += s_raw[2 * i] * s_raw[2 * i], er += s_raw[2 * i + 1] * s_raw[2 * i + 1];
+    for (int i = 0; i < n * kDecim; i++) el += s_io[2 * i] * s_io[2 * i], er += s_io[2 * i + 1] * s_io[2 * i + 1];
     const int ch = er > el;   // ES8311 のマイクは 1 つ。どちらの列に出るかは設定しだいなので、大きいほうを取る
     for (int i = 0; i < n; i++) {
         for (int k = 0; k < kDecim; k++) {
             s_hpos = (s_hpos + kTaps - 1) % kTaps;
-            s_hist[s_hpos] = s_hist[s_hpos + kTaps] = s_raw[2 * (i * kDecim + k) + ch];
+            s_hist[s_hpos] = s_hist[s_hpos + kTaps] = s_io[2 * (i * kDecim + k) + ch];
         }
         float y = 0;
         for (int j = 0; j < kTaps; j++) y += s_fir[j] * s_hist[s_hpos + j];
@@ -224,19 +226,24 @@ static int mic_read_raw(int16_t *pcm) {
 // I2S の DMA は 6 × 240 フレーム（48 kHz で 30 ms）しかなく、文字起こしのループが推論や Opus で 30 ms より長く止まると、
 // その間の音が捨てられて、言葉の頭や途中が欠けていた（2026-12-11。lag 224〜692 ms）
 static constexpr uint32_t kRing = 4 * 16000;
-static int16_t *s_ring;
-static volatile uint32_t s_head, s_tail;   // 書いた / 読んだサンプルの数（折り返さない通し番号）
-static volatile bool s_listen;
+static_assert(sizeof audio_memory.input.ring == kRing * sizeof(int16_t));
+static std::atomic<uint32_t> s_head;
+static uint32_t s_tail;   // 書いた / 読んだサンプルの数（折り返さない通し番号）
+
 static TaskHandle_t s_reader;
 static uint32_t s_dropped;   // リングがあふれて捨てたサンプル（1 回聞くあいだ）
 
 static void mic_reader(void *) {
     static int16_t pcm[320];
     for (;;) {
-        if (!s_listen) { ulTaskNotifyTake(pdTRUE, portMAX_DELAY); continue; }
-        int n = mic_read_raw(pcm);
-        for (int i = 0; i < n; i++) s_ring[(s_head + i) % kRing] = pcm[i];
-        s_head += n;
+        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        while (audio_gate.reading()) {
+            int n = mic_read_raw(pcm);
+            uint32_t h = s_head;
+            for (int i = 0; i < n; i++) audio_memory.input.ring[h++ % kRing] = pcm[i];
+            s_head = h;
+        }
+        audio_gate.drained();
     }
 }
 
@@ -252,29 +259,32 @@ bool devices_mic(bool on) {
     }
     if (!s_mic) return !on;
     if (!on) {
-        if (s_listen) ESP_LOGI(TAG, "マイク: リングがあふれて捨てた %u サンプル", (unsigned)s_dropped);
-        s_listen = false;
+        if (audio_gate.reading()) ESP_LOGI(TAG, "マイク: リングがあふれて捨てた %u サンプル", (unsigned)s_dropped);
+        if (!audio_gate.idle()) {
+            audio_gate.stop();
+            while (!audio_gate.idle()) vTaskDelay(1);
+        }
         return true;
     }
-    if (!s_ring) s_ring = (int16_t *)heap_caps_malloc(kRing * sizeof *s_ring, MALLOC_CAP_SPIRAM);
-    if (!s_reader && s_ring)   // I2S を読む間は寝ているので、文字起こし（優先度 8）より上・ネットワーク（18〜23）より下の 10 にして、同じコア 1 で動かす
+    if (!audio_gate.idle()) return false;
+    if (!s_reader)   // I2S を読む間は寝ているので、文字起こし（優先度 8）より上・ネットワーク（18〜23）より下の 10 にして、同じコア 1 で動かす
         xTaskCreatePinnedToCoreWithCaps(mic_reader, "mic", 4096, nullptr, 10, &s_reader, 1, MALLOC_CAP_SPIRAM);
     if (!s_reader) return false;
     memset(s_hist, 0, sizeof s_hist), s_hpos = 0;
     s_tail = s_head, s_dropped = 0;
-    s_listen = true;
+    audio_gate.start();
     xTaskNotifyGive(s_reader);
     return true;
 }
 
 int devices_mic_read(int16_t *pcm, int n) {
-    if (!s_mic || !s_listen) return vTaskDelay(pdMS_TO_TICKS(20)), 0;
+    if (!s_mic || !audio_gate.reading()) return vTaskDelay(pdMS_TO_TICKS(20)), 0;
     if (n > 320) n = 320;
-    while (s_listen && s_head - s_tail < (uint32_t)n) vTaskDelay(pdMS_TO_TICKS(5));
+    while (audio_gate.reading() && s_head - s_tail < (uint32_t)n) vTaskDelay(pdMS_TO_TICKS(5));
     uint32_t have = s_head - s_tail;
     if (have > kRing - 320) s_dropped += have - (kRing - 320), s_tail = s_head - (kRing - 320);   // 追いつけなかった古い分は捨てる
     if (have < (uint32_t)n) return 0;
-    for (int i = 0; i < n; i++) pcm[i] = s_ring[(s_tail + i) % kRing];
+    for (int i = 0; i < n; i++) pcm[i] = audio_memory.input.ring[(s_tail + i) % kRing];
     s_tail += n;
     return n;
 }

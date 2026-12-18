@@ -331,7 +331,7 @@ const uint8_t *devices_dict(size_t *bytes) {
 }
 
 // ---------- スピーカー ----------
-// I2S0 はマイクと全二重で共有する（devices/mic.cpp の audio_tx が作る。フレームは 16 bit × 左右）
+// I2S0 の時計はマイクと共有し、録音と再生は切り替える（devices/mic.cpp の audio_tx が作る。フレームは 16 bit × 左右）
 i2s_chan_handle_t audio_tx();
 static i2s_chan_handle_t s_tx;
 

@@ -6,6 +6,7 @@
 #include <string.h>
 #include <string>
 #include <vector>
+#include "devices/audio_memory.h"
 #include "voice/caption.h"
 #include "voice/listen.h"
 
@@ -274,7 +275,29 @@ static void test_caption() {
     CHECK(caption_pick(w, 2, 2, 0u, 0, 0x300u, &f) == 0 && fabsf(f - 0.5f) < 1e-6f);
 }
 
+static void audio_test() {
+    static AudioMemory mem;
+    CHECK(sizeof mem == 1024 * 1024);
+    CHECK(sizeof mem.input.ring == 4 * kRate * sizeof(int16_t));
+    CHECK(sizeof mem.input.record == (kMaxFrames * kHop + 320) * sizeof(int16_t));
+    AudioGate gate;
+    for (int i = 0; i < 100; ++i) {
+        CHECK(gate.take());
+        gate.start();
+        CHECK(gate.reading());
+        gate.stop();
+        gate.release();
+        CHECK(!gate.idle() && !gate.take());   // 最後の読み取り中
+        gate.drained();
+        CHECK(gate.idle() && !gate.take());    // 送信用の録音がまだ要る
+        gate.release();
+        CHECK(gate.take() && !gate.take());    // 読み上げ中
+        gate.release();
+    }
+}
+
 int main() {
+    audio_test();
     test_caption();
     test_mel();
     test_endpoint();

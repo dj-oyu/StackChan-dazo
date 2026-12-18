@@ -37,20 +37,3 @@ int pcm_down25(PcmDown25 &d, const int16_t *in, int n, int16_t *out) {
     }
     return made;
 }
-
-void pcm_ref_reset(PcmRef &r) { r.tail = r.head; }
-
-void pcm_ref_push(PcmRef &r, const int16_t *p, int n) {
-    uint32_t h = r.head, room = kPcmRef - (h - r.tail);
-    if ((uint32_t)n > room) n = (int)room;
-    for (int i = 0; i < n; i++) r.s[h++ % kPcmRef] = p[i];
-    r.head = h;
-}
-
-int16_t pcm_ref_pop(PcmRef &r) {
-    uint32_t t = r.tail;
-    if (t == r.head) return 0;
-    int16_t v = r.s[t % kPcmRef];
-    r.tail = t + 1;
-    return v;
-}

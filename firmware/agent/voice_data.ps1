@@ -19,6 +19,10 @@ $files = @(   # 区画, ファイル, URL, SHA256
     @("", "wn9_histackchan_tts3\wn9_data", "$espsr/wakenet_model/wn9_histackchan_tts3/wn9_data", "dbba353b4b5cb923984de753012671aa122cd4373739173956d2071ba9618eb3"),
     @("", "wn9_histackchan_tts3\wn9_index", "$espsr/wakenet_model/wn9_histackchan_tts3/wn9_index", "5810ee84beac8e73b4080a7b765e09900627ff973f2654811dd6a8557f0769b4")
 )
+if (Test-Path "$agent/voice_data/hn112") {
+    $files = @($files | Where-Object { $_[0] -ne "tts_model" })
+    Write-Host "HN112 はファーム内にあるため tts_model 区画は更新しません"
+}
 New-Item -ItemType Directory -Force "$dl\wn9_histackchan_tts3" | Out-Null
 foreach ($f in $files) {
     $path = "$dl\$($f[1])"

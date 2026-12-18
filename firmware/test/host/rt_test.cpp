@@ -171,8 +171,7 @@ static void messages() {
     CHECK(js_is_true(js_get(td, "create_response")));
     int64_t ms = 0;
     CHECK(js_int(js_get(td, "silence_duration_ms"), &ms) && ms > 0);
-    // 喋りながら聞く（エコーは AEC で消す）。話しかけられたら、サーバーが返事を取り消す。
-    // 消し残りの余韻や物音で話し始めとみなさないよう、しきい値は既定（0.5）より高くする
+    // 背後でサーバーが返事を取り消した場合にも対応する。録音の再開は別に判定する。
     CHECK(js_is_true(js_get(td, "interrupt_response")));
     js_val th = js_get(td, "threshold");
     CHECK(js_type(th) == JS_NUM && th.n == 3 && memcmp(th.p, "0.5", 3) == 0);
@@ -187,9 +186,11 @@ static void messages() {
     CHECK(rt_append(buf, 40, pcmu, sizeof pcmu) < 0);
     CHECK(rt_append_cap(800) >= (size_t)rt_append(buf, sizeof buf, (const uint8_t *)buf, 0) + 1068);   // 100 ms の音が入る大きさ
     // 半二重（仕様には書かない。ここだけの決まり）: 返事の途中と、鳴らし終えて響きが残るあいだは、マイクの音を送らない
-    CHECK(!rt_sends_mic(true, 10 * 1000 * 1000));
-    CHECK(!rt_sends_mic(false, 0) && !rt_sends_mic(false, kRtEchoTailUs - 1));
-    CHECK(rt_sends_mic(false, kRtEchoTailUs) && rt_sends_mic(false, 10 * 1000 * 1000));
+    CHECK(!rt_mic_allowed(false, false, true, 1000000));
+    CHECK(!rt_mic_allowed(true, true, true, 1000000));
+    CHECK(!rt_mic_allowed(true, false, false, 1000000));   // タッチ後、まだ送っている
+    CHECK(!rt_mic_allowed(true, false, true, 399999));
+    CHECK(rt_mic_allowed(true, false, true, 400000));
     n = rt_cancel(buf, sizeof buf);
     CHECK(n > 0 && strcmp(buf, "{\"type\":\"response.cancel\"}") == 0);
 
@@ -243,22 +244,7 @@ static void pcm() {
     for (int i = 0; i < 2500; i++) in[i] = 10000;
     int n = pcm_down25(d, in, 2500, out);
     CHECK(n >= 1599 && n <= 1601 && abs(out[n - 1] - 10000) < 30);
-    // エコーキャンセルの参照: スピーカーに送った音を、マイクの 1 フレームごとに 1 つ出す。空なら 0（線に流れているのも無音）
-    static PcmRef r;
-    pcm_ref_reset(r);
-    CHECK(pcm_ref_pop(r) == 0);
-    const int16_t a[3] = {5, -6, 7};
-    pcm_ref_push(r, a, 3);
-    CHECK(pcm_ref_pop(r) == 5 && pcm_ref_pop(r) == -6 && pcm_ref_pop(r) == 7 && pcm_ref_pop(r) == 0);
-    static int16_t many[kPcmRef + 10];
-    for (uint32_t i = 0; i < kPcmRef + 10; i++) many[i] = (int16_t)(i % 1000 + 1);
-    pcm_ref_push(r, many, kPcmRef + 10);   // 入りきらない新しい分は捨てる（古い分を動かすのは読む側だけ）
-    int got = 0;
-    while (pcm_ref_pop(r) != 0) got++;
-    CHECK(got == (int)kPcmRef);
-    pcm_ref_push(r, a, 3);
-    pcm_ref_reset(r);   // マイクを始め直したら、前の分は使わない
-    CHECK(pcm_ref_pop(r) == 0);
+
 }
 
 int main() {

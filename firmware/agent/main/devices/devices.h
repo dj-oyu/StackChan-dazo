@@ -48,11 +48,8 @@ const uint8_t *devices_dict(size_t *bytes);
 // DMA に空きができるまで待つ。DMA には kSpeakerQueue サンプルまでたまる（送ったものが鳴るまでの遅れ）
 static constexpr int kSpeakerQueue = 4 * 250;
 void devices_play(int rate, const int16_t *pcm, size_t n);
-// マイク（ES7210。2 つのマイクの平均、16 kHz・16 bit モノラル。devices/mic.cpp。実機だけ）。スピーカーと I2S0 を全二重で共有し、
-// スピーカーの音は AEC で消すので、鳴らしながらでも聞ける。止めたときは true
+// マイク（ES7210。2 つのマイクの平均、16 kHz・16 bit モノラル。devices/mic.cpp。実機だけ）。録音と再生は排他。
 bool devices_mic(bool on);
-void devices_aec(bool on);   // 鳴らしながら聞くとき（Realtime）のエコーキャンセル。作業領域が空いていれば借りる（devices/mic.cpp）
-void devices_echo_probe(int mode);   // エコーの試し（シリアルの echo / echo talk / echo rec。devices/mic.cpp）
 int devices_mic_read(int16_t *pcm, int n);   // 最大 n サンプルを読み、読めた数を返す（そろうまで最大 100 ms 待つ）
 // 外につなぐ文字の液晶（LCD1602。devices/charlcd.cpp。実機だけ）。utf8 を液晶で出せる字（半角カナと英数字）にして、下の段に流す。
 // つないでいなければ何もしない。charlcd_init は devices_init が呼ぶ。devices_marquee_on は、起動時に見つかって流せるか

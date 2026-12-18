@@ -39,11 +39,6 @@ dependencies:
     version: "3.3.13"
     rules:
       - if: "target in [esp32s3, esp32s31]"
-  # エコーキャンセル（AEC。Realtime の会話で、喋りながら聞く）。スピーカーに送った音を参照にする（devices/mic.cpp）。実機だけが使う
-  espressif/esp-sr:
-    version: "^2.6"
-    rules:
-      - if: "target == esp32s3"
   # ESP-Mosaico（ESP32-S31）: 板の BSP（python fetch_repos.py agent/esp-mosaico-bsp）。液晶 CO5300・タッチ・ES8311 のドライバー
   esp-mosaico-bsp:
     path: ../esp-mosaico-bsp/components/esp-mosaico-bsp

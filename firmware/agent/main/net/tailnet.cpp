@@ -5,17 +5,47 @@
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "microlink.h"
+#if CONFIG_SC_BOARD_MOSAICO
+#include <atomic>
+#include "esp_freertos_hooks.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#endif
 
 static const char *TAG = "tailnet";
 static microlink_t *s_ml;
 
-// microlink のタスクから呼ばれる。ログに出すだけ（状態は主のタスクが net_tailnet_up で見る）
+// microlink のタスクから呼ばれる。ログに出すだけ（状態は主のタスクが net_tailnet_tick で見る）
 static void on_state(microlink_t *ml, microlink_state_t st, void *) {
     char ip[16] = "-";
     if (st == ML_STATE_CONNECTED) microlink_ip_to_str(microlink_get_vpn_ip(ml), ip);
     if (st == ML_STATE_AUTH_FAILED) ESP_LOGE(TAG, "auth key が使えない（期限切れ・取り消し・承認待ち）");
     ESP_LOGI(TAG, "state=%d ip=%s internal=%u", (int)st, ip, (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
 }
+
+#if CONFIG_SC_BOARD_MOSAICO
+// CPU1 で合成が休むたびに通信が走ると、5 秒後に CPU0 で TWDT が鳴り、I2S が遅れる。
+// アイドルが一度でも動いたら次の主ループで元の優先度に戻す。
+static std::atomic<bool> idle_seen;
+static bool IRAM_ATTR note_idle() {
+    idle_seen.store(true, std::memory_order_relaxed);
+    return true;
+}
+static TaskHandle_t wg, coord;
+static UBaseType_t wg_prio, coord_prio;
+static TickType_t last_idle;
+static bool yielding;
+static void share_cpu() {
+    if (!wg || !coord) return;
+    TickType_t now = xTaskGetTickCount();
+    if (idle_seen.exchange(false, std::memory_order_relaxed)) last_idle = now;
+    bool pause = now - last_idle >= pdMS_TO_TICKS(1500);
+    if (pause == yielding) return;
+    yielding = pause;
+    vTaskPrioritySet(wg, pause ? tskIDLE_PRIORITY : wg_prio);
+    vTaskPrioritySet(coord, pause ? tskIDLE_PRIORITY : coord_prio);
+}
+#endif
 
 void net_tailnet_start() {
     if (s_ml) {   // Wi-Fi がつなぎ直った: 鍵と相手の一覧はそのままで、口だけ開き直す
@@ -36,6 +66,24 @@ void net_tailnet_start() {
         return;
     }
     s_ml = ml;
+#if CONFIG_SC_BOARD_MOSAICO
+    // start 成功後は停止せず、再接続も同じタスクを使う。
+    wg = xTaskGetHandle("ml_wg_mgr");
+    coord = xTaskGetHandle("ml_coord");
+    if (wg && coord && esp_register_freertos_idle_hook_for_cpu(note_idle, 1) == ESP_OK) {
+        wg_prio = uxTaskPriorityGet(wg);
+        coord_prio = uxTaskPriorityGet(coord);
+        last_idle = xTaskGetTickCount();
+    } else {
+        wg = nullptr;
+        ESP_LOGW(TAG, "CPU1 のアイドルを監視できない");
+    }
+#endif
 }
 
-bool net_tailnet_up() { return s_ml && microlink_is_connected(s_ml) && microlink_get_vpn_ip(s_ml) != 0; }
+bool net_tailnet_tick() {
+#if CONFIG_SC_BOARD_MOSAICO
+    share_cpu();
+#endif
+    return s_ml && microlink_is_connected(s_ml) && microlink_get_vpn_ip(s_ml) != 0;
+}
