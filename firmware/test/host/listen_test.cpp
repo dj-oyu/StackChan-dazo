@@ -298,6 +298,12 @@ static void audio_test() {
 
 int main() {
     audio_test();
+    // 両機種のクラウド文字起こし。声の前後に 0.3 秒、録音範囲を超えたら切る。
+    int from, to;
+    CHECK(cloud_range(45, 200, 80, 200 * kHop, from, to) && from == 15 * kHop && to == 150 * kHop);
+    CHECK(cloud_range(2, 1000, 0, 1000 * kHop, from, to) && from == 0 && to == 1000 * kHop);
+    CHECK(!cloud_range(45, 200, 80, 0, from, to));   // 録音用の PSRAM がない
+    CHECK(!cloud_range(-1, 500, 0, 500 * kHop, from, to));   // 発話なし
     test_caption();
     test_mel();
     test_endpoint();

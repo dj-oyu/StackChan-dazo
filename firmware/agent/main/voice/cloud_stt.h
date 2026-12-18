@@ -1,4 +1,4 @@
-// 文字起こしをクラウドで（voice/cloud_stt.cpp）。ESP-Mosaico だけ
+// 文字起こしをクラウドで（voice/cloud_stt.cpp）。CoreS3 と ESP-Mosaico
 #pragma once
 #include <stddef.h>
 #include <stdint.h>

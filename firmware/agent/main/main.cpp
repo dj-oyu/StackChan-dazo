@@ -31,7 +31,7 @@
 #include "sc_console.h"
 #include "sdkconfig.h"
 #include "voice/voice.h"
-#if CONFIG_SC_BOARD_MOSAICO
+#if !CONFIG_SC_BOARD_QEMU
 #include "voice/cloud_stt.h"
 #endif
 #if CONFIG_SC_BOARD_QEMU
@@ -436,7 +436,7 @@ static void console_line(char *line) {
     if (mosaico_usb_command(line)) return;
     if (strncmp(line, "stt ", 4) == 0) return voice_stt_test(line + 4);
 #endif
-#if CONFIG_SC_BOARD_MOSAICO
+#if !CONFIG_SC_BOARD_QEMU
     if (strncmp(line, "sttfmt", 6) == 0) {   // クラウドに送る音の形式: sttfmt pcm / sttfmt opus <kbps> <complexity>（次に聞くときから）
         int kbps = 0, cplx = 5;
         if (sscanf(line, "sttfmt opus %d %d", &kbps, &cplx) < 1) kbps = 0;

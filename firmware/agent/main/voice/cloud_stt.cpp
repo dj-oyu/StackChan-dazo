@@ -1,4 +1,4 @@
-// 文字起こしをクラウドで（Kanaria v1.0 を動かす、Hugging Face の非公開 Space。ESP-Mosaico だけ）。
+// 文字起こしをクラウドで（Kanaria v1.0 を動かす、Hugging Face の非公開 Space。CoreS3 と ESP-Mosaico）。
 // 聞き終えた 1 発話（16 kHz の int16）を POST /stt に送り、返ってきた JSON の text を使う。届かなければ本体のかな（Ralomi）のまま。
 // 鍵は NVS "sc" の stt_key（Hugging Face のトークン。その Space を読むだけのもの）、送り先は stt_url（Space の POST /stt の URL）。
 // どちらも agent/provision.ps1 で書く。コードには載せない（リポジトリは公開）。鍵も URL もログにも画面にも出さない。
@@ -199,7 +199,7 @@ bool cloud_stt(const void *body_in, int bytes, const char *ctype, float gain_db,
             st->server_ms = (int)json_num(body, "server_ms");
             ok = true;
         } else if (st->status) {
-            ESP_LOGW(TAG, "status %d: %.200s", st->status, body);
+            ESP_LOGW(TAG, "status %d", st->status);
         }
         if (st->retried) st->reused = false;
     }
