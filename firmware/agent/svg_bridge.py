@@ -79,15 +79,20 @@ def packet(frame):   # 0 と 0 の間のバイト列から、パケットと、�
     return None
 
 
+def framed(b):   # パケットの頭か（まだ途中でも）。頭の 1 バイトが \n だと、その前にも \r が足されている（通し番号が 256 以上の動き）
+    b = b[1:] if b[:2] == b"\r\n" else b
+    return b[1:5] == MAGIC[:max(0, len(b) - 1)]
+
+
 def split(buf):   # 届いた分を、(パケットの形, 文字の行) の並びと、まだ途中の残りに分ける。ログの文字は 0 で区切られずに混ざる
     out = []
     *whole, buf = buf.split(b"\0")
     for part in whole:
-        if part[1:5] == MAGIC:
+        if len(part) > 5 and framed(part):
             out.append((part, None))
         else:
             out += [(None, ln) for ln in part.split(b"\n") if ln.strip()]
-    if b"\n" in buf and buf[1:5] != MAGIC:
+    if b"\n" in buf and not framed(buf):
         text, buf = buf.rsplit(b"\n", 1)
         out += [(None, ln) for ln in text.split(b"\n") if ln.strip()]
     return [(f, ln and ln.decode("utf-8", "replace").strip()) for f, ln in out], buf

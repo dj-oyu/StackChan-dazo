@@ -71,7 +71,7 @@ static bool linked() { return fresh(s_heard); }
 
 static void say(const uint8_t *frame, size_t n) {   // 相手に 1 つ送る（drawing.h の frame_pack の形）。1 回で渡すので、ほかのタスクのものと混ざらない
     if (fresh(s_wire_heard)) uart_write_bytes(kWire, frame, n);
-    else fwrite(frame, 1, n, stdout), fflush(stdout);   // 口が \n の前に \r を足すが、中継が戻す
+    else fwrite(frame, 1, n, stdout), fputc('\n', stdout), fflush(stdout);   // 口は \n が来るまで溜めるので、後ろに足す（ないと、動きが 1 秒ほどまとまって届く）。\n の前に足される \r は中継が戻す
 }
 
 static void say_command(const char *text) {
