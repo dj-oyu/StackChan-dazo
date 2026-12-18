@@ -305,3 +305,24 @@ pwsh -File firmware/test/qemu/run.ps1 -Interactive
 ## Telegram
 
 初期設定の画面に、手順を 7 ページで出します（`main/apps/ui.cpp`）。詳しい図入りの手順書は [docs/telegram-setup.html](../docs/telegram-setup.html) です。2 つは同じ流れにそろえています。トークンと chat ID は、`provision.ps1` か本体の設定画面で入れます。Telegram では、エージェントと話せます。見張り中に動きが止まったときは、写真つきの知らせも届きます。
+
+## CoreS3 で読み上げモデルを比較する（実験用）
+
+標準の SAAN v4 int8 と、出力ヘッドを 48 チャネルに保った N80W（425,888 B）を自動判別します。
+N80W の Decoder の中間幅は順に 13、22、27、26、27 です。iSTFT と共有する作業領域と区画の広さは変えません。
+N80W は標準版との音量差を補うため、再生と口パクの音量に 1.63 倍の固定ゲインを掛けます。標準版は等倍です。
+重みは配布していません。手元の N80W と標準版には配布元の LICENSE-MODEL.md が適用されます。
+
+先に新しい sanotts.patch を適用したファームを書いてください。取得済みの場合は、未変更の配布元のチェックアウトから適用し直します。
+リポジトリ直下で次を実行します。-Port を外すと SHA256 の検査だけです。書き込むのは tts_model 区画だけです。
+
+    pwsh -File firmware/agent/tts_model.ps1 -Model ./N80W.bin -Port COM9
+    pwsh -File firmware/agent/tts_model.ps1 -Model firmware/agent/voice_data/dl/saanotts-jp-v4-int8.bin -Port COM9
+
+2 行目は標準版に戻す操作です。旧ファームに戻す前に実行してください。
+各モデルで USB コンソールから同じ文を say で読み上げ、xRT と作業領域、stacks の空きを比べます。
+PC では両方の重みを用意し、次の追加テストを実行できます（Git Bash と GCC）。
+
+    s=firmware/agent/sanotts/csrc
+    gcc -O2 -DSAAN_INT8_ACT=1 -I"$s" firmware/test/host/tts_model_test.c "$s"/{saanotts,saanotts_stream,saanotts_int8,fft}.c -lm -o check_model
+    ./check_model firmware/agent/voice_data/dl/saanotts-jp-v4-int8.bin ./N80W.bin
