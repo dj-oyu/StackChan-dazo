@@ -613,6 +613,7 @@ extern "C" void app_main(void) {
         net_tg_start();
         net_start(&cfg, post_async);
         net_web_start(post_async, state_json);
+        muse_vm_start(state_json);
     } else {
         ESP_LOGW("main", "Wi-Fi の設定がない。PC で agent/provision.ps1 を実行して書き込む");
     }

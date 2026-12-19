@@ -51,20 +51,12 @@ static bool has_set(void *) {
 
 static EXT_RAM_BSS_ATTR mgls_config_t s_cfg;
 
-static int commit(void *, const mgls_credentials_t *c) {
-    char node[MGLS_ID_MAX + 1];
-    if (mgls_stored_node_id(&s_cfg, c->flags, node) < 0) return -1;
-    struct { const char *s; size_t n; } part[] = {{node, strlen(node)}, {c->access_token, c->access_len}, {c->refresh_token, c->refresh_len},
-        {c->username, 0}, {c->api_url_v2, 0}, {c->noise_host, 0}, {c->preferred_vm_id, 0}};
+bool muse_set_save(const char *const part[MUSE_SET_PARTS]) {
     size_t n = 0;
-    for (auto &p : part) {
-        if (!p.s) p.s = "", p.n = 0;
-        else if (!p.n) p.n = strlen(p.s);
-        n += p.n + 1;
-    }
+    for (int i = 0; i < MUSE_SET_PARTS; i++) n += strlen(part[i]) + 1;
     char *b = (char *)heap_caps_calloc(1, n, MALLOC_CAP_SPIRAM), *w = b;
-    if (!b) return -1;
-    for (const auto &p : part) memcpy(w, p.s, p.n), w += p.n + 1;
+    if (!b) return false;
+    for (int i = 0; i < MUSE_SET_PARTS; i++) w = stpcpy(w, part[i]) + 1;
     nvs_handle_t h;
     esp_err_t err = nvs_open("muse", NVS_READWRITE, &h);
     if (!err) {
@@ -77,8 +69,41 @@ static int commit(void *, const mgls_credentials_t *c) {
     }
     mbedtls_platform_zeroize(b, n);
     heap_caps_free(b);
-    ESP_LOGI(TAG, "デバイストークンを%s（アクセス %u 字、リフレッシュ %u 字）%s", err ? "保存できない: " : "保存した", (unsigned)c->access_len, (unsigned)c->refresh_len, err ? esp_err_to_name(err) : "");
-    return err ? -1 : 0;
+    ESP_LOGI(TAG, "デバイストークンを%s（アクセス %u 字、リフレッシュ %u 字）%s", err ? "保存できない: " : "保存した", (unsigned)strlen(part[MUSE_SET_ACCESS]),
+             (unsigned)strlen(part[MUSE_SET_REFRESH]), err ? esp_err_to_name(err) : "");
+    return !err;
+}
+
+bool muse_set_load(const char *part[MUSE_SET_PARTS]) {
+    nvs_handle_t h;
+    size_t n = 0;
+    if (nvs_open("muse", NVS_READONLY, &h) != ESP_OK) return false;
+    char *b = nvs_get_blob(h, "set", nullptr, &n) == ESP_OK && n ? (char *)heap_caps_malloc(n, MALLOC_CAP_SPIRAM) : nullptr;
+    bool ok = b && nvs_get_blob(h, "set", b, &n) == ESP_OK && b[n - 1] == '\0';
+    nvs_close(h);
+    size_t at = 0;
+    for (int i = 0; ok && i < MUSE_SET_PARTS; i++) {
+        ok = at < n;
+        if (ok) part[i] = b + at, at += strlen(b + at) + 1;
+    }
+    if (!ok) heap_caps_free(b);
+    return ok;
+}
+
+static int commit(void *, const mgls_credentials_t *c) {
+    char node[MGLS_ID_MAX + 1];
+    if (mgls_stored_node_id(&s_cfg, c->flags, node) < 0) return -1;
+    char *tok = (char *)heap_caps_calloc(1, c->access_len + c->refresh_len + 2, MALLOC_CAP_SPIRAM);   // 受け取った 2 つは 0 で終わっていない
+    if (!tok) return -1;
+    char *refresh = tok + c->access_len + 1;
+    memcpy(tok, c->access_token, c->access_len);
+    memcpy(refresh, c->refresh_token, c->refresh_len);
+    auto or_empty = [](const char *s) { return s ? s : ""; };
+    const char *part[MUSE_SET_PARTS] = {node, tok, refresh, or_empty(c->username), or_empty(c->api_url_v2), or_empty(c->noise_host), or_empty(c->preferred_vm_id)};
+    const bool ok = muse_set_save(part);
+    mbedtls_platform_zeroize(tok, c->access_len + c->refresh_len + 2);
+    heap_caps_free(tok);
+    return ok ? 0 : -1;
 }
 
 static int forget(void *) {

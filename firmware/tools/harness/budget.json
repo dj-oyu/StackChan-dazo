@@ -46,8 +46,8 @@
       "max_files": 5
     },
     "firmware/test/host": {
-      "max_lines": 6352,
-      "max_files": 40
+      "max_lines": 6560,
+      "max_files": 41
     },
     "firmware/tools/harness": {
       "max_lines": 400,
@@ -58,8 +58,8 @@
       "max_files": 2
     },
     "firmware/agent/main": {
-      "max_lines": 7880,
-      "max_files": 56
+      "max_lines": 8220,
+      "max_files": 57
     },
     "firmware/agent/components/zclaw": {
       "max_lines": 1234,
@@ -104,6 +104,10 @@
     "firmware/agent/components/muse_link": {
       "max_lines": 200,
       "max_files": 2
+    },
+    "firmware/agent/components/muse_vm": {
+      "max_lines": 420,
+      "max_files": 4
     },
     "firmware/test/mu_suite/main": {
       "max_lines": 230,
@@ -182,6 +186,7 @@
     ]
   },
   "reasons": [
+    "Muse の VM につながって命令を待つ所を追加（ユーザーの希望。ESP-Mosaico だけ）: 受け答えと API の本文 components/muse_vm を 420 行・4 ファイルで新設、つなぐ所 main/muse_vm.cpp で main +330 行・1 ファイル、テスト muse_test.c と run.sh で test/host +196 行・1 ファイル。Noise と WebSocket は Muse Gadget SDK のものを使う。",
     "Muse アプリから BLE でデバイストークンを受け取る、専用の起動（コンソールの muse pair。ESP-Mosaico だけ）を追加: main +332 行・2 ファイル（muse_pair.cpp・muse_pair.h）、NimBLE とのつなぎ components/muse_link を 200 行・2 ファイルで新設。手順と暗号は Muse Gadget SDK のものをそのまま使う。",
     "Mosaico の SG90 選択時だけ H1 の UART を止め、2 軸 PWM と待機時の首の配分を追加。main +78 行・1 ファイル。変換・微小変化・遠隔操作を検査するため host +38 行・1 ファイル、motion_test.cpp は 415 行。",
     "HN112 の取得時と再利用時に不正な重みを拒否し、既存ファイルを保護するオフライン試験を追加（host +1 ファイル、run.sh を含め +31 行）。",

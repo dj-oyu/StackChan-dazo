@@ -169,6 +169,15 @@ pids+=("$!:rt")
 (zig c++ -std=c++17 -O1 -g -Wall -Wextra -Werror -I"$agent/main" "$agent/main/apps/log.cpp" "$here/log_test.cpp" -o "$out/log_test.exe" && "$out/log_test.exe") >"$log/log.txt" 2>&1 &
 pids+=("$!:log")
 
+# Muse の VM との命令の受け答えと API の本文。列とフレームの形は Muse Gadget SDK のものをそのまま使う
+mv="$agent/components/muse_vm"; sdk="$agent/muse-gadget-sdk/beken/components"
+[ -f "$sdk/mg_cmd/core/mgc_wire.c" ] || { echo "Muse Gadget SDK がない。firmware で python fetch_repos.py agent/muse-gadget-sdk を実行する"; exit 1; }
+(for c in "$jscan/jscan.c" "$jscan/jscan_cls.c" "$sdk/mg_cmd/core/mgc_wire.c" "$sdk/mg_wifi/link/mg_link_carrier.c"; do
+   zig cc -std=gnu11 -O1 -I"$jscan/include" -c "$c" -o "$out/mv_$(basename "$c").o" || exit 1; done &&
+ zig cc -std=gnu11 -O1 -g -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-trap=undefined -I"$mv/include" -I"$jscan/include" -I"$sdk/mg_cmd/core" -I"$sdk/mg_wifi/link" \
+   "$mv/muse_control.c" "$mv/muse_api.c" "$here/muse_test.c" "$out"/mv_*.o -o "$out/muse_test.exe" && "$out/muse_test.exe") >"$log/muse.txt" 2>&1 &
+pids+=("$!:muse")
+
 # 文字の液晶（LCD1602）に流す文字列
 (zig c++ -std=c++17 -O1 -g -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-trap=undefined -I"$agent/main" "$agent/main/devices/marquee.cpp" "$here/marquee_test.cpp" -o "$out/marquee_test.exe" && "$out/marquee_test.exe") >"$log/marquee.txt" 2>&1 &
 pids+=("$!:marquee")

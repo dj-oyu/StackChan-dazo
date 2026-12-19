@@ -253,7 +253,7 @@ pwsh -File firmware/agent/dict.ps1 -Jisyo SKK-JISYO.ML -Port COM9
 
 #### Muse アプリとつなぐ（デバイストークンを受け取る）
 
-`muse pair` で、液晶・タッチ・USB のコンソール・BLE だけの起動に切り替わり、Muse アプリから BLE でデバイストークンを受け取ります。BLE は普段の起動では動きません（内蔵 RAM がほぼ空のため）。まだ、受け取ったトークンで Muse につなぐところはありません。
+`muse pair` で、液晶・タッチ・USB のコンソール・BLE だけの起動に切り替わり、Muse アプリから BLE でデバイストークンを受け取ります。BLE は普段の起動では動きません（内蔵 RAM がほぼ空のため）。受け取ったあとは、普段の起動が自分で Muse の VM につなぎ、命令を待ちます（下の「Muse から使う」）。
 
 1. `python firmware/fetch_repos.py agent/muse-gadget-sdk` で SDK を取ってきて、ビルドして書き込む
 2. `provision.ps1` で、Wi-Fi と「Muse の SDK トークン」（[gadgets.muse.ai/settings/sdk-tokens](https://gadgets.muse.ai/settings/sdk-tokens) で作る）を入れる
@@ -268,9 +268,24 @@ pwsh -File firmware/agent/dict.ps1 -Jisyo SKK-JISYO.ML -Port COM9
 | NVS | 中身 |
 |---|---|
 | `sc` / `muse_sdk` | SDK トークン（`provision.ps1`） |
-| `muse` / `set` | 受け取った組を 1 つの blob で: node_id、アクセストークン、リフレッシュトークン、ユーザー名、API の URL、Noise のホスト、VM（`main/muse_pair.cpp` の `commit`） |
+| `muse` / `set` | 受け取った組を 1 つの blob で: node_id、アクセストークン、リフレッシュトークン、ユーザー名、API の URL、Noise のホスト、VM（`main/muse_pair.cpp` の `muse_set_save`） |
 
 つなぎ直すと、組は丸ごと入れ替わります。保存に失敗したら、前の組が残ります。NVS は暗号化していません。ペアリングの手順と暗号は Muse Gadget SDK の `mg_link_setup` で、`components/muse_link` がそれを NimBLE につなぎます。
+
+#### Muse から使う
+
+組があれば、Wi-Fi につながったあとに自分で Muse の VM を探してつなぎ、切れたらつなぎ直します（`main/muse_vm.cpp`）。組がなければ、タスクもメモリも使いません。
+
+| 命令 | すること |
+|---|---|
+| `device.guide` | この機械の説明を返す |
+| `stackchan.status` | モード・通信・内蔵 RAM の空き（`/state` と同じ）を返す。何も変えない |
+
+命令は `main/muse_vm.cpp` の `kCmds` に足します。すぐに終わるものだけにします（返事を待つ間、ほかの通信も待つため）。
+
+- API（VM を探す・鍵を新しくする・眠った VM を起こす）は `esp_http_client`、トンネルの外側は `esp-tls`、暗号は ESP-IDF の Mbed TLS（PSA）。Noise XX と WebSocket は Muse Gadget SDK のもので、Mbed TLS 4 で組めるように `patches/muse-gadget-sdk.patch` を当てる
+- 鍵が断られたら、1 度だけ新しくして NVS の組を入れ替える。それも断られたとき（401）と、Muse の側でペアリングを解いたときは、次の起動まで何もしない。`muse pair` でつなぎ直す
+- 家の中のネットワークへの中継（SDK の tunnel）は使わない
 
 ## 本体で設定を入れる
 

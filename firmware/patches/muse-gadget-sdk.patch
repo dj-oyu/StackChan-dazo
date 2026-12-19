@@ -1,0 +1,87 @@
+diff --git a/beken/components/mg_wifi/link/mg_noise.cpp b/beken/components/mg_wifi/link/mg_noise.cpp
+index 9871a2c..9663f2e 100644
+--- a/beken/components/mg_wifi/link/mg_noise.cpp
++++ b/beken/components/mg_wifi/link/mg_noise.cpp
+@@ -18,15 +18,20 @@
+ #include <new>
+ #include <string.h>
+ 
++#if !MGN_PSA
+ #include "mbedtls/ctr_drbg.h"
+ #include "mbedtls/entropy.h"
+ #include "mbedtls/gcm.h"
+ #include "mbedtls/hkdf.h"
+ #include "mbedtls/md.h"
++#endif
+ #include "mbedtls/platform_util.h"
+ 
+ #include <xplat/noise/core/ClientSession.h>
+ #include <xplat/noise/core/ServiceCodec.h>
++#if MGN_PSA
++#include <xplat/noise/core/PsaCryptoBackend.h>
++#endif
+ 
+ #include "mg_noise.h"
+ 
+@@ -37,6 +42,7 @@ using namespace musegadgets::noise::core;
+ 
+ namespace {
+ 
++#if !MGN_PSA
+ constexpr uint8_t kBasePoint[32] = {9};
+ 
+ bool Valid(ConstByteSpan b) noexcept
+@@ -54,6 +60,8 @@ bool Exact(ByteSpan b, size_t n) noexcept
+ 	return b.size() == n && b.data() != nullptr;
+ }
+ 
++#endif
++
+ void Wipe(void *p, size_t n) noexcept
+ {
+ 	if (p && n) {
+@@ -61,6 +69,7 @@ void Wipe(void *p, size_t n) noexcept
+ 	}
+ }
+ 
++#if !MGN_PSA
+ bool AllZero(const uint8_t *p, size_t n) noexcept
+ {
+ 	uint8_t any = 0;
+@@ -69,7 +78,11 @@ bool AllZero(const uint8_t *p, size_t n) noexcept
+ 	}
+ 	return any == 0;
+ }
++#endif
+ 
++#if MGN_PSA
++using Backend = PsaCryptoBackend;   /* Mbed TLS 4: the classic crypto API is private */
++#else
+ /*
+  * The session's crypto. The SDK's mbedTLS profile has neither PSA Crypto nor Curve25519, so this is a backend of its
+  * own on mbedTLS's classic API (the TrustEngine accelerates AES and SHA-256 on the board), with X25519 from HACL*.
+@@ -303,6 +316,8 @@ class Backend final : public CryptoBackend {
+ 	bool seeded_ = false;
+ };
+ 
++#endif
++
+ constexpr size_t kPeerExtra = 512;   /* the VM's message 2 payload */
+ constexpr size_t kHeaders = 32;      /* headers one frame may carry */
+ constexpr size_t kFrameMax = MGN_IN_MAX + 64;
+@@ -331,8 +346,15 @@ struct mgn {
+ 	uint8_t extra[kPeerExtra];
+ 
+ 	explicit mgn(int (*random)(uint8_t *, size_t)) noexcept
++#if MGN_PSA
++		: release(nullptr), crypto(), session(crypto), last(OkStatus()), in(), have_in(false)
++#else
+ 		: release(nullptr), crypto(random), session(crypto), last(OkStatus()), in(), have_in(false)
++#endif
+ 	{
++#if MGN_PSA
++		(void)random;   /* PSA has its own generator */
++#endif
+ 	}
+ };
+ 
