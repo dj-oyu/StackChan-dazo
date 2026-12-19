@@ -1,5 +1,5 @@
 // ESP-Mosaico（ESP32-S31）の板。液晶は CO5300（480×480 の AMOLED、QSPI）、タッチは CST9217、スピーカーとマイクは ES8311。
-// ドライバーは BSP（agent/esp-mosaico-bsp。python fetch_repos.py agent/esp-mosaico-bsp）。首は SG90 2 軸を選択可能。カメラは未対応
+// ドライバーは BSP（agent/esp-mosaico-bsp。python fetch_repos.py agent/esp-mosaico-bsp）。首は SG90 2 軸を選択可能。カメラは mosaico_camera.cpp
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -186,9 +186,6 @@ bool devices_battery(BatteryState *out) {
 }
 
 // ---------- ない部品 ----------
-void devices_camera(bool on) { ESP_LOGI(TAG, "camera=%d（カメラはない）", on); }
-size_t devices_camera_jpeg(uint8_t *) { return 0; }
-bool devices_camera_gray(uint8_t *) { return false; }
 #if CONFIG_SC_MOSAICO_SG90
 // H1-4 が左右、H1-2 が上下。振動モーターと電源のタイマー 0・1 を避ける。
 #include "driver/ledc.h"

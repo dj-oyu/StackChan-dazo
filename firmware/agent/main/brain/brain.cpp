@@ -1,4 +1,5 @@
 #include "brain/brain.h"
+#include "producer.h"
 #include <atomic>
 #include <stdio.h>
 #include <stdlib.h>
@@ -30,6 +31,7 @@ static char *aligned_alloc16(size_t n) { return (char *)heap_caps_aligned_alloc(
 struct Job {
     enum { LISTEN, ASK, SEND } kind;
     char *text;   // ASK は会話の置き場を指す（持たない）。SEND は free で消す
+    bool owned = false;   // 写真を含む ASK の一時領域
 };
 static QueueHandle_t s_jobs;
 static char *s_body;                     // ASK の返事。s_net が DONE の間だけ、主のタスクが読む
@@ -48,6 +50,7 @@ static void worker(void *) {
             s_status = -1;
             int64_t t0 = esp_timer_get_time();
             s_result = zclaw_ask(j.text, s_body, kReplyMax, &s_status);
+            if (j.owned) free(j.text);
             int ds = (int)((esp_timer_get_time() - t0) / 100000);   // 0.1 秒の数
             if (s_result == ZCLAW_NO_REPLY) ESP_LOGW(NOTE, "Claude と通信できなかった（%d.%d 秒）", ds / 10, ds % 10);
             else if (s_status > 0) ESP_LOG_LEVEL(s_status == 200 ? ESP_LOG_INFO : ESP_LOG_WARN, NOTE, "Claude から返事（HTTP %d、%d.%d 秒）", s_status, ds / 10, ds % 10);
@@ -116,16 +119,20 @@ static char (*s_text)[ZCLAW_TEXT_MAX];   // SC_MAX_INBOX 件
 static char *s_user;                     // 送る文（kUserMax バイト）
 static int s_texts;
 
-static void push_text(const char *text) {
-    if (s_texts == SC_MAX_INBOX) return;
+static char *s_photos[SC_MAX_INBOX], *s_photo;
+static void drop_photo() { free(s_photo); s_photo = nullptr; }
+
+static void push_text(const char *text, char *photo = nullptr) {
+    if (s_texts == SC_MAX_INBOX) { free(photo); return; }
+    s_photos[s_texts] = photo;
     size_t n = chat_chunk(text, ZCLAW_TEXT_MAX - 1);
     memcpy(s_text[s_texts], text, n);
     s_text[s_texts++][n] = '\0';
 }
-void brain_typed(const char *text) { push_text(text); }
+void brain_typed(const char *text, char *photo) { push_text(text, photo); }
 
 static void match_inbox() {   // 再起動や、口から打ったイベントで、数がずれることがある
-    if (s_texts > s_w->ag.inbox_len) s_texts = s_w->ag.inbox_len;
+    while (s_texts > s_w->ag.inbox_len) free(s_photos[--s_texts]);
     while (s_texts < s_w->ag.inbox_len) push_text("（文のないメッセージ）");
 }
 
@@ -160,12 +167,24 @@ static void post(sc_event_kind_t kind) {
     s_ports.post(&e);
 }
 
+static int64_t s_producer_until;
+static Setlist s_set;
+void brain_producer_link(bool live) {
+    if (!brain_producer_live() || !live) s_set = Setlist{};
+    s_producer_until = live ? esp_timer_get_time() + 4000000 : 0;
+}
+bool brain_producer_live() { return esp_timer_get_time() < s_producer_until; }
+
 static void start_turn() {
     if (s_w->ag.inbox_len == 0) return;
     size_t n = strlen(s_text[0]);
     snprintf(s_user, kUserMax, "%s%s", s_text[0], n + 4 >= ZCLAW_TEXT_MAX ? "\n（長いので、ここで切れた）" : "");
     memmove(s_text[0], s_text[1], (size_t)--s_texts * ZCLAW_TEXT_MAX);
+    s_photo = s_photos[0];
+    memmove(s_photos, s_photos + 1, s_texts * sizeof *s_photos);
+    s_photos[s_texts] = nullptr;
     post(SC_EV_AGENT_START);
+    if (s_w->ag.source != SC_FROM_DEVICE || s_w->ag.phase != SC_AWAIT_LLM) drop_photo();
     s_turn = s_w->ag.phase == SC_AWAIT_LLM;
     s_asked = s_looking = s_composing = false;
     if (s_script) *s_script = '\0';
@@ -174,6 +193,7 @@ static void start_turn() {
     ESP_LOGI(NOTE, "頼みごとを受けた（%s）", s_w->ag.source == SC_FROM_DEVICE ? "本体" : s_w->ag.source == SC_FROM_VOICE ? "声" : "Telegram");
     int w, h;
     s_ports.screen(&w, &h);
+    s_chat.producer = brain_producer_live() && s_w->ag.source == SC_FROM_DEVICE;
     chat_screen(&s_chat, w, h, s_ports.music_ready());
     chat_begin(&s_chat, s_user, s_w->ag.turn_start == 0);
 }
@@ -181,6 +201,7 @@ static void start_turn() {
 static void got(sc_event_t e) {
     s_asked = false;
     s_ports.post(&e);
+    if (s_w->ag.phase != SC_BACKOFF) drop_photo();
     if (s_w->ag.phase == SC_BACKOFF) s_retry_at = esp_timer_get_time() + (2000LL << (s_w->ag.attempt - 2)) * 1000;   // 2 秒、4 秒
 }
 
@@ -190,8 +211,11 @@ static void await_llm() {
     e.llm = SC_R_ERR_RETRYABLE;
     if (!s_asked && s_w->internet) {
         if (s_net != NET_IDLE) return;   // 前のターンの返事を待っている（来たら捨てる）
-        const char *req = chat_request(&s_chat);   // 会話の置き場の先頭。送り終わるまで、置き場に書かない
+        char *tmp = s_photo ? aligned_alloc16(kChatMax) : nullptr;
+        const char *req = s_photo ? chat_photo_request(&s_chat, s_user, s_photo, tmp, kChatMax)
+                                  : chat_request(&s_chat);   // 会話の置き場の先頭。送り終わるまで、置き場に書かない
         if (!req) {
+            free(tmp);
             ESP_LOGW(NOTE, "会話が長くなりすぎて、送れなかった");
             e.llm = SC_R_ERR_PARSE;
             got(e);
@@ -199,8 +223,9 @@ static void await_llm() {
         }
         s_net = NET_BUSY;
         ESP_LOGI(NOTE, "Claude に送る（%d 回目）", (int)s_w->ag.attempt);
-        s_asked = submit({Job::ASK, (char *)req});
+        s_asked = submit({Job::ASK, (char *)req, tmp != nullptr});
         if (s_asked) return;
+        free(tmp);
         s_net = NET_IDLE;
     } else if (s_asked && s_net != NET_DONE) {
         return;
@@ -216,7 +241,7 @@ static void await_llm() {
         if (e.llm == SC_R_PAUSED) ESP_LOGI(NOTE, "Web で調べている途中。続きを頼む");
         for (int i = 0; i < e.tools_len; i++) {   // 知らない名前は Motion として TUnknown、引数がおかしい服は TBadArgs で返す
             const ChatCall &c = s_chat.call[i];
-            e.tools[i] = c.tool == CHAT_DRAW || c.tool == CHAT_MUSIC ? SC_K_DRAW : c.tool != CHAT_OUTFIT ? SC_K_MOTION : c.value == SC_HACKER ? SC_K_WEAR_HACKER : SC_K_WEAR_BARE;
+            e.tools[i] = c.tool == CHAT_DRAW || c.tool == CHAT_MUSIC || c.tool == CHAT_PRODUCE ? SC_K_DRAW : c.tool != CHAT_OUTFIT ? SC_K_MOTION : c.value == SC_HACKER ? SC_K_WEAR_HACKER : SC_K_WEAR_BARE;
         }
         ESP_LOGI(TAG, "llm: result=%d status=%d → %d", s_result, s_status, e.llm);
     }
@@ -254,6 +279,12 @@ static void run_tool() {
         s_looking = r == DRAW_OK && js_is_true(js_get(input, "look"));
         if (s_looking) return;
     }
+    Setlist cue = s_set;
+    if (c.tool == CHAT_PRODUCE) {
+        js_val name, input;
+        e.ran = !brain_producer_live() ? SC_TUNKNOWN :
+            chat_call(&s_chat,i,&name,&input) && cue.update(input) ? SC_TOK : SC_TBADARGS;
+    }
     if (c.tool == CHAT_MUSIC) {   // 絵と同じく、仕様には結果だけを渡す
         js_val name, input;
         const int r = s_composing ? s_ports.music(nullptr, drawn, sizeof drawn) : chat_call(&s_chat, i, &name, &input) ? s_ports.music(&input, drawn, sizeof drawn) : 1;
@@ -264,7 +295,14 @@ static void run_tool() {
     s_ports.post(&e);
     sc_tool_outcome_t o = s_w->execs[s_w->execs_len - 1].outcome;   // 仕様が決めた結果。TOk のときだけ動く
     const char *text = "動かせなかった。";
-    if (c.tool == CHAT_DRAW || c.tool == CHAT_MUSIC) {
+    if (c.tool == CHAT_PRODUCE && o == SC_TOK) {
+        s_set = cue;
+        char hex[97] = {};
+        for (size_t j=0; cue.title[j]; ++j) snprintf(hex+2*j,3,"%02x",(unsigned char)cue.title[j]);
+        printf("\n@produce %d %d %s\n",cue.mood,cue.energy,hex);
+        fflush(stdout);
+        text = "USBに送出";
+    } else if (c.tool == CHAT_DRAW || c.tool == CHAT_MUSIC) {
         text = drawn;
     } else if (c.tool == CHAT_OUTFIT && o == SC_TOK) {
         text = s_w->outfit == SC_HACKER ? "今はハッカーの服を着ている。" : "今は普段の姿。";
@@ -322,6 +360,7 @@ void brain_tick(const sc_world_t *w) {
     if (s_net == NET_DONE && !(s_turn && s_asked)) s_net = NET_IDLE;   // もう終わったターンの返事は捨てる
     match_inbox();
     if (w->ag.phase == SC_READY) {
+        drop_photo();
         s_turn = s_asked = false;
         receive();
         sc_event_t e = {};

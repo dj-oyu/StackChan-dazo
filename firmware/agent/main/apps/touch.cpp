@@ -103,6 +103,8 @@ static bool idle(const sc_world_t *w, bool touched, int64_t t) {
     return t - last.since > (w->kbd != SC_KOFF ? kTypingUs : kFieldUs);
 }
 
+void touch_activity(const sc_world_t *w, int64_t t) { idle(w, true, t); }
+
 bool touch_event(const sc_world_t *w, bool down, int x, int y, int64_t t, sc_event_t *e) {
     bool start = down && !s.down, end = !down && s.down;
     if (idle(w, down || end, t)) {

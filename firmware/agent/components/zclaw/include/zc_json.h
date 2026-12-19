@@ -15,7 +15,7 @@
 extern "C" {
 #endif
 
-typedef enum { CHAT_UNKNOWN, CHAT_MOTION, CHAT_OUTFIT, CHAT_DRAW, CHAT_MUSIC } ChatTool;   // 知らない名前 / robot_motion / robot_outfit / robot_draw・robot_slides・robot_doc（引数で分かる） / robot_music
+typedef enum { CHAT_UNKNOWN, CHAT_MOTION, CHAT_OUTFIT, CHAT_DRAW, CHAT_MUSIC, CHAT_PRODUCE } ChatTool;   // 知らない名前 / robot_motion / robot_outfit / robot_draw・robot_slides・robot_doc（引数で分かる） / robot_music
 typedef struct {
     char id[64];
     ChatTool tool;
@@ -27,6 +27,7 @@ typedef struct {   // chat_init が全部を埋める
     jw w;                 // 履歴の終わりまで書いた位置
     jw head;              // 頭の終わり（会話を忘れるとき戻る）
     jw turn;              // 今のターンの始まり（失敗したとき戻る）
+    bool producer, producer_head;
     bool started;         // 頭を書いた
     int screen[3], next_screen[3];   // 絵を出す画面の横と縦（なければ 0）と、曲を鳴らせるか。頭に書いたものと、今のもの
     ChatCall call[SC_MAX_TOOLS_PER_RESP];
@@ -50,6 +51,7 @@ void chat_screen(Chat *c, int w, int h, bool music);
 void chat_begin(Chat *c, const char *user, bool fresh);
 // 送る JSON（NUL で終わる）。置き場の先頭を指す。次に書き足すまで使える。置き場が足りなければ nullptr
 const char *chat_request(Chat *c);
+const char *chat_photo_request(Chat *c, const char *user, const char *jpeg, char *buf, size_t cap);
 // 返ってきたもの body[0..len) を分ける（status は HTTP の番号。返事がなければ負）。
 // body も 4.7 の置き場の中に置く。RText・RTools・RPaused のときだけ会話に足す。足せなければ（置き場が足りない）RErrParse
 sc_llm_kind_t chat_accept(Chat *c, int status, const char *body, size_t len);

@@ -453,6 +453,10 @@ module stackchan {
     else if (w.kbd == KSetting) closeKbd(w) else { ...w, field: false }
   // 決定（読みがないときに確定のキーを離す）。頼みごとは受信キューに入れる。設定は、空でなければ保存する。
   // 空の頼みごと・受信キューがいっぱい・止められているときは決定しない（字は残る）
+  // Guition の Producer 表示も既存の Draw の一種。USB のタップは Touch → KbdAsk に写す。
+  // 拍・音声と表示素材は PC 側で管理し、首と本体スピーカーの所有者は変えない。
+  // 写真は KAsk の本体タッチでのみ扱う一時データ。プレビューと破棄は World を変えず、
+  // 確定時だけ FromDevice の本文に添える。ToolKind からカメラを呼ばない。
   pure def canKbdSubmit(w: World): bool =
     w.kbd == KSetting or
     (w.kbd == KAsk and w.kb.text.length() > 0 and not(w.ag.paused) and w.ag.inbox.length() < MAX_INBOX)
