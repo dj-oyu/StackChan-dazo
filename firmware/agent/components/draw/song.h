@@ -23,3 +23,4 @@ size_t song_put(Song &s, const uint8_t *p, size_t n);   // 入った分だけ受
 // 次に送る中身を out（kSongHead + kSongPart バイト）に書き、長さを返す。いまは送らないなら 0
 size_t song_part(Song &s, int64_t now, uint8_t *out);
 void song_heard(Song &s, uint32_t id, uint32_t have, int state, int64_t now);   // svgmusic の行が来た
+bool song_sounding(const Song &s);   // 曲が流れている。相手が音を出し始めるより少し早い
