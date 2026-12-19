@@ -104,6 +104,13 @@ module stackchan_test {
       .expect(w.ag.history[2] == EToolResult({ id: 0, outcome: TUnknown, isError: true }) and w.req.forall(r => r._2 != Tool))
       .then(llm(RText)).expect(w.ag.result == Replied)
 
+  // 絵と曲に動きを付けて、3 つ呼ばれた: 3 つとも結果を返してから次を送る。4 つまで受ける
+  run threeToolsTest =
+    tgTurn.then(llm(RTools([Motion, Draw, Draw]))).then(runTool(TOk)).then(runTool(TOk))
+      .expect(w.ag.phase == RunTool and w.ag.pending.length() == 1 and not(canLlm(w, RText)))
+      .then(runTool(TOk)).expect(w.ag.phase == AwaitLlm and w.ag.round == 2
+              and canLlm(w, RTools([Motion, Draw, Draw, Motion])) and not(canLlm(w, RTools([Motion, Draw, Draw, Motion, Motion]))))
+
   // tool_use が 2 つ: 両方の結果を返すまで次を送らない
   run parallelToolsTest =
     tgTurn.then(llm(RTools([Motion, WearBare]))).then(runTool(TOk))

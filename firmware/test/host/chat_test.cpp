@@ -102,7 +102,7 @@ int main() {
         r = request(c);
         CHECK(!has(r, "首を振って") && !has(r, "thinking") && count(r, "\"role\"") == 1);
     }
-    // 2 つ頼まれたら、結果は 1 つの user メッセージにまとめる。3 つ以上・なし・id なしは受け取らない
+    // 2 つ頼まれたら、結果は 1 つの user メッセージにまとめる。5 つ以上・なし・id なしは受け取らない
     {
         Chat c;
         init(c);
@@ -117,10 +117,14 @@ int main() {
         CHECK(count(r, "\"role\":\"user\"") == 2 && has(r, "\"tool_use_id\":\"a\"") && has(r, "\"tool_use_id\":\"b\""));
         std::string before = request(c);
         std::string call = R"({"type":"tool_use","id":"a","name":"robot_motion","input":{}})";
-        CHECK(accept(c, 200, (R"({"stop_reason":"tool_use","content":[)" + call + "," + call + "," + call + "]}").c_str()) == SC_R_ERR_PARSE);
+        CHECK(accept(c, 200, (R"({"stop_reason":"tool_use","content":[)" + call + "," + call + "," + call + "," + call + "," + call + "]}").c_str()) == SC_R_ERR_PARSE);
         CHECK(accept(c, 200, R"({"stop_reason":"tool_use","content":[]})") == SC_R_ERR_PARSE);
         CHECK(accept(c, 200, R"({"stop_reason":"tool_use","content":[{"type":"tool_use","name":"robot_motion","input":{}}]})") == SC_R_ERR_PARSE);
         CHECK(request(c) == before);   // 受け取らなかった返事は、会話に残さない
+        // 絵と曲を頼むと、動きも付けて 3 つ呼ぶことがある
+        auto use = [](const char *id, const char *name) { return std::string(R"({"type":"tool_use","id":")") + id + R"(","name":")" + name + R"(","input":{"motion":"nod"}})"; };
+        CHECK(accept(c, 200, (R"({"stop_reason":"tool_use","content":[{"type":"text","text":"描くね"},)" + use("m", "robot_motion") + "," + use("d", "robot_draw") + "," + use("s", "robot_music") + "]}").c_str()) == SC_R_TOOLS);
+        CHECK(c.calls == 3 && c.call[0].tool == CHAT_MOTION && c.call[1].tool == CHAT_DRAW && c.call[2].tool == CHAT_MUSIC);
     }
     // ツールの名前と引数の確かめ
     {
@@ -208,6 +212,16 @@ int main() {
         CHECK(accept(c, 200, "{\"stop_reason\":") == SC_R_ERR_PARSE);
         CHECK(accept(c, 200, "") == SC_R_ERR_PARSE);
         CHECK(request(c) == before);
+        // 読めなかった返事は、形だけをログに残す。中身は書かない
+        char shape[64];
+        chat_shape(s_body, 0, shape, sizeof shape);
+        CHECK(strcmp(shape, "JSON ではない") == 0);
+        accept(c, 200, R"({"content":[{"type":"text","text":"ひみつ"},{}]})");
+        chat_shape(s_body, strlen(R"({"content":[{"type":"text","text":"ひみつ"},{}]})"), shape, sizeof shape);
+        CHECK(strcmp(shape, "stop_reason がない text ?") == 0);
+        accept(c, 200, TOOL);
+        chat_shape(s_body, strlen(TOOL), shape, 24);   // 入りきらなければ切る
+        CHECK(strcmp(shape, "tool_use thinking fallb") == 0);
     }
     // Web の検索とページの取得は、Anthropic の側で動くツール。回数を絞り、コードが読み終えた結果は返事に入れさせない
     {

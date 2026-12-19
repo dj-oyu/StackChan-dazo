@@ -53,6 +53,8 @@ const char *chat_request(Chat *c);
 // 返ってきたもの body[0..len) を分ける（status は HTTP の番号。返事がなければ負）。
 // body も 4.7 の置き場の中に置く。RText・RTools・RPaused のときだけ会話に足す。足せなければ（置き場が足りない）RErrParse
 sc_llm_kind_t chat_accept(Chat *c, int status, const char *body, size_t len);
+// 読めなかった返事の形を out に書く: stop_reason と、content のブロックの種類。中身は書かない（ログに残すため）
+void chat_shape(const char *body, size_t len, char *out, size_t cap);
 // i 番目のツールの結果を足す（0 から順に、全部呼ぶ）
 void chat_result(Chat *c, int i, sc_tool_outcome_t outcome, const char *text);
 // 同じ。jpeg（base64 の文字を n 字。なければ NULL）も一緒に見せる

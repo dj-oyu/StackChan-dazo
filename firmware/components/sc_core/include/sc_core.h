@@ -23,7 +23,7 @@ extern "C" {
 #define SC_LOG_BACK_MAX 99   // ログをさかのぼれるページ数
 #define SC_BUBBLE_MAX 999    // 吹き出しのページ数
 #define SC_STALL_CHECKS 5    // セントリーモード: 何回続けて変わらなければ「止まった」か（比べるのは 1 分ごと）
-#define SC_MAX_TOOLS_PER_RESP 2
+#define SC_MAX_TOOLS_PER_RESP 4   // 1 つの返事で受けるツールの呼び出し（MAX_TOOLS）
 #define SC_KB_TEXT_MAX 128   // 1 つの欄に打てる字数（kbd.qnt の KB_TEXT_MAX）
 #define SC_KB_PRE_MAX 16     // ▽の読みの字数（KB_PRE_MAX）
 #define SC_KB_CELLS 16
