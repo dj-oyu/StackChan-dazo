@@ -46,3 +46,8 @@ CONFIG_TINYUSB_CDC_TX_BUFSIZE=4096
 # AES はソフトウェアで。ハードウェアの AES は DMA で動き、PSRAM の TLS の作業領域を内蔵 RAM に写してから暗号化するので、
 # 内蔵 RAM がほぼ空の ESP-Mosaico では TLS が「esp-aes: Failed to allocate memory」で落ちた（2026-12-11。voice/cloud_stt.cpp）
 CONFIG_MBEDTLS_HARDWARE_AES=n
+
+# Camera D2 uses GPIO33. Keep USB OTG CDC, disable USB Serial/JTAG.
+CONFIG_USJ_ENABLE_USB_SERIAL_JTAG=n
+CONFIG_MOSAICO_MODULE_CAMERA=y
+CONFIG_CAMERA_OV3640_DVP_DEFAULT_FMT_YUV422_UYVY_1024X768_25FPS=y

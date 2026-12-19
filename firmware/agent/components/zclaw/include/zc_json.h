@@ -50,6 +50,7 @@ void chat_screen(Chat *c, int w, int h, bool music);
 void chat_begin(Chat *c, const char *user, bool fresh);
 // 送る JSON（NUL で終わる）。置き場の先頭を指す。次に書き足すまで使える。置き場が足りなければ nullptr
 const char *chat_request(Chat *c);
+const char *chat_photo_request(Chat *c, const char *user, const char *jpeg, char *buf, size_t cap);
 // 返ってきたもの body[0..len) を分ける（status は HTTP の番号。返事がなければ負）。
 // body も 4.7 の置き場の中に置く。RText・RTools・RPaused のときだけ会話に足す。足せなければ（置き場が足りない）RErrParse
 sc_llm_kind_t chat_accept(Chat *c, int status, const char *body, size_t len);

@@ -1,3 +1,4 @@
+#include "apps/photo.h"
 // 起動の順番と、イベントの口。状態を進めるのはこのタスクだけ。画面は mu のタスクが描くので、状態と画面の中身は mu の鍵を持って触る
 // （入力を待つ間だけ放す。その間に mu が描く）。
 //   UART / USB の口: 仕様と同じ名前のイベントを 1 行ずつ受け、遷移のたびに状態を JSON 1 行で返す（sc_console の形式）。
@@ -223,6 +224,9 @@ static void screen_init() {
 }
 
 static void show() {
+#if CONFIG_SC_BOARD_MOSAICO
+    if (mode_world()->kbd != SC_KASK) photo_clear();
+#endif
     const sc_world_t *w = mode_world();
     bool face = w->screen == SC_AVATAR && w->mode != SC_SENTRY && !w->asleep && w->kbd == SC_KOFF && w->log == SC_LOFF;
     if (face != s_face_on) ESP_LOGI("ui", "avatar=%d", face);   // QEMU のテストが見る
@@ -301,7 +305,7 @@ static char s_heard[512];   // 声で聞き取ったかな（エージェント�
 static const char *s_answer;   // スライドの #reply で押された <a> の中の文字（draw_answer。渡すまで残る）
 #endif
 
-static void apply(const sc_event_t *e) {
+static void apply_input(const sc_event_t *e, [[maybe_unused]] bool physical) {
     const sc_world_t *w = mode_world();
     int32_t alerts = w->n.stall_alerts, inbox = w->ag.inbox_len, saves = w->n.saves;
     sc_kbd_t was = w->kbd;
@@ -321,7 +325,13 @@ static void apply(const sc_event_t *e) {
     if (e->kind == SC_EV_WIFI_UP) ui_set_url(net_url());   // 見張りの画面の QR コード
     if (e->kind == SC_EV_INTERNET_UP) net_tailnet_start();
     if (w->n.stall_alerts > alerts) net_tg_send_photo("StackChan: 動きが止まりました（5 分間変化なし）");
-    if (w->ag.inbox_len > inbox && w->ag.inbox[inbox] == SC_FROM_DEVICE) brain_typed(e->kind == SC_EV_SLIDE_REPLY ? s_answer : typed);
+    if (w->ag.inbox_len > inbox && w->ag.inbox[inbox] == SC_FROM_DEVICE) {
+        char *photo = nullptr;
+#if CONFIG_SC_BOARD_MOSAICO
+        if (physical && was == SC_KASK && e->kind == SC_EV_KB_UP && w->kbd == SC_KOFF) photo = photo_take();
+#endif
+        brain_typed(e->kind == SC_EV_SLIDE_REPLY ? s_answer : typed, photo);
+    }
     if (w->ag.inbox_len > inbox && w->ag.inbox[inbox] == SC_FROM_VOICE) brain_typed(s_heard);
     if (w->n.saves > saves) ui_set_item(w->kbd_item, net_save_config(kConfigKeys[w->kbd_item], typed) ? ITEM_SAVED : ITEM_FAILED);
     if (w->outfit != outfit) net_save_choice("outfit", w->outfit == SC_HACKER);
@@ -343,6 +353,8 @@ static void apply(const sc_event_t *e) {
     if (sc_console_report(w, was, true, kDevice)) log_summary(w);
     fflush(stdout);
 }
+static void apply(const sc_event_t *e) { apply_input(e, false); }
+
 
 #if !CONFIG_SC_BOARD_QEMU
 static void show_reply(const char *text) {   // 本体への返事を、吹き出しに出す
@@ -440,16 +452,29 @@ static void slides_tick() {   // スライドは、話に合わせてめくる�
 #endif
 
 static void touched(bool down, int x, int y, int64_t t) {   // x, y は液晶の座標
+#if CONFIG_SC_BOARD_MOSAICO
+    static PhotoTap tap;
+    auto action = tap.update(down, mode_world()->kbd == SC_KASK, photo_review(), screen_x(x), y);
+    if (action != PhotoTap::Pass) {
+        touch_activity(mode_world(), t);
+        if (action != PhotoTap::Block) {
+            photo_action(action, mosaico_photo);
+            s_dirty = true;
+        }
+        return;
+    }
+#endif
     x = screen_x(x), y = screen_y(y);
     sc_event_t e;
     if (!touch_event(mode_world(), down, x, y, t, &e)) return;
     if (e.kind == SC_EV_LOG_SCROLL && e.arg > 0 && !logview_more()) return;   // もう古い行がない
-    apply(&e);
+    apply_input(&e, true);
 }
 
 static void console_line(char *line) {
 #if CONFIG_SC_BOARD_MOSAICO   // USB で続けて送る中身を flash に書く（flash・crc。devices/mosaico_usb.c）・文字にする（stt pcm <サンプル数>。stt mic はマイクで聞く）。PC は agent/mosaico_usb_send.py
     if (mosaico_usb_command(line)) return;
+    if (!strcmp(line, "snapshot")) { extern void mosaico_snapshot(); return mosaico_snapshot(); }
     if (strncmp(line, "stt ", 4) == 0) return voice_stt_test(line + 4);
 #endif
 #if !CONFIG_SC_BOARD_QEMU

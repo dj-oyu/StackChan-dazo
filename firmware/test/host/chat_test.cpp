@@ -59,6 +59,23 @@ static std::string tool(const char *name, const char *input) {
 }
 
 int main() {
+    {
+        Chat photo;
+        init(photo);
+        chat_begin(&photo, "look", true);
+        alignas(16) static char tmp[sizeof s_buf];
+        CHECK(!chat_photo_request(&photo, "look", "VEVTVA==", tmp, 8));
+        const char *body = chat_photo_request(&photo, "look", "VEVTVA==", tmp, sizeof tmp);
+        auto *root = body ? cJSON_Parse(body) : nullptr;
+        auto *msg = cJSON_GetArrayItem(cJSON_GetObjectItem(root, "messages"), 0);
+        auto *parts = cJSON_GetObjectItem(msg, "content");
+        CHECK(cJSON_GetArraySize(parts) == 2);
+        CHECK(body && count(body,"VEVTVA==") == 1 && has(body,"image/jpeg") && has(body,"look"));
+        cJSON_Delete(root);
+        CHECK(has(request(photo),"look") && !has(request(photo),"VEVTVA=="));
+        chat_begin(&photo, "next", false);
+        CHECK(!has(request(photo),"VEVTVA=="));
+    }
     // 送るもの: モデル・ツールと動きの名前・フォールバック。受け付けない引数は送らない
     {
         Chat c;

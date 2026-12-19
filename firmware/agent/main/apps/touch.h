@@ -17,4 +17,5 @@ static constexpr int kButtonX[] = {0, 44, 124, 204, 260, 320};        // 設定�
 // 隣の画面が触られて、スライドを話し直す。できるなら true で、e は先に起こすイベント（喋っているか、声の会話で聞いていれば、やめる。何もしていなければ SC_EV_NOTICE で、起こさなくてよい）。
 // 考えている間、Realtime、見張り、設定の画面、文字の入力中は、話し直さない
 bool replay_tap(const sc_world_t *w, sc_event_t *e);
+void touch_activity(const sc_world_t *w, int64_t t);
 bool touch_event(const sc_world_t *w, bool down, int x, int y, int64_t t, sc_event_t *e);

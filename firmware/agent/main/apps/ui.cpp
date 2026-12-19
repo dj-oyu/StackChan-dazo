@@ -1,3 +1,4 @@
+#include "apps/photo.h"
 #include "apps/ui.h"
 #include "apps/touch.h"
 #include <stdio.h>
@@ -239,6 +240,9 @@ static void draw_key(const Band &b, int cell) {
 }
 
 static void draw_keyboard(const Band &b) {
+#if CONFIG_SC_BOARD_MOSAICO
+    if (s_w->kbd == SC_KASK && photo_draw(b)) return;
+#endif
     if (b.y0 < kKeyTop) {
         char len[32];
         const sc_kb_t &kb = s_w->kb;

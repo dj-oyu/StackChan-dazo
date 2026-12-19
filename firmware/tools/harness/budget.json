@@ -17,17 +17,17 @@
   "spec_max_events": 68,
   "files": {
     "_doc": "ファイルごとの行数の上限（空行・コメントも数える）",
-    "firmware/spec/stackchan.qnt": 1055,
+    "firmware/spec/stackchan.qnt": 1057,
     "firmware/components/sc_core/sc_core.c": 565,
     "firmware/agent/components/draw/draw.cpp": 507,
     "firmware/components/sc_core/include/sc_core.h": 225,
     "firmware/agent/main/devices/cores3.cpp": 478,
-    "firmware/agent/main/main.cpp": 705,
+    "firmware/agent/main/main.cpp": 727,
     "firmware/agent/main/voice/tts.cpp": 454,
     "firmware/agent/components/face3d/face3d_data.cpp": 2020,
     "firmware/agent/components/face3d/raster.cpp": 704,
     "firmware/agent/components/face3d/rain.cpp": 570,
-    "firmware/agent/components/zclaw/zc_json.c": 474,
+    "firmware/agent/components/zclaw/zc_json.c": 492,
     "firmware/agent/components/draw/document.cpp": 777,
     "firmware/agent/components/jscan/jscan.c": 560,
     "firmware/test/host/motion_test.cpp": 415,
@@ -46,8 +46,8 @@
       "max_files": 5
     },
     "firmware/test/host": {
-      "max_lines": 6356,
-      "max_files": 40
+      "max_lines": 6466,
+      "max_files": 42
     },
     "firmware/tools/harness": {
       "max_lines": 400,
@@ -58,11 +58,11 @@
       "max_files": 2
     },
     "firmware/agent/main": {
-      "max_lines": 7670,
-      "max_files": 56
+      "max_lines": 8021,
+      "max_files": 60
     },
     "firmware/agent/components/zclaw": {
-      "max_lines": 1234,
+      "max_lines": 1253,
       "max_files": 10
     },
     "firmware/agent/components/face3d": {
@@ -178,6 +178,9 @@
     ]
   },
   "reasons": [
+    "Mosaico の手動撮影と確認画面、送信時だけ写真を含む JSON と操作・履歴のテスト。",
+    "Mosaico のカメラ取得・USB 静止画・UYVY 変換を分離。main +167 行・2 ファイル、host +46 行・2 ファイルで画像の行幅・色順・縮小・短いフレーム・USB の欠落と CRC を検査。",
+    "カメラの映像を流すときはカメラ取り込みの devices_camera_yuyv から 240×240 の YUYV をもらう（mosaico_camera.cpp +15 行。見張りが使っていなければ借りて始め、止めるときに返す）。カメラの枝と合わせた分で stackchan.qnt は 1057 行、main.cpp は 727 行。",
     "カメラの映像を隣の画面に流すボタン（docs/video-stream.md）。仕様に stream と遷移 streamToggle・streamEnd を足した（+2 遷移、stackchan.qnt +7 行）。Mosaico の devices/vstream.cpp（esp_h264 のソフトのエンコーダー）を足し、main.cpp は stream の変わり目で呼ぶ +5 行、draw.cpp は送る形を出す draw_frame +2 行。agent/main は vstream.cpp・vstream.h の 2 ファイル +121 行、touch_test.cpp +4 行。",
     "Mosaico の SG90 選択時だけ H1 の UART を止め、2 軸 PWM と待機時の首の配分を追加。main +78 行・1 ファイル。変換・微小変化・遠隔操作を検査するため host +38 行・1 ファイル、motion_test.cpp は 415 行。",
     "HN112 の取得時と再利用時に不正な重みを拒否し、既存ファイルを保護するオフライン試験を追加（host +1 ファイル、run.sh を含め +31 行）。",
