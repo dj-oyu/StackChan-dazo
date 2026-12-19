@@ -26,6 +26,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "mode.h"
+#include "muse_pair.h"
 #include "mu_debug.h"   // mu.h と g_mu_swap
 #include "robot/robot.h"
 #include "sc_console.h"
@@ -445,6 +446,7 @@ static void console_line(char *line) {
 #if CONFIG_SC_BOARD_MOSAICO   // USB で続けて送る中身を flash に書く（flash・crc。devices/mosaico_usb.c）・文字にする（stt pcm <サンプル数>。stt mic はマイクで聞く）。PC は agent/mosaico_usb_send.py
     if (mosaico_usb_command(line)) return;
     if (strncmp(line, "stt ", 4) == 0) return voice_stt_test(line + 4);
+    if (strcmp(line, "muse pair") == 0) muse_pair_request();
 #endif
 #if !CONFIG_SC_BOARD_QEMU
     if (strncmp(line, "sttfmt", 6) == 0) {   // クラウドに送る音の形式: sttfmt pcm / sttfmt opus <kbps> <complexity>（次に聞くときから）
@@ -563,6 +565,7 @@ static int read_byte(uint8_t *c) {
 }
 
 extern "C" void app_main(void) {
+    if (muse_pair_wanted()) muse_pair_run();   // Muse とのペアリングだけの起動。戻らない
     voice_init();   // 内蔵 RAM の大きな連続領域は、ほかより先に取る
     voice_listen_init();   // 文字起こしのモデル（区画を mmap する）も、起動のタスクで開く
     start_log();

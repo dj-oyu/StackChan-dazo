@@ -6,7 +6,7 @@ set(device_srcs "voice/tts.cpp" "voice/stt.cpp" "voice/cloud_stt.cpp" "voice/lis
 if(CONFIG_SC_BOARD_QEMU)
     list(APPEND srcs "devices/qemu.cpp")
 elseif(CONFIG_SC_BOARD_MOSAICO)   # 読み上げと文字起こしはある。ウェイクワード・Realtime・カメラはない
-    list(APPEND srcs "devices/mosaico.cpp" "devices/mosaico_usb.c" ${device_srcs})
+    list(APPEND srcs "devices/mosaico.cpp" "devices/mosaico_usb.c" "muse_pair.cpp" ${device_srcs})
 else()
     list(APPEND srcs "devices/cores3.cpp" ${device_srcs} "voice/realtime.cpp" "voice/rt.cpp" "devices/mic.cpp" "devices/pcm.cpp" "devices/arena.cpp" "devices/charlcd.cpp" "devices/marquee.cpp")
 endif()
@@ -15,7 +15,7 @@ idf_component_register(
     INCLUDE_DIRS "."
     REQUIRES sc_core sc_console face3d lipsync mu esp_partition esp_driver_uart esp_driver_usb_serial_jtag esp_driver_i2c esp_driver_i2s esp_driver_spi
              esp_lcd esp_timer nvs_flash esp_wifi esp_netif esp_event esp_http_server esp_http_client
-             esp-tls mbedtls zclaw draw skk_core tts_dict esp_partition jscan)
+             esp-tls mbedtls zclaw draw skk_core tts_dict esp_partition jscan muse_link)
 # 板ごとの部品（BSP など）は idf_component.yml の rules で選び、そこから REQUIRES に入る
 if(NOT CONFIG_SC_BOARD_QEMU)
     target_link_options(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=mbedtls_ssl_conf_ca_cb" "-Wl,--wrap=xTaskCreatePinnedToCore")   # net/net.cpp

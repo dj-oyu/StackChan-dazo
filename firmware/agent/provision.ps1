@@ -47,6 +47,7 @@ $items["stt_key"] = Read-Plain "Hugging Face のトークン（クラウドの�
 $items["stt_url"] = ConvertTo-SpaceUrl (Read-Plain "クラウドの文字起こしの Space（ページの URL か「ユーザー名/Space名」）" -Secret)
 $items["music_key"] = Read-Plain "Hugging Face のトークン（曲を作る Space 用。文字起こしと同じトークンを使うなら空のまま）" -Secret
 $items["music_url"] = ConvertTo-SpaceUrl (Read-Plain "曲を作る Space（ページの URL か「ユーザー名/Space名」）" -Secret) "music"
+$items["muse_sdk"] = Read-Plain "Muse の SDK トークン（ESP-Mosaico のペアリング用。gadgets.muse.ai/settings/sdk-tokens で作る）" -Secret
 
 $lines = @()
 foreach ($k in $items.Keys) { if ($items[$k]) { $lines += "cfg $k $($items[$k])" } }

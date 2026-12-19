@@ -117,6 +117,7 @@ bool net_save_config(const char *key, const char *value) {
     known = known || (strcmp(key, "oai_key") == 0 && strlen(value) < 256);   // OpenAI の鍵（Realtime。voice/realtime.cpp が読む）。本体では打たない
     known = known || (strcmp(key, "stt_key") == 0 && strlen(value) < 128) || (strcmp(key, "stt_url") == 0 && strlen(value) < 160);   // クラウドの文字起こし（voice/cloud_stt.cpp）
     known = known || (strcmp(key, "music_key") == 0 && strlen(value) < 128) || (strcmp(key, "music_url") == 0 && strlen(value) < 160);   // 曲を作る Space（net/music.cpp）
+    known = known || (strcmp(key, "muse_sdk") == 0 && strlen(value) < 97);   // Muse の SDK トークン（muse_pair.cpp）
     for (const char *p = value; *p; p++) known = known && (unsigned char)*p >= ' ' && *p != 0x7f;   // 見えない字（貼り付けの失敗など）は書かない
     nvs_handle_t h;
     if (!known || nvs_open("sc", NVS_READWRITE, &h) != ESP_OK) return false;

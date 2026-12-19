@@ -251,6 +251,27 @@ pwsh -File firmware/agent/dict.ps1 -Jisyo SKK-JISYO.ML -Port COM9
 - 行数と 1 行の長さには上限がある（`main/apps/log.h`）。PSRAM に置くので、再起動すると消える（異常終了する直前の行も残らない）
 - 時刻は、起動してからの時間。日時ではない
 
+#### Muse アプリとつなぐ（デバイストークンを受け取る）
+
+`muse pair` で、液晶・タッチ・USB のコンソール・BLE だけの起動に切り替わり、Muse アプリから BLE でデバイストークンを受け取ります。BLE は普段の起動では動きません（内蔵 RAM がほぼ空のため）。まだ、受け取ったトークンで Muse につなぐところはありません。
+
+1. `python firmware/fetch_repos.py agent/muse-gadget-sdk` で SDK を取ってきて、ビルドして書き込む
+2. `provision.ps1` で、Wi-Fi と「Muse の SDK トークン」（[gadgets.muse.ai/settings/sdk-tokens](https://gadgets.muse.ai/settings/sdk-tokens) で作る）を入れる
+3. USB のコンソールに `muse pair` と打つ。再起動して、画面に `MuseGadget-StackChan-XXXXXX` と出る
+4. Muse アプリの Settings → Devices → Developer mode で Allow community devices を入れ、Devices でその名前を選ぶ
+5. 本体に「Muse アプリとつなぎますか？」と出たら「つなぐ」を押す
+6. アプリが Wi-Fi を選ぶ画面を出したら、1 つだけ出る名前（本体に設定済みの Wi-Fi）を選ぶ。パスワードは要らない。本体はここではつながないので、アプリの「つながった」は、Wi-Fi を確かめた結果ではない
+7. 「つながりました」と出たら、自分で普段の起動に戻る
+
+「やめる」、電源の入れ直し、コンソールの `reboot`、だれもつながない 10 分のどれでも、普段の起動に戻ります。この間もコンソールの `cfg`・`flash`・`crc` は使えます。
+
+| NVS | 中身 |
+|---|---|
+| `sc` / `muse_sdk` | SDK トークン（`provision.ps1`） |
+| `muse` / `set` | 受け取った組を 1 つの blob で: node_id、アクセストークン、リフレッシュトークン、ユーザー名、API の URL、Noise のホスト、VM（`main/muse_pair.cpp` の `commit`） |
+
+つなぎ直すと、組は丸ごと入れ替わります。保存に失敗したら、前の組が残ります。NVS は暗号化していません。ペアリングの手順と暗号は Muse Gadget SDK の `mg_link_setup` で、`components/muse_link` がそれを NimBLE につなぎます。
+
 ## 本体で設定を入れる
 
 PC なしで、本体だけで Wi-Fi・Telegram・Tailscale・Claude の設定を入れられます（PC から入れる `provision.ps1` も使えます）。

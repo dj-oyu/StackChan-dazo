@@ -58,8 +58,8 @@
       "max_files": 2
     },
     "firmware/agent/main": {
-      "max_lines": 7548,
-      "max_files": 54
+      "max_lines": 7880,
+      "max_files": 56
     },
     "firmware/agent/components/zclaw": {
       "max_lines": 1234,
@@ -99,6 +99,10 @@
     },
     "firmware/agent/components/mu_ttf": {
       "max_lines": 453,
+      "max_files": 2
+    },
+    "firmware/agent/components/muse_link": {
+      "max_lines": 200,
       "max_files": 2
     },
     "firmware/test/mu_suite/main": {
@@ -178,6 +182,7 @@
     ]
   },
   "reasons": [
+    "Muse アプリから BLE でデバイストークンを受け取る、専用の起動（コンソールの muse pair。ESP-Mosaico だけ）を追加: main +332 行・2 ファイル（muse_pair.cpp・muse_pair.h）、NimBLE とのつなぎ components/muse_link を 200 行・2 ファイルで新設。手順と暗号は Muse Gadget SDK のものをそのまま使う。",
     "Mosaico の SG90 選択時だけ H1 の UART を止め、2 軸 PWM と待機時の首の配分を追加。main +78 行・1 ファイル。変換・微小変化・遠隔操作を検査するため host +38 行・1 ファイル、motion_test.cpp は 415 行。",
     "HN112 の取得時と再利用時に不正な重みを拒否し、既存ファイルを保護するオフライン試験を追加（host +1 ファイル、run.sh を含め +31 行）。",
     "next/main の上限を 6010 行・49 ファイルに：AEC を別のタスクに分け（読むタスクで AEC をかけるとマイクの DMA があふれ、参照とずれた）、Realtime のときは作業領域（内蔵 RAM）から借りて作る devices_aec を足した（PSRAM では 1 回分 32 ms の音に平均 18〜23 ms）。mic.cpp が 400 行を超えたので、エコーの試しを devices/echo.cpp に分けた",

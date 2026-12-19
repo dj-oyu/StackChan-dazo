@@ -46,3 +46,18 @@ CONFIG_TINYUSB_CDC_TX_BUFSIZE=4096
 # AES はソフトウェアで。ハードウェアの AES は DMA で動き、PSRAM の TLS の作業領域を内蔵 RAM に写してから暗号化するので、
 # 内蔵 RAM がほぼ空の ESP-Mosaico では TLS が「esp-aes: Failed to allocate memory」で落ちた（2026-12-11。voice/cloud_stt.cpp）
 CONFIG_MBEDTLS_HARDWARE_AES=n
+# Muse アプリとのペアリング（main/muse_pair.cpp）の BLE。使うのは専用の起動だけで、普段の起動では始めない。
+# 普段の起動でも減るのは、静的に取られる内蔵 RAM だけ（約 20 KB。ほとんどがコントローラーのコード）。要らない機能は切り、ホストのメモリは PSRAM に置く。
+# コントローラーのコードは PSRAM に移さない: 割り込みは flash に書く間も動き、フォントの区画を mmap しているとその間はキャッシュが止まる
+CONFIG_BT_ENABLED=y
+CONFIG_BT_NIMBLE_ENABLED=y
+CONFIG_BTDM_CTRL_MODE_BLE_ONLY=y
+CONFIG_BT_NIMBLE_MEM_ALLOC_MODE_EXTERNAL=y
+CONFIG_BT_NIMBLE_ROLE_CENTRAL=n
+CONFIG_BT_NIMBLE_ROLE_OBSERVER=n
+CONFIG_BT_NIMBLE_GATT_CLIENT=n
+CONFIG_BT_NIMBLE_SECURITY_ENABLE=n
+CONFIG_BT_NIMBLE_50_FEATURE_SUPPORT=n
+CONFIG_BT_NIMBLE_MAX_CONNECTIONS=1
+CONFIG_BT_NIMBLE_ATT_PREFERRED_MTU=256
+CONFIG_BT_NIMBLE_DTM_MODE_TEST=n

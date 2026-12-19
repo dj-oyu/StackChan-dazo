@@ -91,6 +91,8 @@ agent/esp-mosaico-bsp/
 agent/build_mosaico/
 # SVG の変換（MIT。fetch_repos.py が取ってくる。描く側は PC の agent/svg_bridge.py と Guition が使う）
 agent/svg/
+# Muse Gadget SDK（Apache-2.0。fetch_repos.py が取ってくる。ESP-Mosaico の BLE ペアリングが mg_link_setup だけを使う）
+agent/muse-gadget-sdk/
 # cJSON（MIT。fetch_repos.py が取ってくる。ファームには入れず、PC のテストで jscan の答え合わせに使うだけ）
 test/cjson/
 # 音声の部品のモデルと辞書（agent/voice_data.ps1 が取ってくる。配布元のライセンスのまま。Git に入れない）
