@@ -17,17 +17,17 @@
   "spec_max_events": 68,
   "files": {
     "_doc": "ファイルごとの行数の上限（空行・コメントも数える）",
-    "firmware/spec/stackchan.qnt": 1059,
+    "firmware/spec/stackchan.qnt": 1060,
     "firmware/components/sc_core/sc_core.c": 565,
-    "firmware/agent/components/draw/draw.cpp": 514,
+    "firmware/agent/components/draw/draw.cpp": 515,
     "firmware/components/sc_core/include/sc_core.h": 225,
     "firmware/agent/main/devices/cores3.cpp": 478,
-    "firmware/agent/main/main.cpp": 748,
+    "firmware/agent/main/main.cpp": 751,
     "firmware/agent/main/voice/tts.cpp": 454,
     "firmware/agent/components/face3d/face3d_data.cpp": 2020,
     "firmware/agent/components/face3d/raster.cpp": 704,
     "firmware/agent/components/face3d/rain.cpp": 570,
-    "firmware/agent/components/zclaw/zc_json.c": 502,
+    "firmware/agent/components/zclaw/zc_json.c": 514,
     "firmware/agent/components/draw/document.cpp": 777,
     "firmware/agent/components/jscan/jscan.c": 560,
     "firmware/test/host/motion_test.cpp": 415,
@@ -46,7 +46,7 @@
       "max_files": 5
     },
     "firmware/test/host": {
-      "max_lines": 6707,
+      "max_lines": 6721,
       "max_files": 43
     },
     "firmware/tools/harness": {
@@ -58,11 +58,11 @@
       "max_files": 2
     },
     "firmware/agent/main": {
-      "max_lines": 8798,
+      "max_lines": 8803,
       "max_files": 64
     },
     "firmware/agent/components/zclaw": {
-      "max_lines": 1264,
+      "max_lines": 1278,
       "max_files": 10
     },
     "firmware/agent/components/face3d": {
@@ -186,6 +186,7 @@
     ]
   },
   "reasons": [
+    "カメラ映像・Producer・Muse の接続・PR 22・PR 23 を 1 本に合わせた。上限は、それぞれの増えた分の和（stackchan.qnt 1060、draw.cpp 515、main.cpp 751）。",
     "main.cpp の上限 742 行: カメラ・Producer と Muse の接続を合わせた（muse_vm_start の 1 行）。main と test/host の上限は、両方の増えた分の和。",
     "Muse の VM につながって命令を待つ所を追加（ユーザーの希望。ESP-Mosaico だけ）: 受け答えと API の本文 components/muse_vm を 420 行・4 ファイルで新設、つなぐ所 main/muse_vm.cpp で main +330 行・1 ファイル、テスト muse_test.c と run.sh で test/host +196 行・1 ファイル。Noise と WebSocket は Muse Gadget SDK のものを使う。",
     "Muse アプリから BLE でデバイストークンを受け取る、専用の起動（コンソールの muse pair。ESP-Mosaico だけ）を追加: main +332 行・2 ファイル（muse_pair.cpp・muse_pair.h）、NimBLE とのつなぎ components/muse_link を 200 行・2 ファイルで新設。手順と暗号は Muse Gadget SDK のものをそのまま使う。",
@@ -316,6 +317,7 @@
     "2026-12-19: CoreS3 と Mosaico 共通の音声送信範囲と、録音用メモリがない場合・無発話の場合のテストを追加（test/host 6208 → 6214 行）",
     "2026-12-19: 音楽の道具 robot_music（ユーザーの希望: 曲を作らせ、絵と同じ線で Guition のスピーカーへ流す）。流す順番と送り直しは PC で試せる song.cpp・song.h（+2 ファイル）、絵と同じ線に載せる所は draw.cpp、Space への頼みと受け取りは main/net/music.cpp・music.h（+2 ファイル）。仕様の ToolKind は Draw のまま（ほかの画面に出すだけで、状態は何も変えない）。draw.cpp 440 → 506、draw 1990 → 2146、zc_json.c 454 → 474、zclaw 1214 → 1234、test/host 6245 → 6308、agent/main 51 → 53 ファイル",
     "2026-12-19: 歌入りを頼まれたのに歌詞を渡し忘れた頼みを song.cpp で見分けて書き直させ、作りかけの曲をやめて頼み直せるようにした（ユーザーの希望）。draw 2146 → 2158、agent/main 7467 → 7470、test/host 6308 → 6314 行",
-    "2026-12-19: 鳴っている曲を話し声と取り違えて返事をしたので、曲の間は返事の続きを聞かない（実機で起きた不具合。顔を触れば聞く）。判断は PC で試せる song.cpp、曲が流れているかは draw.cpp、会話を終えるのは main.cpp。draw 2158 → 2174（draw.cpp 506 → 513）、agent/main 7470 → 7473、test/host 6314 → 6319 行"
+    "2026-12-19: 鳴っている曲を話し声と取り違えて返事をしたので、曲の間は返事の続きを聞かない（実機で起きた不具合。顔を触れば聞く）。判断は PC で試せる song.cpp、曲が流れているかは draw.cpp、会話を終えるのは main.cpp。draw 2158 → 2174（draw.cpp 506 → 513）、agent/main 7470 → 7473、test/host 6314 → 6319 行",
+    "2026-12-19: 絵と曲に動きを付けた 3 つの呼び出しで返事を丸ごと捨てていたので、上限を 2 → 4 にした。読めなかった返事は、stop_reason とブロックの種類だけをログに残す（chat_shape）。zc_json.c 474 → 486、zclaw 1234 → 1248、agent/main 7470 → 7475、test/host 6314 → 6328 行"
   ]
 }

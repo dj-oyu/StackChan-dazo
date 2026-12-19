@@ -236,6 +236,11 @@ static void await_llm() {
             else if (s_result == ZCLAW_LIMIT) e.llm = SC_R_RATE_LIMITED;
             else if (s_result == ZCLAW_TOO_LARGE) e.llm = SC_R_ERR_PARSE;
         }
+        if (s_result == ZCLAW_DONE && e.llm == SC_R_ERR_PARSE) {
+            static char shape[200];
+            chat_shape(s_body, strlen(s_body), shape, sizeof shape);
+            ESP_LOGW(TAG, "読めなかった返事の形: %s", shape);
+        }
         s_net = NET_IDLE;
         if (e.llm == SC_R_TOOLS) e.tools_len = s_chat.calls;
         if (e.llm == SC_R_PAUSED) ESP_LOGI(NOTE, "Web で調べている途中。続きを頼む");

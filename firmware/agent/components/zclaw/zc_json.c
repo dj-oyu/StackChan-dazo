@@ -433,6 +433,18 @@ sc_llm_kind_t chat_accept(Chat *c, int status, const char *body, size_t len) {
     return SC_R_ERR_PARSE;
 }
 
+void chat_shape(const char *body, size_t len, char *out, size_t cap) {
+    js_val f[3], b, root = js_parse(body, len);
+    js_get_keys(root, &s_top, f);
+    if (js_str(f[T_STOP], out, cap) < 0) snprintf(out, cap, js_type(root) == JS_OBJ ? "stop_reason がない" : "JSON ではない");
+    for (js_iter it = js_iter_begin(f[T_CONTENT]); js_next(&it, NULL, &b);) {
+        char type[40] = "?";
+        js_str(js_get(b, "type"), type, sizeof type);
+        size_t n = strlen(out);
+        snprintf(out + n, cap - n, " %s", type);
+    }
+}
+
 // content の i 番目の tool_use の中身を f に引く
 static bool nth_call(const Chat *c, int i, js_val f[5]) {
     js_iter it = js_iter_begin(c->content);
