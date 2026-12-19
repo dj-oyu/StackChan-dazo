@@ -3,6 +3,7 @@
 
   python mosaico_usb_send.py flash [0x20000=build_mosaico/stackchan-agent.bin ...]   # default: the app; then reboots
   python mosaico_usb_send.py stt a.wav [b.wav ...]                                 # 16 kHz mono 16-bit wavs
+  python mosaico_usb_send.py snapshot photo.jpg  # one JPEG, no overwrite
   python mosaico_usb_send.py mic [times]                                           # listen with the board's mic
 
 The app must already have the `flash` / `stt pcm` console commands (devices/mosaico_usb.c, voice/stt.cpp).
@@ -137,6 +138,45 @@ def stt(paths):
         say(f"{path}: {r}")
 
 
+def read_snapshot(c):
+    header = c.wait("cam: ", 15)
+    if not header or not header.startswith("cam: jpeg "):
+        raise RuntimeError(header or "no camera reply")
+    _, _, count, checksum = header.split()
+    size = int(count)
+    if not 4 <= size <= 65536:
+        raise ValueError("bad image size")
+    data = bytearray()
+    end = time.monotonic() + 12
+    while len(data) < size:
+        line = c.wait("cam: ", max(0, end - time.monotonic()))
+        if not line or line == "cam: end":
+            raise ValueError("short image")
+        _, offset, payload = line.split()
+        if int(offset, 16) != len(data) or len(payload) > 256:
+            raise ValueError("bad camera chunk")
+        data.extend(bytes.fromhex(payload))
+    if len(data) != size or zlib.crc32(data) != int(checksum, 16):
+        raise ValueError("camera CRC mismatch")
+    if not data.startswith(b"\xff\xd8") or not data.endswith(b"\xff\xd9"):
+        raise ValueError("invalid JPEG")
+    return data
+
+
+def snapshot(path):
+    if os.path.exists(path):
+        sys.exit(f"already exists: {path}")
+    c = Console()
+    try:
+        c.send("snapshot")
+        data = read_snapshot(c)
+    finally:
+        c.s.close()
+    with open(path, "xb") as f:
+        f.write(data)
+    say(f"JPEG {len(data)} bytes, CRC OK: {path}")
+
+
 def mic(times):
     c = Console()
     if sys.stdin.isatty():
@@ -157,11 +197,13 @@ def mic(times):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) < 2 or sys.argv[1] not in ("flash", "stt", "mic"):
+    if len(sys.argv) < 2 or sys.argv[1] not in ("flash", "stt", "mic", "snapshot"):
         print(__doc__); sys.exit(2)
     if sys.argv[1] == "flash":
         args = sys.argv[2:] or [f"0x20000={os.path.join(HERE, 'build_mosaico', 'stackchan-agent.bin')}"]
         flash([(int(a.split("=", 1)[0], 16), a.split("=", 1)[1]) for a in args])
+    elif sys.argv[1] == "snapshot":
+        snapshot(sys.argv[2] if len(sys.argv) > 2 else "photo.jpg")
     elif sys.argv[1] == "mic":
         mic(int(sys.argv[2]) if len(sys.argv) > 2 else 1)
     else:

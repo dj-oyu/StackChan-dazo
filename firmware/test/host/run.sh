@@ -13,6 +13,7 @@ out="${OUT:-$here/build}"   # 同時に別のテストを回すときは OUT で
 # 過剰設計・過剰実装の検査（budget.json）。ここで落ちたら、テストより先に直す
 python "$here/../../tools/harness/check.py"
 python -B "$here/hn112_test.py"
+python -B "$here/camera_usb_test.py"
 rm -rf "$out"; mkdir -p "$out/traces"
 
 exe="$out/sc_replay"
@@ -39,6 +40,8 @@ agent="$here/../../agent"
 pids+=("$!:motion")
 (zig cc -x c++ -std=c++17 -I"$agent/main/devices" "$here/sg90_test.cpp" -o "$out/sg90_test.exe" && "$out/sg90_test.exe") >"$log/sg90.txt" 2>&1 &
 pids+=("$!:sg90")
+(zig cc -x c++ -std=c++17 -DCONFIG_SC_BOARD_MOSAICO=1 -I"$agent/main" -I"$agent/main/apps" -I"$agent/main/devices" "$agent/main/apps/photo.cpp" "$here/camera_test.cpp" -o "$out/camera_test.exe" && "$out/camera_test.exe") >"$log/camera.txt" 2>&1 &
+pids+=("$!:camera")
 (zig c++ -std=c++17 -O1 -g -Wall -Wextra -Werror -I"$agent/components/lipsync/include" "$agent/components/lipsync"/*.cpp "$here/lips_test.cpp" -o "$out/lips_test.exe" && "$out/lips_test.exe") >"$log/lips.txt" 2>&1 &
 pids+=("$!:lips")
 

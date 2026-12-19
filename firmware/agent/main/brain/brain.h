@@ -23,4 +23,4 @@ void brain_init(const BrainPorts &ports);
 // 主のタスクから呼び続ける。w は今の状態
 void brain_tick(const sc_world_t *w);
 // 本体のキーボードで打った文（受信キューに入った直後に呼ぶ）
-void brain_typed(const char *text);
+void brain_typed(const char *text, char *photo = nullptr);   // photo は所有権を渡す
