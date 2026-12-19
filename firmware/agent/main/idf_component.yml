@@ -49,6 +49,10 @@ dependencies:
     version: "2.7.0"
     rules:
       - if: "target in [esp32s3, esp32s31]"
+  espressif/esp_h264:   # 映像を隣の画面に流す（devices/vstream.cpp）。S31 はソフトのエンコーダー（1.5 から S31 に対応）
+    version: "^1.5.1"
+    rules:
+      - if: "target == esp32s31"
   espressif/esp_lcd_touch:   # BSP の display.h が使うのに、BSP が出していない
     version: "^1.1"
     rules:

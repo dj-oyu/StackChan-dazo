@@ -27,7 +27,7 @@ static const char *FAIL[] = {"FTruncated", "FRejected", "FBadResponse", "FRateLi
 static const char *MOOD[] = {"Calm", "Thinking", "Replying", "Sorry"};
 static const char *EVENT[] = {
     "bootDone", "onboardSkip", "guideNext", "guidePrev",
-    "settingsOpen", "settingsClose", "settingsReboot", "outfitNext", "providerNext",
+    "settingsOpen", "settingsClose", "settingsReboot", "outfitNext", "providerNext", "streamToggle", "streamEnd",
     "logOpen", "logSwitch", "logScroll", "logClose", "bubbleShow",
     "sleep", "touch",
     "kbdSetting", "kbdAsk", "kbdCancel",
@@ -188,8 +188,8 @@ void sc_console_dump(const sc_world_t *w) {
     dump_kb("kb", &w->kb);
     printf("\"kbdItem\":%d,\"field\":%s,", (int)w->kbd_item, b(w->field));
     dump_kb("draft", &w->draft);
-    printf("\"log\":\"%s\",\"logBack\":%d,\"bubble\":%d,\"outfit\":\"%s\",\"provider\":\"%s\",", LOGVIEW[w->log],
-           (int)w->log_back, (int)w->bubble, OUTFIT[w->outfit], PROVIDER[w->provider]);
+    printf("\"log\":\"%s\",\"logBack\":%d,\"bubble\":%d,\"outfit\":\"%s\",\"provider\":\"%s\",\"stream\":%s,", LOGVIEW[w->log],
+           (int)w->log_back, (int)w->bubble, OUTFIT[w->outfit], PROVIDER[w->provider], b(w->stream));
     const sc_voice_t *v = &w->voice;
     printf("\"voice\":{\"phase\":\"%s\",\"n\":{\"heard\":%d,\"answered\":%d,\"interrupted\":%d,\"bannered\":%d,\"abandoned\":%d}},",
            VPHASE[v->phase], (int)v->heard, (int)v->answered, (int)v->interrupted, (int)v->bannered, (int)v->abandoned);

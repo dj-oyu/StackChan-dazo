@@ -148,6 +148,7 @@ typedef struct {
     int32_t bubble;   // 返事の吹き出しの、まだ読んでいないページ数（0 なら出さない）
     sc_outfit_t outfit;   // 再起動しても残る（呼ぶ側が保存し、sc_init に渡す）
     sc_provider_t provider;   // 同じく、再起動しても残る
+    bool stream;              // カメラの映像を隣の画面に流している（再起動で消える）
     sc_voice_t voice;     // VChat の中身
     bool configured, time_synced; int32_t cron_count;   // configured は起動のときに決まる
     bool wifi, internet, tailnet, remote;
@@ -163,7 +164,7 @@ typedef struct {
 // ---------- 遷移（Quint の action と 1 対 1） ----------
 typedef enum {
     SC_EV_BOOT_DONE, SC_EV_ONBOARD_SKIP, SC_EV_GUIDE_NEXT, SC_EV_GUIDE_PREV,
-    SC_EV_SETTINGS_OPEN, SC_EV_SETTINGS_CLOSE, SC_EV_SETTINGS_REBOOT, SC_EV_OUTFIT_NEXT, SC_EV_PROVIDER_NEXT,
+    SC_EV_SETTINGS_OPEN, SC_EV_SETTINGS_CLOSE, SC_EV_SETTINGS_REBOOT, SC_EV_OUTFIT_NEXT, SC_EV_PROVIDER_NEXT, SC_EV_STREAM_TOGGLE, SC_EV_STREAM_END,
     SC_EV_LOG_OPEN, SC_EV_LOG_SWITCH, SC_EV_LOG_SCROLL, SC_EV_LOG_CLOSE, SC_EV_BUBBLE_SHOW,
     SC_EV_SLEEP, SC_EV_TOUCH,
     SC_EV_KBD_SETTING, SC_EV_KBD_ASK, SC_EV_KBD_CANCEL,

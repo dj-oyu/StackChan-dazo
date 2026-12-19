@@ -138,11 +138,11 @@ int main() {
     tap(20, 100);
     CHECK(w.kbd == SC_KSETTING && w.kbd_item == 2);
     tap(300, 20);
-    // 下の段は「戻る」「服装」「音声」「再起動」。服装と音声（AI プロバイダー）は押すたびに替わる。となりのボタンへすべらせたら何もしない
+    // 下の段は「戻る」「服装」「音声」「カメラ」「再起動」。服装・音声（AI プロバイダー）・カメラは押すたびに替わる。となりのボタンへすべらせたら何もしない
     tap(100, 220);
     CHECK(w.screen == SC_SETTINGS && w.outfit == SC_HACKER);
     tap(62, 230);
-    tap(145, 190);
+    tap(110, 190);
     CHECK(w.outfit == SC_HACKER && w.kbd == SC_KOFF);
     feed(true, 100, 220);
     feed(true, 200, 220);
@@ -150,8 +150,12 @@ int main() {
     CHECK(w.screen == SC_SETTINGS && w.outfit == SC_HACKER && w.provider == SC_PTEXT);
     tap(152, 220);
     CHECK(w.provider == SC_PREALTIME && w.outfit == SC_HACKER);
-    tap(235, 190);
-    CHECK(w.provider == SC_PTEXT && w.screen == SC_SETTINGS);
+    tap(175, 190);
+    CHECK(w.provider == SC_PTEXT && w.screen == SC_SETTINGS && !w.stream);
+    tap(230, 220);
+    CHECK(w.stream && w.screen == SC_SETTINGS);
+    tap(240, 190);
+    CHECK(!w.stream && w.provider == SC_PTEXT);
     tap(30, 220);
     CHECK(w.screen == SC_AVATAR && w.outfit == SC_HACKER);
     post(SC_EV_SETTINGS_OPEN);
