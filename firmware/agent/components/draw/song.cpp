@@ -1,5 +1,7 @@
 #include "song.h"
+#include "draw.h"
 #include <string.h>
+#include <strings.h>
 
 static constexpr int64_t kStuckUs = 600 * 1000, kLostUs = 10 * 1000 * 1000;
 
@@ -32,6 +34,16 @@ size_t song_part(Song &s, int64_t now, uint8_t *out) {
     s.sent += (uint32_t)n;
     s.marked = !n;
     return kSongHead + n;
+}
+
+bool song_lyrics_forgotten(js_val input) {
+    static const char kNone[] = "instrumental";
+    char head[64];
+    const js_val caption = js_get(input, "caption");
+    if (js_str(js_get(input, "lyrics"), head, sizeof head) > 0)
+        for (const char *p = head; *p; p++) if ((unsigned char)*p > ' ') return false;
+    for (size_t i = 0; i + sizeof kNone - 1 <= caption.n; i++) if (!strncasecmp(caption.p + i, kNone, sizeof kNone - 1)) return false;
+    return true;
 }
 
 void song_heard(Song &s, uint32_t id, uint32_t have, int state, int64_t now) {

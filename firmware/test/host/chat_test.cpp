@@ -159,6 +159,7 @@ int main() {
             chat_begin(&c, "x", false);
             r = request(c);
             CHECK(has(r, "\"name\":\"robot_music\"") && count(r, "\"role\"") == 1);
+            CHECK(has(r, R"("required":["caption","lyrics"])"));   // 省けると、歌入りでも歌詞を書かない
             j = cJSON_Parse(r.c_str()), loose = 0;
             cJSON_ArrayForEach(t, cJSON_GetObjectItem(j, "tools")) if (cJSON_IsTrue(cJSON_GetObjectItem(t, "strict"))) loose += optional(cJSON_GetObjectItem(t, "input_schema"));
             CHECK(j && loose <= 24);

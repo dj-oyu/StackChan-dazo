@@ -1,5 +1,6 @@
 // 絵の道具（agent/components/draw/drawing.cpp）のテスト。引数の JSON から IR を作り、相手の側（agent/svg の renderer）で描いた画素を見る
 #include "document.h"
+#include "draw.h"
 #include "song.h"
 #include "source.h"
 #include <math.h>
@@ -64,6 +65,10 @@ static void songs() {
     CHECK(!song_part(s, 72 * 1000 * 1000, part) && s.state == SONG_LOST);
     song_start(s, 6, 0), song_put(s, in, 100), song_part(s, 0, part), song_heard(s, 6, 100, 2, 1);
     CHECK(s.state == SONG_LOST);   // 全部渡す前に、相手がやめた
+    // 歌のある曲なのに、歌詞を忘れた頼みを見分ける
+    auto forgot = [](const char *json) { return song_lyrics_forgotten(js_parse(json, strlen(json))); };
+    CHECK(forgot(R"({"caption":"Bright J-pop, female vocals"})") && forgot(R"({"caption":"calm piano","lyrics":" \n"})"));
+    CHECK(!forgot(R"({"caption":"calm piano, Instrumental"})") && !forgot(R"({"caption":"J-pop","lyrics":"[Verse 1]\nおはよう"})"));
 }
 
 static bool read(const std::string &json) {

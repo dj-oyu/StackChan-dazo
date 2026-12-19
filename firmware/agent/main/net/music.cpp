@@ -10,17 +10,20 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/idf_additions.h"
+#include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "nvs.h"
 
 static const char *TAG = "music", *NOTE = "sc";
 static constexpr size_t kBodyMax = 24 * 1024, kChunk = 4096;   // 歌詞と説明は、合わせて 4096 字まで
-static constexpr int64_t kRefusedUs = 6 * 1000 * 1000, kMadeUs = 180LL * 1000 * 1000, kGapUs = 30 * 1000 * 1000;
+static constexpr int64_t kRefusedUs = 6 * 1000 * 1000, kMadeUs = 180LL * 1000 * 1000, kGapUs = 30 * 1000 * 1000, kTurnUs = 60 * 1000 * 1000;
 static char s_key[128], s_url[160];
-static char *s_body;                        // 頼む中身。s_busy の間は、通信のタスクが読む
-static size_t s_len;
+static char *s_body, *s_next;               // 通信のタスクが頼んでいる中身 / 次に頼む中身。入れ替えるときは s_lock を取る
+static size_t s_len, s_next_len;
+static SemaphoreHandle_t s_lock;
 static TaskHandle_t s_task;
-static std::atomic<bool> s_busy, s_stop, s_sounding;   // 頼んでから受け取り終わるまで / もう要らない / 曲が届き始めた
+static std::atomic<bool> s_busy, s_stop, s_sounding;   // 頼んでから受け取り終わるまで / 今のはもう要らない / 曲が届き始めた
+static std::atomic<bool> s_queued;          // s_next に、次の頼みがある
 static std::atomic<const char *> s_why;     // できなかった訳
 static int64_t s_asked;                     // 0 でなければ、断られるかを待っている
 
@@ -45,10 +48,12 @@ bool music_ready() {
     return s_key[0] && s_url[0] && draw_song_ready();
 }
 
+static const char *const kTurn = "曲を作るサーバーが、まだ前の曲を作っているよ。少し待って、もう一度頼んでね。";
+
 static const char *refusal(int status) {
     switch (status) {
     case 401: case 403: case 404: return "曲を作るサーバーの、鍵か場所の設定が合っていないみたい。";
-    case 409: return "曲を作るサーバーが、まだ前の曲を作っているよ。少し待って、もう一度頼んでね。";
+    case 409: return kTurn;
     case 422: return "曲の頼み方がうまく伝わらなかった。";
     case 429: return "今日使える分の曲作りは、もう使い切ったみたい。";
     case 502: case 503: case 504: return "曲を作るサーバーが、まだ起きている途中だよ。数分たったら、もう一度頼んでね。";
@@ -82,7 +87,10 @@ static const char *make(esp_http_client_handle_t h, char *buf) {
     int64_t last = esp_timer_get_time();
     for (;;) {
         const int n = esp_http_client_read(h, buf, total ? (int)kChunk : 512);
-        if (s_stop) return nullptr;
+        if (s_stop) {
+            if (total) draw_song_end();   // 次の曲に替えるときは、届いた所までは鳴らしておく
+            return nullptr;
+        }
         const int64_t now = esp_timer_get_time();
         if (n == -ESP_ERR_HTTP_EAGAIN && now - last < kGapUs) continue;
         if (n <= 0) break;
@@ -101,10 +109,25 @@ static const char *make(esp_http_client_handle_t h, char *buf) {
     return whole && total ? nullptr : kCut;
 }
 
+static bool take() {   // 次の頼みを取る。なければ、手が空いたことにする
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    const bool on = s_queued;
+    if (on) {
+        char *const was = s_body;
+        s_body = s_next, s_next = was, s_len = s_next_len;
+        s_stop = s_sounding = false, s_why = nullptr;
+    }
+    s_queued = false, s_busy = on;
+    xSemaphoreGive(s_lock);
+    return on;
+}
+
 static void task(void *) {
     char *buf = (char *)heap_caps_malloc(kChunk, MALLOC_CAP_SPIRAM);
+    int64_t since = 0;   // 0 でなければ、前の曲が片付くのを待って、同じものを頼み直している
     for (;;) {
-        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        if (!since)
+            while (!take()) ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
         esp_http_client_config_t c = {};
         c.url = s_url;
         c.method = HTTP_METHOD_POST;
@@ -121,39 +144,56 @@ static void task(void *) {
             why = make(h, buf);
             esp_http_client_cleanup(h);
         }
+        // Space は、やめた曲の初めの音ができるまで次を受けない
+        if (!since) since = esp_timer_get_time();
+        const bool again = why == kTurn && esp_timer_get_time() - since < kTurnUs;
+        for (int i = 0; again && !s_stop && i < 30; i++) vTaskDelay(pdMS_TO_TICKS(100));
+        if (again && !s_stop) continue;
+        since = 0;
+        xSemaphoreTake(s_lock, portMAX_DELAY);
         if (why && !s_stop) s_why = why;
-        s_busy = false;
+        xSemaphoreGive(s_lock);
     }
 }
 
 MusicResult music_call(const js_val *input, char *why, size_t n) {
     if (!input) {   // 断られたかを見る
         if (const char *bad = s_why.exchange(nullptr)) return s_asked = 0, snprintf(why, n, "%s", bad), MUSIC_BAD;
-        if (!s_sounding && s_busy && esp_timer_get_time() - s_asked < kRefusedUs) return MUSIC_WAIT;
+        const bool sounding = s_sounding && !s_queued;
+        if (!sounding && s_busy && esp_timer_get_time() - s_asked < kRefusedUs) return MUSIC_WAIT;
         s_asked = 0;
-        snprintf(why, n, s_sounding ? "曲が鳴り始めた。" : "曲を作り始めた。できしだい、画面のスピーカーで鳴り始める（30 秒から 1 分半ほどあと）。まだ鳴っていない。");
+        snprintf(why, n, sounding ? "曲が鳴り始めた。" : "曲を作り始めた。できしだい、画面のスピーカーで鳴り始める（30 秒から 1 分半ほどあと）。まだ鳴っていない。");
         return MUSIC_OK;
     }
     int64_t volume;
-    const bool louder = js_int(js_get(*input, "volume"), &volume), make = js_type(js_get(*input, "caption")) == JS_STR;
+    const bool louder = js_int(js_get(*input, "volume"), &volume), make = js_str(js_get(*input, "caption"), nullptr, 0) > 0;
     if (!draw_song_ready()) return snprintf(why, n, "曲を鳴らす画面がつながっていない。"), MUSIC_BAD;
     if (js_is_true(js_get(*input, "stop"))) {
         const bool making = s_busy;
-        s_stop = true;
+        if (s_lock) {
+            xSemaphoreTake(s_lock, portMAX_DELAY);
+            s_stop = true, s_queued = false;
+            xSemaphoreGive(s_lock);
+        }
         const bool on = draw_song_stop();
         return snprintf(why, n, on ? "曲を止めた。" : making ? "曲を作るのをやめた。" : "鳴っている曲はない。"), MUSIC_OK;
     }
     if (louder) draw_song_volume((int)(volume < 0 ? 0 : volume > 100 ? 100 : volume));
     if (!make) return snprintf(why, n, louder ? "音量を変えた。" : "caption か volume か stop のどれかが要る。"), louder ? MUSIC_OK : MUSIC_BAD;
     if (!music_ready()) return snprintf(why, n, "曲を作るサーバーの設定がない。"), MUSIC_BAD;
-    if (s_busy) return snprintf(why, n, "前に頼んだ曲を、まだ受け取っている。少し待ってから頼む。"), MUSIC_BAD;
+    if (song_lyrics_forgotten(*input)) return snprintf(why, n, "歌詞がないので、まだ頼んでいない。歌のある曲なら lyrics に歌詞を全部書き、歌のない曲なら caption に instrumental と書いて、もう一度呼ぶ。"), MUSIC_BAD;
+    if (!s_lock) s_lock = xSemaphoreCreateMutex();
     if (!s_body) s_body = (char *)heap_caps_malloc(kBodyMax, MALLOC_CAP_SPIRAM);
+    if (!s_next) s_next = (char *)heap_caps_malloc(kBodyMax, MALLOC_CAP_SPIRAM);
     // TLS の握手は 6〜7 KB ほどスタックを使う。flash に書かないので PSRAM に置く。声（コア 1）を待たせないよう、コア 0 の低い優先度で
-    if (!s_task) xTaskCreatePinnedToCoreWithCaps(task, "music", 12288, nullptr, 3, &s_task, 0, MALLOC_CAP_SPIRAM);
-    if (!s_body || !s_task || input->n > kBodyMax) return snprintf(why, n, "曲を頼む文が長すぎるか、置き場が足りない。"), MUSIC_BAD;
-    memcpy(s_body, input->p, s_len = input->n);   // 引数は Space の受ける形と同じ。volume と stop は読み飛ばされる
-    s_stop = s_sounding = false, s_why = nullptr, s_busy = true;
+    if (!s_task && s_lock && s_body && s_next) xTaskCreatePinnedToCoreWithCaps(task, "music", 12288, nullptr, 3, &s_task, 0, MALLOC_CAP_SPIRAM);
+    if (!s_task || input->n > kBodyMax) return snprintf(why, n, "曲を頼む文が長すぎるか、置き場が足りない。"), MUSIC_BAD;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    memcpy(s_next, input->p, s_next_len = input->n);   // 引数は Space の受ける形と同じ。volume と stop は読み飛ばされる
+    s_queued = s_busy = s_stop = true, s_why = nullptr;   // 作りかけの曲があれば、やめて替える
+    xSemaphoreGive(s_lock);
     s_asked = esp_timer_get_time();
+    ESP_LOGI(NOTE, "曲を頼む（歌詞 %d バイト）", (int)js_str(js_get(*input, "lyrics"), nullptr, 0));
     xTaskNotifyGive(s_task);
     return MUSIC_WAIT;
 }

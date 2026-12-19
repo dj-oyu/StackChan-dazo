@@ -132,12 +132,12 @@ static const char DOC_SCHEMA[] =
 // caption・lyrics・length は、曲を作る Space の受ける形と同じ（main/net/music.cpp がそのまま送る）
 static const char MUSIC_SCHEMA[] =
     "{\"type\":\"object\",\"properties\":{"
-    "\"caption\":{\"type\":\"string\",\"description\":\"どう聞こえる曲か。英語で 1〜2 文。ジャンル、声（歌がなければ instrumental）、主な楽器、気分、テンポの順に\"},"
-    "\"lyrics\":{\"type\":\"string\",\"description\":\"歌詞。[Verse 1] や [Chorus] の行で区切り、1 行に 1 フレーズ。くり返す所も毎回書く。歌のない曲では省く\"},"
+    "\"caption\":{\"type\":\"string\",\"description\":\"どう聞こえる曲か。英語で 1〜2 文。ジャンル、声（歌がなければ instrumental）、主な楽器、気分、テンポの順に。曲を作らないときは空\"},"
+    "\"lyrics\":{\"type\":\"string\",\"description\":\"歌詞。[Verse 1] や [Chorus] の行で区切り、1 行に 1 フレーズ。くり返す所も毎回書く。歌のない曲と、曲を作らないときは空\"},"
     "\"length\":{\"type\":\"string\",\"enum\":[\"short\",\"mid\",\"long\"],\"description\":\"約 75 秒、105 秒、150 秒\"},"
     "\"volume\":{\"type\":\"integer\",\"description\":\"音量。0〜100、初めは 60。10 で聞こえ方が少し変わる\"},"
     "\"stop\":{\"type\":\"boolean\",\"description\":\"true なら、鳴っている曲と作りかけの曲を止める\"}},"
-    "\"additionalProperties\":false}";
+    "\"required\":[\"caption\",\"lyrics\"],\"additionalProperties\":false}";   // lyrics を省けるようにすると、歌入りを頼まれても、歌詞を書かずに呼ぶ
 
 // Anthropic の側で動くツール（Web の検索・ページの取得）。結果は返事の content に入って返る。
 // 回数を絞る。コードが読み終えた結果（動的な絞り込み）は返事に入れさせず、返事と履歴を小さく保つ
@@ -252,9 +252,9 @@ static void write_head(Chat *c) {
         jw_key(w, "name"); jw_str(w, MUSIC); jw_key(w, "strict"); jw_bool(w, true);
         jw_key(w, "description"); jw_str(w,
             "新しい曲を作って、画面のスピーカーで鳴らす。曲か歌を作ってほしい、流してほしいと頼まれたときだけ使う（作れる量は 1 日ごとに決まっている）。"
-            "作るときは caption を書く。曲は 30 秒から 1 分半ほどあとに鳴り始めるので、返事では、作り始めたことだけを短く言う。鳴っている曲があれば、新しい曲に替わる。"
+            "作るときは caption を書く。歌のある曲は、lyrics に歌詞を全部書く。歌のない曲は、caption に instrumental と書く。曲は 30 秒から 1 分半ほどあとに鳴り始めるので、返事では、作り始めたことだけを短く言う。鳴っている曲や作りかけの曲があれば、新しい曲に替わる。"
             "知っている曲をそのまま鳴らすことはできない。実在の歌の歌詞は使わず、自分で書く。"
-            "音量だけを変えるときは volume だけ、止めるときは stop だけを渡す。");
+            "音量だけを変えるときは volume を、止めるときは stop を渡し、caption と lyrics は空にする。");
         jw_key(w, "input_schema"); jw_raw(w, MUSIC_SCHEMA, sizeof MUSIC_SCHEMA - 1);
         jw_obj_end(w);
     }

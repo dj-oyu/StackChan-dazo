@@ -133,6 +133,8 @@ uv run firmware/agent/svg_bridge.py COM9 --draw firmware/agent/doc_example.json
 「静かなピアノの曲を作って」のように頼むと、Claude が `robot_music` に曲の説明（`caption`）、歌詞（`lyrics`）、長さ（`short` 約 75 秒、`mid` 約 105 秒、`long` 約 150 秒）を渡す。本体（`main/net/music.cpp`）は、それを曲を作る非公開の Space の `POST /music` に送り、返ってくる Opus（48 kHz モノラル）を、届いた分から隣の画面（Guition）へ流す。鳴らすのは Guition のスピーカー。PC は要らない。
 
 - 曲が鳴り始めるのは、頼んでから 30 秒から 1 分半ほどあと（測ったのは、Space が休んでいたときの 80 秒と、続けて頼んだときの 27 秒）。本体は、断られたかどうかだけを数秒見て、会話を先に進める。あとで失敗したら、声と吹き出しで伝える
+- 歌詞も、歌がないという指定（`caption` の `instrumental`）もない頼みは、Space に送らずに Claude へ返し、書き直させる
+- 曲を作っている間や鳴っている間に別の曲を頼むと、前の頼みをやめて替える。Space はやめた曲を片付けるまで次を断る（409）ので、その間は本体が 3 秒ごとに頼み直す（1 分まで）
 - 「止めて」で `stop`、「小さくして」で `volume`（0〜100。画面の電源を切ると 60 に戻る）
 - `robot_music` を Claude に渡すのは、Guition が `svglink` の行の後ろに ` music` を付けて名乗り、鍵と頼む先が入っているときだけ
 - 設定は `provision.ps1` の「曲を作る Space」の 2 項目。`ユーザー名/Space名` と、その Space を読めるトークンを入れる（トークンを空のままにすると、文字起こしのトークンを使う）。リポジトリには Space の名前も URL も書かない

@@ -59,7 +59,7 @@ svg="$agent/svg"; draw="$agent/components/draw"
 vinc="-DSVG_ANIM_MAX_NODES=64u -DSVG_ANIM_MAX_TRACKS=96u -DSVG_RENDER_MAX_PATH_NODES=64u -I$svg/interpreter -I$svg/protocol -I$svg/renderer"
 (for c in interpreter/interpreter interpreter/svg_anim interpreter/svg_ttf_provider protocol/ir_framing renderer/renderer renderer/renderer_pie renderer/renderer_fx; do zig cc -std=c11 -O1 $vinc -c "$svg/$c.c" -o "$out/v_$(basename "$c").o" || exit 1; done &&
  for c in jscan jscan_cls; do zig cc -std=c11 -O1 -I"$jscan/include" -c "$jscan/$c.c" -o "$out/v_$c.o" || exit 1; done &&
- zig c++ -std=c++17 -O1 -g -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-trap=undefined $vinc -I"$draw" -I"$jscan/include" \
+ zig c++ -std=c++17 -O1 -g -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-trap=undefined $vinc -I"$draw" -I"$draw/include" -I"$jscan/include" \
    "$draw/drawing.cpp" "$draw/document.cpp" "$draw/pages.cpp" "$draw/palette.cpp" "$draw/source.cpp" "$draw/slides.cpp" "$draw/song.cpp" "$here/draw_test.cpp" "$out"/v_*.o -o "$out/draw_test.exe" && "$out/draw_test.exe" "$agent/font/jp_sans.ttf") >"$log/draw.txt" 2>&1 &
 pids+=("$!:draw")
 
