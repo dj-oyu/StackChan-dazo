@@ -63,14 +63,16 @@ static void run(void *) {
         }
         const uint32_t id = esp_random() % 0xFFFFFFFEu + 1;
         uint32_t at = 0, sent = 0, fails = 0;
-        int64_t next = esp_timer_get_time(), took = 0;
+        int64_t next = esp_timer_get_time(), took = 0, grab = 0;
         bool camera = false;
         ESP_LOGI(TAG, "流し始めた（%d×%d、%d fps、番号 %08lx）", kW, kH, kFps, (unsigned long)id);
         for (uint16_t n = 0; s_on; n++) {
-            vTaskDelay(pdMS_TO_TICKS(next > esp_timer_get_time() ? (next - esp_timer_get_time()) / 1000 : 0));
-            next += 1000000 / kFps;
+            const int64_t now = esp_timer_get_time();   // 遅れても取り戻そうとせず、少なくとも 1 tick は譲る（コア 0 の main のループが止まらないように）
+            vTaskDelay(next > now ? pdMS_TO_TICKS((next - now) / 1000) + 1 : 1);
+            next = (next > now ? next : now) + 1000000 / kFps;
             const int64_t t0 = esp_timer_get_time();
             if (!(camera = devices_camera_yuyv(yuv, kW, kH))) pattern(yuv, n);
+            grab += esp_timer_get_time() - t0;
             esp_h264_enc_in_frame_t in = {};
             in.raw_data = {yuv, (uint32_t)(kW * kH * 2)}, in.pts = n * 90000u / kFps;
             esp_h264_enc_out_frame_t out = {};
@@ -88,9 +90,9 @@ static void run(void *) {
                 done += k, at += k;
             }
             if (++sent % (5 * kFps) == 0) {
-                ESP_LOGI(TAG, "%lu 枚（%s）、1 枚 %lu ms、%lu KB、失敗 %lu", (unsigned long)sent, camera ? "カメラ" : "試験の絵",
-                         (unsigned long)(took / 1000 / (5 * kFps)), (unsigned long)(at >> 10), (unsigned long)fails);
-                took = 0;
+                ESP_LOGI(TAG, "%lu 枚（%s）、1 枚 %lu ms（うち取り込み %lu ms）、%lu KB、失敗 %lu", (unsigned long)sent, camera ? "カメラ" : "試験の絵",
+                         (unsigned long)(took / 1000 / (5 * kFps)), (unsigned long)(grab / 1000 / (5 * kFps)), (unsigned long)(at >> 10), (unsigned long)fails);
+                took = grab = 0;
             }
         }
         devices_camera_yuyv(nullptr, 0, 0);
@@ -103,7 +105,7 @@ static void run(void *) {
 void vstream_set(bool on) {
     if (on == s_on) return;
     s_on = on;
-    if (!s_task)   // 符号化は重いので、文字起こし（コア 1）と分けてコア 0 で、描く（1）より上・ネットワークより下に
-        xTaskCreatePinnedToCoreWithCaps(run, "vstream", 32 * 1024, nullptr, 4, &s_task, 0, MALLOC_CAP_SPIRAM);
+    if (!s_task)   // 符号化は重いので、文字起こし（コア 1）と分けてコア 0 で。main のループ（1）と同じ優先度で時間を分け合う（上にすると、触っても止められない）
+        xTaskCreatePinnedToCoreWithCaps(run, "vstream", 32 * 1024, nullptr, 1, &s_task, 0, MALLOC_CAP_SPIRAM);
     if (s_task) xTaskNotifyGive(s_task);
 }
