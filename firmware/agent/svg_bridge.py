@@ -325,6 +325,7 @@ class Streamer:
     """本体の映像（0x43 のかけら）をフレームに戻し、Guition へ送り直す。Guition が追いつかなければ、フレームごと捨てて次のキーフレームから。
     Guition に届くバイト列は、いつもフレームの切れ目がそろっている（docs/video-stream.md）。"""
     AHEAD, PART, STUCK, LAG = 12 << 10, 1024, 0.6, 24 << 10   # 先送り / かけら / 進まなければ送り直す秒 / これより溜まれば捨てる
+    RATE = 100 << 10   # 送る速さ（バイト/秒）。速すぎると Guition の受け口があふれて、かけらが欠ける
 
     def __init__(self, br):
         self.br, self.lock = br, threading.Condition()
@@ -386,10 +387,14 @@ class Streamer:
         with self.lock:
             if sid != self.id:
                 return
+            now = time.time()
             if have > self.have:
                 del self.out[:have - self.base]
                 self.base = self.have = have
-                self.moved = time.time()
+                self.moved = now
+            elif have == self.have and self.sent > have and now - self.moved > 0.02:   # 同じ所を 2 度。その先のかけらが欠けたので、すぐ送り直す
+                self.sent, self.moved = have, now
+                self.lock.notify()
             if state == 2 and self.src is not None:   # 触られて終わった。本体のボタンを止まった表示に戻す
                 self.br.say(f"Guition が流すのをやめた（{shown} 枚出した、{self.frames} 枚送った、{self.dropped} 枚捨てた）")
                 self.ended, self.src = self.src, None
@@ -406,22 +411,23 @@ class Streamer:
             self.out.clear()
         self.br.relay(frame_of(COMMAND, b'{"stream":0}')[1:-1])
 
-    def pump(self):   # Guition へ。受け取られていない分は AHEAD まで。進まなければ、受け取られた所から送り直す
+    def pump(self):   # Guition へ、RATE の速さで 1 かけらずつ。受け取られていない分は AHEAD まで。進まなければ、受け取られた所から送り直す
         while True:
             with self.lock:
-                self.lock.wait(0.05)
+                if self.src is None or not self.out or not (self.sent - self.have < self.AHEAD and self.sent - self.base < len(self.out)):
+                    self.lock.wait(0.05)
                 if self.src is None or not self.out:
                     continue
                 if self.sent > self.have and time.time() - self.moved > self.STUCK:
                     self.sent, self.moved = self.have, time.time()
-                parts = []
-                while self.sent - self.have < self.AHEAD and self.sent - self.base < len(self.out):
-                    at = self.sent - self.base
-                    chunk = bytes(self.out[at:at + self.PART])
-                    parts.append(frame_of(STREAM, struct.pack("<II", self.id, self.sent) + chunk))
-                    self.sent += len(chunk)
-            for f in parts:
-                self.br.relay(f[1:-1])
+                if not (self.sent - self.have < self.AHEAD and self.sent - self.base < len(self.out)):
+                    continue
+                at = self.sent - self.base
+                chunk = bytes(self.out[at:at + self.PART])
+                f = frame_of(STREAM, struct.pack("<II", self.id, self.sent) + chunk)
+                self.sent += len(chunk)
+            self.br.relay(f[1:-1])
+            time.sleep(len(chunk) / self.RATE)
 
 
 def main():
