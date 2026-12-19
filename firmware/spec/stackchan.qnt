@@ -141,6 +141,7 @@ module stackchan {
   pure val MAX_INBOX = 4            // エージェントの受信キュー
   pure val MAX_CRON = 16            // 定期実行の数（zclaw CRON_MAX_ENTRIES）
   pure val MAX_ROUNDS = 5           // zclaw MAX_TOOL_ROUNDS
+  pure val MAX_TOOLS = 4            // 1 つの返事で受けるツールの呼び出し。絵と曲に、動きや着替えが付く
   pure val MAX_HISTORY = 24         // 会話の履歴がこれ以上なら、次のターンの始めに全部忘れる
   pure val MAX_ATTEMPTS = 3         // zclaw LLM_MAX_RETRIES
   pure val STALL_CHECKS = 5         // セントリーモード: 何回続けて変わらなければ「止まった」か（C は 1 分ごとに比べる）
@@ -302,7 +303,7 @@ module stackchan {
       .union(args("runTool", 0.to(4), i => canRunTool(w, RAN_AT[i])))
       .union(args("tgArrive", 0.to(2), i => canTgArrive(w, [Chat, CmdStop, CmdResume][i])))
       .union(args("llm", Set(0, 2, 3, 4, 5, 6, 7), i => canLlm(w, LLM_AT[i])))
-      .union(args("llm", 10.to(13), i => canLlm(w, RTools([[], [Motion], [Motion, Motion], [Motion, Motion, Motion]][i - 10]))))
+      .union(args("llm", 10.to(11 + MAX_TOOLS), i => canLlm(w, RTools([Motion, Motion, Motion, Motion, Motion].slice(0, i - 10)))))
   }
 
   // 遷移はすべてこれで次の状態にする
@@ -722,7 +723,7 @@ module stackchan {
   pure def canLlm(w: World, r: LlmResp): bool = and {
     w.ag.phase == AwaitLlm,
     w.internet or r == ErrRetryable,
-    match r { | RTools(ks) => ks.length() >= 1 and ks.length() <= 2 | _ => true },
+    match r { | RTools(ks) => ks.length() >= 1 and ks.length() <= MAX_TOOLS | _ => true },
   }
   pure def fLlm(w: World, r: LlmResp): World = {
     val a = w.ag
@@ -873,13 +874,13 @@ module stackchan {
     nondet m = Set(Chat, CmdStop, CmdResume).oneOf()
     nondet k1 = KINDS.oneOf()
     nondet k2 = KINDS.oneOf()
-    nondet two = Set(true, false).oneOf()
+    nondet many = 1.to(MAX_TOOLS).oneOf()
     nondet simple = Set(RText, RTruncated, ErrRetryable, ErrFatal, ErrParse, RRateLimited, RPaused).oneOf()
     nondet useTools = Set(true, false).oneOf()
     nondet ran = RAN.oneOf()
     any {
       drainQueue(ok), announceEnd(how), sentryFrame(ok), chatReply(ok), speakEnd(how), tgArrive(m),
-      llm(if (useTools) RTools(if (two) [k1, k2] else [k1]) else simple),
+      llm(if (useTools) RTools([k1, k2, k2, k1].slice(0, many)) else simple),
       runTool(ran),
     }
   }
