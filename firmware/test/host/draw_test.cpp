@@ -55,16 +55,21 @@ static void songs() {
         CHECK(s.state == SONG_OVER && have == sizeof in && !memcmp(in, out, sizeof in));
     }
     song_start(s, 5, 0);
+    CHECK(!song_sounding(s));   // 頼んだだけで、まだ何も届いていない
     CHECK(!song_part(s, 60 * 1000 * 1000, part) && s.state == SONG_FLOWING);   // 何も渡されていない間は、答えがなくても待つ
     song_put(s, in, 100);
+    CHECK(song_sounding(s));   // 相手が音を出すより先に分かる
     CHECK(song_part(s, 61 * 1000 * 1000, part) == kSongHead + 100 && !song_part(s, 61 * 1000 * 1000, part));
     song_heard(s, 4, 100, 2, 61 * 1000 * 1000);   // 前の曲の答え
     CHECK(s.state == SONG_FLOWING && !s.have);
     song_heard(s, 5, 500, 1, 61 * 1000 * 1000);   // 渡していない数
     CHECK(!s.have && song_part(s, 62 * 1000 * 1000, part) == kSongHead + 100);   // 0.6 秒進まないので、初めから
-    CHECK(!song_part(s, 72 * 1000 * 1000, part) && s.state == SONG_LOST);
+    CHECK(!song_part(s, 72 * 1000 * 1000, part) && s.state == SONG_LOST && !song_sounding(s));
     song_start(s, 6, 0), song_put(s, in, 100), song_part(s, 0, part), song_heard(s, 6, 100, 2, 1);
     CHECK(s.state == SONG_LOST);   // 全部渡す前に、相手がやめた
+    // 曲を、話しかけられた声と取り違えない。顔を触って話しかけたときと、もう話し始めているときは、曲の間でも聞く
+    CHECK(song_hushes_mic(true, false, 0) && !song_hushes_mic(false, false, 0));
+    CHECK(!song_hushes_mic(true, true, 0) && !song_hushes_mic(true, false, 1) && !song_hushes_mic(true, false, 2));
     // 歌のある曲なのに、歌詞を忘れた頼みを見分ける
     auto forgot = [](const char *json) { return song_lyrics_forgotten(js_parse(json, strlen(json))); };
     CHECK(forgot(R"({"caption":"Bright J-pop, female vocals"})") && forgot(R"({"caption":"calm piano","lyrics":" \n"})"));
