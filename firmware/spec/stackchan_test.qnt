@@ -956,6 +956,12 @@ module stackchan_test {
       .then(speakEnd(EndDone))
       .expect(w.voice.phase == VListening and w.voice.n.heard == 2 and w.voice.n.answered == 2)
 
+  // 返事のあとで曲が鳴り始めたら、続きは聞かずに待ち受けに戻る。鳴っている間も、呼びかければ聞く
+  run chatSongEndsFollowUpTest =
+    chatSpeaking.then(speakEnd(EndDone)).then(heardNothing)
+      .expect(w.mode == Idle and not(w.res.stt) and w.voice.n.answered == 1 and w.voice.n.abandoned == 0)
+      .then(wake).expect(w.voice.phase == VListening and w.res.stt)
+
   // 呼びかけたのに何も聞き取れなければ、何も数えずに待ち受けに戻る
   run chatHeardNothingTest =
     homeText.then(wake).then(heardNothing).expect(w.mode == Idle and w.voice == VOICE0 and canWake(w))

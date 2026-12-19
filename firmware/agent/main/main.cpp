@@ -303,6 +303,7 @@ static void offer_candidate() {
 
 #if !CONFIG_SC_BOARD_QEMU
 static char s_heard[512];   // 声で聞き取ったかな（エージェントに渡す）
+static bool s_called;      // 顔を触って話しかけた（返事のあとで続きを聞いているのではない）
 static const char *s_answer;   // スライドの #reply で押された <a> の中の文字（draw_answer。渡すまで残る）
 #endif
 
@@ -335,6 +336,7 @@ static void apply_input(const sc_event_t *e, [[maybe_unused]] bool physical) {
     }
     if (w->ag.inbox_len > inbox && w->ag.inbox[inbox] == SC_FROM_VOICE) brain_typed(s_heard);
     if (w->n.saves > saves) ui_set_item(w->kbd_item, net_save_config(kConfigKeys[w->kbd_item], typed) ? ITEM_SAVED : ITEM_FAILED);
+    if (e->kind == SC_EV_WAKE || e->kind == SC_EV_HEARD || e->kind == SC_EV_SPEAK_END) s_called = e->kind == SC_EV_WAKE || (e->kind == SC_EV_SPEAK_END && e->how == SC_END_TOUCH);
     if (w->outfit != outfit) net_save_choice("outfit", w->outfit == SC_HACKER);
     if (w->provider != provider) net_save_choice("provider", w->provider == SC_PREALTIME);
 #if CONFIG_SC_BOARD_MOSAICO
@@ -387,6 +389,7 @@ static void chat_tick(const sc_world_t *w) {
     e.how = SC_END_DONE;
     int heard = e.kind == SC_EV_HEARD && w->voice.phase == SC_VLISTENING ? voice_heard(s_heard, sizeof s_heard) : -1;
     const UiListen st = (UiListen)voice_listen_stage();   // 画面の帯と顔に今の段を出す（聞き取ったかなは、考えている間に）
+    if (heard < 0 && w->voice.phase == SC_VLISTENING && song_hushes_mic(draw_song_playing(), s_called, st)) heard = 0;   // 曲が鳴り始めた
     ui_set_listen(st);
     if (heard > 0) ui_set_heard(s_heard);
     robot_status(w->voice.phase == SC_VSPEAKING ? STATUS_SPEAK : w->voice.phase == SC_VTHINKING || st == UI_WRITING ? STATUS_THINK
