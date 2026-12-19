@@ -2,7 +2,7 @@
 # sdkconfig.defaults.mosaico）、どちらでもなければ CoreS3（sdkconfig.defaults.cores3）
 set(srcs "main.cpp" "mode.cpp" "voice/voice.cpp" "robot/robot.cpp" "robot/motion.cpp" "apps/ui.cpp" "apps/text.cpp" "apps/touch.cpp"
          "apps/log.cpp" "apps/logview.cpp" "apps/voiceui.cpp")
-set(device_srcs "voice/tts.cpp" "voice/stt.cpp" "voice/cloud_stt.cpp" "voice/listen.cpp" "net/net.cpp" "net/web.cpp" "net/tg.cpp" "net/tailnet.cpp" "brain/brain.cpp" "dict.cpp")
+set(device_srcs "voice/tts.cpp" "voice/stt.cpp" "voice/cloud_stt.cpp" "voice/listen.cpp" "net/net.cpp" "net/web.cpp" "net/tg.cpp" "net/tailnet.cpp" "net/music.cpp" "brain/brain.cpp" "dict.cpp")
 if(CONFIG_SC_BOARD_QEMU)
     list(APPEND srcs "devices/qemu.cpp")
 elseif(CONFIG_SC_BOARD_MOSAICO)   # 読み上げと文字起こしはある。ウェイクワード・Realtime・カメラはない

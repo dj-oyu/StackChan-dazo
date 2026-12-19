@@ -137,7 +137,7 @@ int main() {
         {
             chat_begin(&c, "x", true);
             CHECK(!has(request(c), "robot_draw") && !has(request(c), "SVG"));   // 画面がなければ、絵の話をしない
-            chat_screen(&c, 1024, 600);   // 途中で画面がつながったら、画面のことを書いた新しい会話にする
+            chat_screen(&c, 1024, 600, false);   // 途中で画面がつながったら、画面のことを書いた新しい会話にする
             chat_begin(&c, "y", false);
             std::string r = request(c);
             CHECK(has(r, "\"name\":\"robot_doc\"") && has(r, "\"name\":\"robot_slides\"") && has(r, "\"name\":\"robot_draw\"") && has(r, "横 1024、縦 600 ピクセル") && !has(r, "800") && count(r, "\"role\"") == 1);
@@ -146,15 +146,30 @@ int main() {
             cJSON_ArrayForEach(t, cJSON_GetObjectItem(j, "tools")) if (cJSON_IsTrue(cJSON_GetObjectItem(t, "strict"))) loose += optional(cJSON_GetObjectItem(t, "input_schema"));
             CHECK(loose > 0 && loose <= 24);   // strict の道具で省ける引数は、合わせて 24 個まで。超えると、どの頼みも 400 で断られる
             cJSON_Delete(j);
-            chat_screen(&c, 0, 0);        // 外れても、つなぎ直しても、会話は続く
+            chat_screen(&c, 0, 0, false);        // 外れても、つなぎ直しても、会話は続く
             chat_begin(&c, "z", false);
-            chat_screen(&c, 1024, 600);
+            chat_screen(&c, 1024, 600, false);
             chat_begin(&c, "z", false);
             CHECK(count(request(c), "\"role\"") == 3 && has(request(c), "robot_draw"));
-            chat_screen(&c, 0, 0);
+            chat_screen(&c, 0, 0, false);
             chat_begin(&c, "x", true);
             CHECK(!has(request(c), "robot_draw"));
-            chat_screen(&c, 800, 480);
+            // 曲の道具は、鳴らせるときだけ。途中で鳴らせるようになったら新しい会話にし、鳴らせなくなっても続ける
+            chat_screen(&c, 800, 480, true);
+            chat_begin(&c, "x", false);
+            r = request(c);
+            CHECK(has(r, "\"name\":\"robot_music\"") && count(r, "\"role\"") == 1);
+            CHECK(has(r, R"("required":["caption","lyrics"])"));   // 省けると、歌入りでも歌詞を書かない
+            j = cJSON_Parse(r.c_str()), loose = 0;
+            cJSON_ArrayForEach(t, cJSON_GetObjectItem(j, "tools")) if (cJSON_IsTrue(cJSON_GetObjectItem(t, "strict"))) loose += optional(cJSON_GetObjectItem(t, "input_schema"));
+            CHECK(j && loose <= 24);
+            cJSON_Delete(j);
+            CHECK(accept(c, 200, tool("robot_music", R"({"caption":"calm piano"})").c_str()) == SC_R_TOOLS && c.call[0].tool == CHAT_MUSIC);
+            chat_result(&c, 0, SC_TOK, "作り始めた");
+            chat_screen(&c, 800, 480, false);
+            chat_begin(&c, "y", false);
+            CHECK(has(request(c), "作り始めた"));
+            chat_screen(&c, 800, 480, false);
             chat_begin(&c, "x", true);
             CHECK(accept(c, 200, tool("robot_draw", R"({"svg":"<svg/>"})").c_str()) == SC_R_TOOLS && c.call[0].tool == CHAT_DRAW);
             js_val name, input;

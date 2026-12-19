@@ -19,10 +19,10 @@ QEMU（ESP32-S3）と実機（M5Stack CoreS3 + StackChan の胴体、ESP-Mosaico
 | `main/apps/text.cpp` | 帯に矩形と文字を描く。字は区画 `font` の TrueType を mu（`components/mu_ttf`）で描く |
 | `components/face3d/` | 3D の顔の描画。形を作る道具と PC での確かめ方は [tools/face3d](../tools/face3d/README.md) |
 | `main/devices/` | ハードの入口。実機は `cores3.cpp`（電源・液晶・タッチ・カメラ・首のサーボ）、ESP-Mosaico は `mosaico.cpp`（と USB の `mosaico_usb.c`）、QEMU は `qemu.cpp`。ほかに、CoreS3 のマイク用 `mic.cpp`、両機共通の `audio_memory.h`、25 kHz → 16 kHz の `pcm.cpp`、内蔵 RAM の作業領域の `arena.cpp` |
-| `main/net/` | 実機の通信。Wi-Fi と設定（`net.cpp`）、ブラウザのページと映像（`web.cpp`）、Telegram の写真（`tg.cpp`）、Tailscale（`tailnet.cpp`） |
+| `main/net/` | 実機の通信。Wi-Fi と設定（`net.cpp`）、ブラウザのページと映像（`web.cpp`）、Telegram の写真（`tg.cpp`）、Tailscale（`tailnet.cpp`）、曲を作る Space（`music.cpp`。下の「曲を鳴らす」） |
 | `main/brain/` | エージェント。`brain.cpp` が今の状態を見て通信とツールを進める。Claude とやりとりする JSON を作って読むのは `components/zclaw/zc_json.c`（PC で試せる） |
 | `components/zclaw/` | zclaw（`agent/zclaw/`。下の「実機で動かす」で取る）の通信・Telegram・回数制限を使う口と、会話の組み立て（`zc_json.c`）。記憶と定期実行の道具もビルドに入っているが、まだ呼ばない（[docs/zclaw-boundary.md](../docs/zclaw-boundary.md) の段 2） |
-| `components/draw/` | 絵の道具 `robot_draw`・`robot_slides`・`robot_doc`。SVG と動きの表を読む `drawing.cpp`、文書を組む `document.cpp` とページの分け方を選ぶ `pages.cpp`、色の `palette.cpp`、スライドの元の中身を合わせる `source.cpp`（どれも PC で試せる）、隣の画面に送る `draw.cpp`。下の「絵を出す」 |
+| `components/draw/` | 絵の道具 `robot_draw`・`robot_slides`・`robot_doc`。SVG と動きの表を読む `drawing.cpp`、文書を組む `document.cpp` とページの分け方を選ぶ `pages.cpp`、色の `palette.cpp`、スライドの元の中身を合わせる `source.cpp`、曲を流す順番と送り直しの `song.cpp`（どれも PC で試せる）、隣の画面に送る `draw.cpp`。下の「絵を出す」「曲を鳴らす」 |
 | `main/voice/` | 声。読み上げ `tts.cpp`、文字起こし `stt.cpp` `listen.cpp`、Realtime `realtime.cpp` `rt.cpp`（CoreS3 だけ）。ウェイクワード（`voice_wakenet`）は空の実装で、`voice.cpp` が `dev: wakenet=<値>` をログに出すだけ。QEMU は `voice.cpp` の空の実装 |
 | `main/robot/` | `motion.cpp` が顔と首の動きを決め、`robot.cpp` が持ち主に合わせて両方に伝える（下の「動きを足す」）。人の追跡とビートは、まだ `dev: tracker=<値>` `dev: beat=<値>` をログに出すだけ。LED にはドライバーがなく、持ち主だけが決まる |
 
@@ -62,7 +62,7 @@ pwsh -File firmware/agent/provision.ps1 -Port COM9
 1 つ目で、zclaw（`patches/zclaw.patch` を当てる）、辞書引きのコード、辞書を作る道具、SVG の変換（`agent/svg`）を取ります（最初の 1 回だけ）。辞書は別に入れます（下の「かな漢字変換」）。2 つ目でビルドして書き込み、3 つ目で設定（Wi-Fi・Telegram・Claude の API キー・Tailscale）を入れます。設定を入れ終わると再起動します。設定は自分で打ちます。空のまま Enter を押した項目は変わりません。Wi-Fi は、元のファームの設定が残っていればそれを使います。
 値は本体の NVS に暗号化せずに入ります。
 
-CoreS3 と ESP-Mosaico の VChat で同じ非公開 Space を使うには、各本体で `provision.ps1` を実行し、最後の 2 項目にその Space だけを読めるトークンと `ユーザー名/Space名` を入れます。ほかの項目は空のまま Enter で残せます。再起動後は発話ごとに音声を原則 Opus で `/stt` に送り、返ってきた `text` を使います。未設定・オフライン・送信失敗時は本体の Ralomi のかなを使います。Realtime の Talk には影響しません。
+CoreS3 と ESP-Mosaico の VChat で同じ非公開 Space を使うには、各本体で `provision.ps1` を実行し、「クラウドの文字起こし」の 2 項目にその Space だけを読めるトークンと `ユーザー名/Space名` を入れます。ほかの項目は空のまま Enter で残せます。再起動後は発話ごとに音声を原則 Opus で `/stt` に送り、返ってきた `text` を使います。未設定・オフライン・送信失敗時は本体の Ralomi のかなを使います。Realtime の Talk には影響しません。
 
 ブラウザで `http://<本体の IP>/` を開くと、映像を見たり、首を動かしたり、見張り（セントリーモード）を始めたりできます。見張りの間は、本体の画面にこの URL の QR コードが出ます。
 **ページにパスワードはありません。** 同じ Wi-Fi にいる人と、tailnet の ACL で許した人は誰でも使えます。ルーターのポートは開けないでください。
@@ -76,7 +76,7 @@ CoreS3 と ESP-Mosaico の VChat で同じ非公開 Space を使うには、各�
 - **代わりのモデルを使う設定（`fallbacks: "default"`、ベータ版）を入れている。** Claude が安全上の理由で断ったときは、API が別のモデルに答えさせることがある
 - 料金（100 万トークンあたり）は、入力 $4、出力 $20（2026-12 に確かめた値）。考えた分も出力に数える。代わりのモデルの料金は違うことがある。前の会話も毎回送るので、会話が長くなるほど入力が増える。会話の記録が 24 件以上たまったら、次に話しかけたときに全部忘れる（仕様の `MAX_HISTORY`。1 往復で 2 件、ツールを 1 回使うとさらに 2 件）
 - 送る回数の上限は、1 時間に 100 回、1 日に 1,000 回（`agent/zclaw/main/config.h` の `RATELIMIT_*`）。ツールを使うと、1 回の頼みごとで 2 回以上送る。**これは料金の上限ではない。** 料金の上限は Claude Console で決める
-- 使えるツールは `robot_motion`（動き）、`robot_outfit`（着替え）、`robot_draw`（隣の画面に絵を出す。下の「絵を出す」）、`robot_slides`（スライドを見せながら話す。同じ）、`robot_doc`（飾りの付いた文書を出す。同じ）だけ。写真・記憶・予定のツールは、まだつないでいない
+- 使えるツールは `robot_motion`（動き）、`robot_outfit`（着替え）、`robot_draw`（隣の画面に絵を出す。下の「絵を出す」）、`robot_slides`（スライドを見せながら話す。同じ）、`robot_doc`（飾りの付いた文書を出す。同じ）、`robot_music`（曲を作って鳴らす。下の「曲を鳴らす」）だけ。写真・記憶・予定のツールは、まだつないでいない
 - 本体で頼むときは、ホームで顔をタップして入力欄を出し、入力欄をタップするとキーボードが開く（下の「入力欄とキーボード」）。「確定」で送る（API キーが入っていれば料金がかかる）。返事と、失敗したときの理由は、下の吹き出しに出る（下の「返事の吹き出し」）。UART にも `{"reply":"…"}` と出す。漢字にするには、辞書を入れる（下の「かな漢字変換」）
 - 通信が失敗したときは、2 秒後と 4 秒後に送り直す。Telegram を受けている間も返事を送れるように、zclaw の `http_gate`（通信を 1 つずつにする鍵）は使わない
 
@@ -127,6 +127,24 @@ uv run firmware/agent/svg_bridge.py COM9 --draw firmware/agent/doc_example.json
 **色**は、Claude がパレット（violet、teal、maroon、plum、navy）を `palette` で 1 つ選ぶだけ。名前は見分けるためだけのもので、雰囲気の言葉にはせず、実際の色の値を道具の説明で渡す。背景は本体が塗り、SVG の中の `var(--c1)` のような役目の名前を、本体が本当の色に替える（`palette.cpp`。色の見え方が違う人にも見分けやすい組を計算で選んだので、1 色だけ変えるときは見比べ直す）。ふだんは、テーマカラーのバイオレットと桜色の violet。パレットを足すときは、`palette.cpp` の表と `zc_json.c` の `PALETTE_TABLE`・`PALETTE_SCHEMA` の 3 か所に書く。声を使わずに本物の Claude に頼むときは、USB の口に `ask <文>` と送る（Claude の料金がかかる）。
 
 細かい絵では、Claude が `look` を付けて、画面に出た絵の写真を自分で見て直す。写真は隣の画面が撮った JPEG（Guition の P4 の回路で作る）で、StackChan が `{"shot":…}` で少しずつ取り寄せ、ツールの結果に付ける。動く絵は、0.3、1.6、3.1、5.3 秒の 4 つの瞬間を 1 枚に並べた写真になる。会話の履歴に残るので、写真のある会話は早めに忘れる。手で試すときは `--draw` に `--look <保存先.jpg>` を足す。
+
+### 曲を鳴らす
+
+「静かなピアノの曲を作って」のように頼むと、Claude が `robot_music` に曲の説明（`caption`）、歌詞（`lyrics`）、長さ（`short` 約 75 秒、`mid` 約 105 秒、`long` 約 150 秒）を渡す。本体（`main/net/music.cpp`）は、それを曲を作る非公開の Space の `POST /music` に送り、返ってくる Opus（48 kHz モノラル）を、届いた分から隣の画面（Guition）へ流す。鳴らすのは Guition のスピーカー。PC は要らない。
+
+- 曲が鳴り始めるのは、頼んでから 30 秒から 1 分半ほどあと（測ったのは、Space が休んでいたときの 80 秒と、続けて頼んだときの 27 秒）。本体は、断られたかどうかだけを数秒見て、会話を先に進める。あとで失敗したら、声と吹き出しで伝える
+- 歌詞も、歌がないという指定（`caption` の `instrumental`）もない頼みは、Space に送らずに Claude へ返し、書き直させる
+- 曲を作っている間や鳴っている間に別の曲を頼むと、前の頼みをやめて替える。Space はやめた曲を片付けるまで次を断る（409）ので、その間は本体が 3 秒ごとに頼み直す（1 分まで）
+- 「止めて」で `stop`、「小さくして」で `volume`（0〜100。画面の電源を切ると 60 に戻る）
+- `robot_music` を Claude に渡すのは、Guition が `svglink` の行の後ろに ` music` を付けて名乗り、鍵と頼む先が入っているときだけ
+- 設定は `provision.ps1` の「曲を作る Space」の 2 項目。`ユーザー名/Space名` と、その Space を読めるトークンを入れる（トークンを空のままにすると、文字起こしのトークンを使う）。リポジトリには Space の名前も URL も書かない
+- 曲は絵と同じ線で送る（種類 0x41 のパケット。中身と送り直しの決まりは `components/draw/song.h`）。線が埋まらないように 60 KB/s までにしてあり、絵の動きを優先する
+
+PC で中継しながら、声を使わずに試すときは次のとおり（Claude の料金と、Space の GPU の持ち分を使う）。
+
+```powershell
+uv run firmware/agent/svg_bridge.py COM9 --to COM5 --line "ask 静かなピアノの短い曲を作って"
+```
 
 ### Tailscale
 

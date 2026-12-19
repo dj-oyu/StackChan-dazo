@@ -11,6 +11,7 @@
   uv run svg_bridge.py COM9 --draw slides_example.json   # 同じく robot_slides の引数。読み上げに合わせてめくる
   uv run svg_bridge.py COM9 --draw doc_example.json   # robot_doc の引数。窓か Guition を触るとめくれる
   uv run svg_bridge.py COM9 --draw x.json --look y.jpg   # 本体に画面の写真も取らせ、通った写真を保存する
+  uv run svg_bridge.py COM9 --to COM5 --line "ask 短い曲を作って"   # つながったら、本体の口に 1 行送る
   uv run svg_bridge.py COM9 --shot x.png --seconds 8   # 窓を出さず、8 秒後の絵を保存して終わる
 
 描くのは agent/svg の renderer（Guition と同じコード）を zig でビルドしたもの。送られてくるバイナリーの形は components/draw/include/draw.h。
@@ -22,7 +23,7 @@ from PIL import Image
 
 HERE = pathlib.Path(__file__).resolve().parent
 W, H = 800, 480
-SCENE, XFORM, COMMIT, COMMAND = 1, 2, 4, 0x40
+SCENE, XFORM, COMMIT, COMMAND, MUSIC = 1, 2, 4, 0x40, 0x41
 MAGIC = struct.pack("<I", 0x53564732)
 SHIM = """
 #include "renderer.h"
@@ -108,9 +109,10 @@ class Bridge:
             sys.exit("--draw の中身が長すぎる（16000 バイトまで）")
         self.scene = self.shown = 0
         self.size = (W, H)   # 画面の大きさ。中継のときは Guition が名乗ったもの
-        self.linked = False
+        self.linked, self.line, self.speaker = False, args.line, ""
         self.look, self.photo, self.parts, self.sheeting = args.look, "", {}, False
         self.good = self.bad = self.moves = 0
+        self.song = None   # 鳴らしている曲の番号と様子
         self.t0 = time.time()
         threading.Thread(target=self.from_chan, daemon=True).start()
         if self.gui:
@@ -138,10 +140,16 @@ class Bridge:
 
     def link(self, shown):
         with self.sending:
-            self.chan.write(f"svglink {shown} {self.size[0]} {self.size[1]}\n".encode())
+            self.chan.write(f"svglink {shown} {self.size[0]} {self.size[1]}{self.speaker}\n".encode())
         if self.draw and not self.linked:
             threading.Timer(1, self.send_draw).start()   # 本体が「つながった」と分かってから送る
+        if self.line and not self.linked:
+            threading.Timer(2, self.send_line).start()
         self.linked = True
+
+    def send_line(self):
+        with self.sending:
+            self.chan.write(f"{self.line}\n".encode())
 
     def poll_look(self):   # 本体は、聞かれるたびに少しずつ進む
         if not self.look:
@@ -185,8 +193,8 @@ class Bridge:
     def from_gui(self):   # Guition が映している絵の番号を、StackChan へ返す
         was = None
         for line in self.lines(self.gui):
-            if m := re.search(r"svglink (\d+) (\d+) (\d+)", line):
-                self.size = (int(m[2]), int(m[3]))
+            if m := re.search(r"svglink (\d+) (\d+) (\d+)( music)?", line):
+                self.size, self.speaker = (int(m[2]), int(m[3])), m[4] or ""   # 曲を鳴らせるか
                 self.link(int(m[1]))
                 if m[1] != was:
                     self.say(f"Guition が映している絵: {m[1]}（画面は {m[2]}×{m[3]}）")
@@ -197,6 +205,13 @@ class Bridge:
                 self.say("Guition:", m[1])
                 with self.sending:
                     self.chan.write(f"{m[1]}\n".encode())
+            elif m := re.search(r"svgmusic \d+ \d+ \d+ \d+$", line):   # 曲がどこまで届き、どこまで鳴ったか
+                with self.sending:
+                    self.chan.write(f"{m[0]}\n".encode())
+                state = m[0].split()[1::2]
+                if state != self.song:
+                    self.say("Guition:", m[0])
+                self.song = state
             elif "svg" in line:
                 self.say("Guition:", line)
 
@@ -213,7 +228,7 @@ class Bridge:
         if self.gui:
             if '"shot":0' in text:
                 self.parts = {}
-            self.gui.write(b"\0" + frame + b"\0")
+            self.relay(frame)
         elif m := re.fullmatch(r'\{"shot":(\d+)(,"at":\[([\d,]+)\])?\}', text):
             if int(m[1]) == 0:
                 self.parts = {}
@@ -230,13 +245,24 @@ class Bridge:
             for frame, line in got:
                 if frame:
                     self.take(frame)
-                elif "draw" in line and "svglink" not in line:
+                elif re.search("draw|music|曲|\"reply\"", line) and "svglink" not in line:
                     self.say("StackChan:", line)
+
+    def relay(self, frame):   # そのままの形で Guition へ
+        if not self.gui:
+            return
+        try:
+            self.gui.write(b"\0" + frame + b"\0")
+        except serial.SerialTimeoutException:
+            self.say("Guition が受け取らない。Guition で Drawing の画面を開く")
 
     def take(self, frame):
         pkt, frame = packet(frame) or (b"", frame)
         if pkt and pkt[5] == COMMAND:
             self.command(pkt[16:].decode(), frame)
+            return
+        if pkt and pkt[5] == MUSIC:   # 曲は、窓では鳴らさない
+            self.relay(frame)
             return
         with self.lock:
             ok = pkt and self.lib.apply(pkt, len(pkt))
@@ -245,11 +271,7 @@ class Bridge:
             self.say("壊れたパケットを捨てた")
             return
         self.good += 1
-        if self.gui:
-            try:
-                self.gui.write(b"\0" + frame + b"\0")
-            except serial.SerialTimeoutException:
-                self.say("Guition が受け取らない。Guition で Drawing の画面を開く")
+        self.relay(frame)
         kind, (crc,) = pkt[5], struct.unpack_from("<I", pkt, 12)
         if kind == SCENE:
             self.scene = crc
@@ -278,7 +300,7 @@ class Bridge:
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("port"), ap.add_argument("--to"), ap.add_argument("--draw"), ap.add_argument("--shot"), ap.add_argument("--look")
+    ap.add_argument("port"), ap.add_argument("--to"), ap.add_argument("--draw"), ap.add_argument("--shot"), ap.add_argument("--look"), ap.add_argument("--line")
     ap.add_argument("--seconds", type=float, default=8)
     args = ap.parse_args()
     sys.stdout.reconfigure(encoding="utf-8")

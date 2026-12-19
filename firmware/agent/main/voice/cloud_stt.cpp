@@ -21,11 +21,8 @@
 
 static const char *TAG = "stt_cloud";
 static char s_key[128], s_url[160];
-static bool s_loaded;
 
-static void load() {
-    if (s_loaded) return;
-    s_loaded = true;
+void cloud_stt_load() {
     nvs_handle_t h;
     if (nvs_open("sc", NVS_READONLY, &h) != ESP_OK) return;
     size_t n = sizeof s_key;
@@ -43,7 +40,6 @@ static bool has_ip() {
 }
 
 bool cloud_stt_ready() {
-    load();
     return s_key[0] && s_url[0] && has_ip();   // 鍵と送り先があり、IP が取れている
 }
 

@@ -1,4 +1,4 @@
-# 本体に設定（Wi-Fi・Telegram・Claude・Tailscale・OpenAI）を書く。値はここで本人が打つ（画面にもログにも出さない）。
+# 本体に設定（Wi-Fi・Telegram・Claude・Tailscale・OpenAI・Hugging Face）を書く。値はここで本人が打つ（画面にもログにも出さない）。
 #   pwsh -File firmware/agent/provision.ps1 -Port COM9
 # 空のまま Enter を押した項目は変えない。Wi-Fi は、元のファームで設定してあればそれを使うので省いてよい。
 # 書いたあと本体を再起動すると効く（このスクリプトの最後に再起動する）。
@@ -18,19 +18,19 @@ function Read-Plain([string]$prompt, [switch]$Secret) {
 }
 
 # Space のページの URL（https://huggingface.co/spaces/<ユーザー名>/<Space名>）か「<ユーザー名>/<Space名>」を、
-# Space が直接答える URL（https://<ユーザー名>-<Space名>.hf.space/stt）にする。非公開の Space は「Embed this Space」が出ず、
+# Space が直接答える URL（https://<ユーザー名>-<Space名>.hf.space/stt。曲のほうは /music）にする。非公開の Space は「Embed this Space」が出ず、
 # この URL を画面で見られないので。名前は小文字にし、_ と . は - にする（Hugging Face の決まり）。
-# すでに .hf.space の URL なら、/stt が無ければ足す。どれでもなければそのまま
-function ConvertTo-SpaceUrl([string]$v) {
+# すでに .hf.space の URL なら、/stt（/music）が無ければ足す。どれでもなければそのまま
+function ConvertTo-SpaceUrl([string]$v, [string]$call = 'stt') {
     $v = $v.Trim()
     if (-not $v) { return $v }
     if ($v -match '^(?:https?://)?(?:www\.)?huggingface\.co/spaces/([^/?#\s]+)/([^/?#\s]+)' -or $v -match '^([A-Za-z0-9][\w.-]*)/([A-Za-z0-9][\w.-]*)$') {
         $sub = ("$($Matches[1])-$($Matches[2])").ToLower() -replace '[_.]', '-'
-        return "https://$sub.hf.space/stt"
+        return "https://$sub.hf.space/$call"
     }
     if ($v -match '^https://[^/]+\.hf\.space(/.*)?$') {
         $path = $Matches[1]
-        if (-not $path -or $path -eq '/') { return ($v.TrimEnd('/') + '/stt') }
+        if (-not $path -or $path -eq '/') { return ($v.TrimEnd('/') + "/$call") }
     }
     return $v
 }
@@ -45,6 +45,8 @@ $items["ts_key"] = Read-Plain "Tailscale の auth key" -Secret
 $items["oai_key"] = Read-Plain "OpenAI の API キー（Realtime の声の会話）" -Secret
 $items["stt_key"] = Read-Plain "Hugging Face のトークン（クラウドの文字起こし。その Space を読むだけのもの）" -Secret
 $items["stt_url"] = ConvertTo-SpaceUrl (Read-Plain "クラウドの文字起こしの Space（ページの URL か「ユーザー名/Space名」）" -Secret)
+$items["music_key"] = Read-Plain "Hugging Face のトークン（曲を作る Space 用。文字起こしと同じトークンを使うなら空のまま）" -Secret
+$items["music_url"] = ConvertTo-SpaceUrl (Read-Plain "曲を作る Space（ページの URL か「ユーザー名/Space名」）" -Secret) "music"
 
 $lines = @()
 foreach ($k in $items.Keys) { if ($items[$k]) { $lines += "cfg $k $($items[$k])" } }

@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "document.h"
+#include "song.h"
 #include "source.h"
 #include "driver/gpio.h"
 #include "driver/uart.h"
@@ -11,6 +12,7 @@
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_partition.h"
+#include "esp_random.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/idf_additions.h"
@@ -56,6 +58,11 @@ static std::atomic<uint32_t> s_id;    // 今の絵の番号。まだ送ってい
 static std::atomic<uint32_t> s_shown; // 相手が映している絵
 static std::atomic<int> s_width, s_height;   // 相手の画面の大きさ
 static std::atomic<int64_t> s_heard;  // 最後に svglink が来た時刻。0 は、まだ来ていない
+static std::atomic<bool> s_speaker;   // 相手は曲を鳴らせる
+static Song *s_song;                  // 流している曲（song.h）。使うときは s_song_lock を取る
+static SemaphoreHandle_t s_song_lock;
+static std::atomic<uint32_t> s_hush;  // 止めたい曲の番号。相手がまだ鳴らしていると答えたら、もう一度止める
+static std::atomic<bool> s_hush_now;
 static std::atomic<int64_t> s_wire_heard;    // そのうち、UART の線から来たもの。線が生きていれば、送るのも線へ
 
 static DrawPicture s_pic;             // 今の絵の写真。ここからの 3 つは、主のタスクだけが使う
@@ -193,6 +200,22 @@ static void blank() {   // #reply で終わったスライドのボタンを残�
     ESP_LOGI(TAG, "返事で終わったので、空の絵に替えた");
 }
 
+static void song_flow() {   // 曲の続きを送る。1 周（33 ms）に 2 つまでなので、絵の動きを待たせるのは 10 ms ほどで、60 KB/s 出る（曲は 8〜13 KB/s）
+    uint8_t part[kSongHead + kSongPart];
+    if (s_hush_now.exchange(false)) {
+        memset(part, 0, kSongHead);
+        say(s->frame, frame_other(kPktMusic, part, kSongHead, s->frame, sizeof s->frame));
+    }
+    if (!s_song) return;
+    for (int i = 0; i < 2; i++) {
+        xSemaphoreTake(s_song_lock, portMAX_DELAY);
+        const size_t n = song_part(*s_song, esp_timer_get_time(), part);
+        xSemaphoreGive(s_song_lock);
+        if (!n) return;
+        say(s->frame, frame_other(kPktMusic, part, n, s->frame, sizeof s->frame));
+    }
+}
+
 static void task(void *) {
     int sent = 0;
     uint32_t id = 0;
@@ -220,6 +243,7 @@ static void task(void *) {
         } else if (s_have && s->now.nodes) {
             send_moves(ms, false);
         }
+        song_flow();
     }
 }
 
@@ -245,6 +269,7 @@ static void link_up(const char *line) {
         ESP_LOGI(TAG, "絵の画面がつながった（%d×%d、PSRAM %u KB、残り %u KB）", w, h, (unsigned)(sizeof *s / 1024), (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024));
     }
     s_width = w, s_height = h;
+    s_speaker = strstr(line, " music") != nullptr;
     s_shown = shown;
     s_heard = esp_timer_get_time();
 }
@@ -364,11 +389,70 @@ static void shot_line(const char *line) {
     ESP_LOGI(TAG, "画面の写真が届いた（base64 で %u 字、絵を出してから %d ms）", (unsigned)s_pic.len, (int)((esp_timer_get_time() - s_start) / 1000));
 }
 
+static void song_line(const char *line) {
+    unsigned id, have;
+    int state;
+    if (sscanf(line, "svgmusic %u %u %d", &id, &have, &state) != 3) return;
+    if (id == s_hush && state != 2) s_hush_now = true;   // 止めたのが届いていない
+    if (!s_song) return;
+    xSemaphoreTake(s_song_lock, portMAX_DELAY);
+    song_heard(*s_song, id, have, state, esp_timer_get_time());
+    xSemaphoreGive(s_song_lock);
+}
+
+bool draw_song_ready() { return linked() && s_speaker; }
+
+bool draw_song_start() {
+    if (!s_song_lock) s_song_lock = xSemaphoreCreateMutex();
+    if (!s_song_lock) return false;
+    if (!s_song) s_song = (Song *)heap_caps_calloc(1, sizeof(Song), MALLOC_CAP_SPIRAM);
+    if (!s_song) return false;
+    xSemaphoreTake(s_song_lock, portMAX_DELAY);
+    song_start(*s_song, esp_random() | 1, esp_timer_get_time());
+    xSemaphoreGive(s_song_lock);
+    return true;
+}
+
+bool draw_song_put(const void *data, size_t n) {
+    for (const uint8_t *p = (const uint8_t *)data;;) {
+        xSemaphoreTake(s_song_lock, portMAX_DELAY);
+        const bool on = s_song->state == SONG_FLOWING;
+        const size_t took = on ? song_put(*s_song, p, n) : 0;
+        xSemaphoreGive(s_song_lock);
+        p += took, n -= took;
+        if (!on || !linked()) return false;
+        if (!n) return true;
+        vTaskDelay(pdMS_TO_TICKS(20));   // 相手に届いて、置き場が空くのを待つ
+    }
+}
+
+void draw_song_end() {
+    xSemaphoreTake(s_song_lock, portMAX_DELAY);
+    s_song->closed = true;
+    xSemaphoreGive(s_song_lock);
+}
+
+bool draw_song_stop() {
+    if (!s_song) return false;
+    xSemaphoreTake(s_song_lock, portMAX_DELAY);
+    const bool on = s_song->state == SONG_FLOWING;
+    if (on) s_song->state = SONG_NONE, s_hush = s_song->id, s_hush_now = true;
+    xSemaphoreGive(s_song_lock);
+    return on;
+}
+
+void draw_song_volume(int percent) {
+    char line[32];
+    snprintf(line, sizeof line, "{\"volume\":%d}", percent < 0 ? 0 : percent > 100 ? 100 : percent);
+    say_command(line);
+}
+
 static bool screen_line(const char *line) {   // 画面から来た行なら true
     if (strncmp(line, "svglink ", 8) == 0) return link_up(line), true;
     if (strncmp(line, "svgshot ", 8) == 0) return shot_line(line), true;
     if (strncmp(line, "svgpick ", 8) == 0) return pick(line), true;
     if (strncmp(line, "svgflick ", 9) == 0) return flick(line), true;
+    if (strncmp(line, "svgmusic ", 9) == 0) return song_line(line), true;
     return false;
 }
 

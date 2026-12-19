@@ -15,7 +15,7 @@
 extern "C" {
 #endif
 
-typedef enum { CHAT_UNKNOWN, CHAT_MOTION, CHAT_OUTFIT, CHAT_DRAW } ChatTool;   // 知らない名前 / robot_motion / robot_outfit / robot_draw・robot_slides・robot_doc（引数で分かる）
+typedef enum { CHAT_UNKNOWN, CHAT_MOTION, CHAT_OUTFIT, CHAT_DRAW, CHAT_MUSIC } ChatTool;   // 知らない名前 / robot_motion / robot_outfit / robot_draw・robot_slides・robot_doc（引数で分かる） / robot_music
 typedef struct {
     char id[64];
     ChatTool tool;
@@ -28,7 +28,7 @@ typedef struct {   // chat_init が全部を埋める
     jw head;              // 頭の終わり（会話を忘れるとき戻る）
     jw turn;              // 今のターンの始まり（失敗したとき戻る）
     bool started;         // 頭を書いた
-    int screen[2], next_screen[2];   // 絵を出す画面の横と縦（なければ 0）。頭に書いたものと、今のもの
+    int screen[3], next_screen[3];   // 絵を出す画面の横と縦（なければ 0）と、曲を鳴らせるか。頭に書いたものと、今のもの
     ChatCall call[SC_MAX_TOOLS_PER_RESP];
     int calls;
     char *text;           // 最後の返事の文。収まらなければ、字の境目で切る
@@ -44,8 +44,8 @@ typedef struct {   // chat_init が全部を埋める
 // 置き場（buf, cap）と、返事の文の置き場（text, text_cap）は呼ぶ側が持つ。
 // buf は 16 バイトに揃え、cap は 16 の倍数にする（jscan の 4.7）
 void chat_init(Chat *c, const char *(*motion_name)(int), const char *model, char *buf, size_t cap, char *text, size_t text_cap);
-// 絵を出す画面の大きさ（なければ 0）。chat_begin の前に呼ぶ。つながっている画面があるときだけ、頭に画面の話と、絵の道具 2 つを書く
-void chat_screen(Chat *c, int w, int h);
+// 絵を出す画面の大きさ（なければ 0）。chat_begin の前に呼ぶ。つながっている画面があるときだけ、頭に画面の話と、絵の道具を書く。music なら、曲の道具も
+void chat_screen(Chat *c, int w, int h, bool music);
 // ターンを始める。fresh か、履歴が（頭を除いた）置き場の半分を超えたか、頭に書いていない画面がつながっていたら、前の会話を全部忘れる
 void chat_begin(Chat *c, const char *user, bool fresh);
 // 送る JSON（NUL で終わる）。置き場の先頭を指す。次に書き足すまで使える。置き場が足りなければ nullptr

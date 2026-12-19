@@ -1,9 +1,12 @@
 // 絵の道具（agent/components/draw/drawing.cpp）のテスト。引数の JSON から IR を作り、相手の側（agent/svg の renderer）で描いた画素を見る
 #include "document.h"
+#include "draw.h"
+#include "song.h"
 #include "source.h"
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
+#include <algorithm>
 #include <fstream>
 #include <iterator>
 #include <string>
@@ -21,6 +24,52 @@ static svg_ttf_font_t s_font;
 static uint8_t s_ttf[4 * 1024 * 1024];
 static bool s_has_font;
 static svg_renderer_ctx_t r;
+
+// 曲の中継（song.h）。相手の代わり: 続きだけを受け取り、数を答える。lose 個に 1 つくらい落とす（規則どおりに落とすと、送り直しのたびに同じものが落ちる）
+static void songs() {
+    static Song s;
+    static uint8_t in[300 * 1000], out[sizeof in], part[kSongHead + kSongPart];
+    for (size_t i = 0; i < sizeof in; i++) in[i] = (uint8_t)(i * 2654435761u >> 24);
+    for (const int lose : {0, 7, 2}) {
+        int64_t now = 1;
+        song_start(s, 77, now);
+        size_t fed = 0, have = 0;
+        uint32_t dice = 1;
+        bool ended = false;
+        for (int tick = 0; tick < 40000 && s.state == SONG_FLOWING; tick++, now += 33000) {
+            if (fed < sizeof in) fed += song_put(s, in + fed, std::min<size_t>(4096, sizeof in - fed));
+            CHECK(s.put - s.have <= kSongRing && s.sent - s.have <= kSongAhead);
+            if (fed == sizeof in) s.closed = true;
+            for (int i = 0; i < 2; i++) {
+                const size_t n = song_part(s, now, part);
+                if (!n || (lose && ((dice = dice * 1664525 + 1013904223) >> 16) % (uint32_t)lose == 0)) continue;
+                uint32_t h[2];
+                memcpy(h, part, sizeof h);
+                CHECK(h[0] == 77 && n <= sizeof part && (n > kSongHead || h[1] == sizeof in));
+                if (h[1] != have) continue;
+                memcpy(out + have, part + kSongHead, n - kSongHead), have += n - kSongHead;
+                ended = n == kSongHead;
+            }
+            if (tick % 6 == 0) song_heard(s, 77, (uint32_t)have, ended ? 2 : 1, now);
+        }
+        CHECK(s.state == SONG_OVER && have == sizeof in && !memcmp(in, out, sizeof in));
+    }
+    song_start(s, 5, 0);
+    CHECK(!song_part(s, 60 * 1000 * 1000, part) && s.state == SONG_FLOWING);   // 何も渡されていない間は、答えがなくても待つ
+    song_put(s, in, 100);
+    CHECK(song_part(s, 61 * 1000 * 1000, part) == kSongHead + 100 && !song_part(s, 61 * 1000 * 1000, part));
+    song_heard(s, 4, 100, 2, 61 * 1000 * 1000);   // 前の曲の答え
+    CHECK(s.state == SONG_FLOWING && !s.have);
+    song_heard(s, 5, 500, 1, 61 * 1000 * 1000);   // 渡していない数
+    CHECK(!s.have && song_part(s, 62 * 1000 * 1000, part) == kSongHead + 100);   // 0.6 秒進まないので、初めから
+    CHECK(!song_part(s, 72 * 1000 * 1000, part) && s.state == SONG_LOST);
+    song_start(s, 6, 0), song_put(s, in, 100), song_part(s, 0, part), song_heard(s, 6, 100, 2, 1);
+    CHECK(s.state == SONG_LOST);   // 全部渡す前に、相手がやめた
+    // 歌のある曲なのに、歌詞を忘れた頼みを見分ける
+    auto forgot = [](const char *json) { return song_lyrics_forgotten(js_parse(json, strlen(json))); };
+    CHECK(forgot(R"({"caption":"Bright J-pop, female vocals"})") && forgot(R"({"caption":"calm piano","lyrics":" \n"})"));
+    CHECK(!forgot(R"({"caption":"calm piano, Instrumental"})") && !forgot(R"({"caption":"J-pop","lyrics":"[Verse 1]\nおはよう"})"));
+}
 
 static bool read(const std::string &json) {
     alignas(16) static char buf[96 * 1024];
@@ -301,6 +350,11 @@ int main(int, char **argv) {
     CHECK(size && ir_packet_validate(back, ir_cobs_decode(frame + 1, size - 2, back, sizeof back), &h, &body));
     CHECK(h.pkt_type == kPktCommand && h.payload_len == 9 && !memcmp(body, "{\"hit\":5}", 9) && !svg_renderer_apply_packet(&r, back, sizeof h + 9));
     CHECK(!frame_command(std::string(kCommandMax, 'x').c_str(), frame, sizeof frame));
+    static_assert(kSongHead + kSongPart <= kOtherMax, "曲の 1 つが入る");
+    size = frame_other(kPktMusic, s_ir, kSongHead + kSongPart, frame, sizeof frame);
+    CHECK(size && ir_packet_validate(back, ir_cobs_decode(frame + 1, size - 2, back, sizeof back), &h, &body) && h.pkt_type == kPktMusic && !memcmp(body, s_ir, kSongHead + kSongPart));
+    CHECK(!frame_other(kPktMusic, s_ir, kOtherMax + 1, frame, sizeof frame));
+    songs();
 
     if (s_bad) return 1;
     puts("draw_test: ok");

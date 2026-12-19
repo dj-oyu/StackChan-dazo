@@ -595,7 +595,7 @@ module stackchan {
       | CronSet => { ...w, cronCount: w.cronCount + 1 }
       | WearBare => { ...w, outfit: Bare }
       | WearHacker => { ...w, outfit: Hacker }
-      | Draw => w   // 絵は、ほかの画面（Guition）に出す
+      | Draw => w   // 絵と曲は、ほかの画面（Guition）に出す
     }
 
   pure def logExec(w: World, c: Call, o: ToolOutcome, src: Source): World =
