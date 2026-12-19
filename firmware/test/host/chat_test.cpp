@@ -58,7 +58,28 @@ static std::string tool(const char *name, const char *input) {
            R"(","input":)" + input + "}]}";
 }
 
+#include "../../agent/main/producer.h"
 int main() {
+    {
+        Chat c;
+        init(c);
+        chat_begin(&c,"hello",true);
+        CHECK(!has(request(c),"\"produce\""));
+        c.producer = true;
+        chat_begin(&c,"live",false);
+        CHECK(has(request(c),"\"produce\""));
+        CHECK(accept(c,200,tool("produce",R"({"energy":2})").c_str())==SC_R_TOOLS && c.call[0].tool==CHAT_PRODUCE);
+        c.producer = false;
+        chat_begin(&c,"other",false);
+        CHECK(!has(request(c),"\"produce\""));
+        Setlist v;
+        auto cue = [&](const char *p){return v.update(js_parse(p,strlen(p)));};
+        CHECK(cue(R"({"mood":"dream","text":"夜空","energy":1})"));
+        CHECK(cue(R"({"energy":3})") && v.energy==3 && v.mood==3 && !strcmp(v.title,"夜空"));
+        CHECK(!cue(R"({"energy":1,"foo":1})") && v.energy==3);
+        CHECK(!cue(R"({"energy":4})") && !cue("{}") && !cue(R"({"mood":"x"})"));
+        CHECK(cue(R"({"mood":"stop"})") && !v.active());
+    }
     {
         Chat photo;
         init(photo);

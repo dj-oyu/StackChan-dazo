@@ -19,6 +19,8 @@ struct BrainPorts {
     bool (*say)(const char *text);          // 読み上げる文を積む（返事を、仕様の queue が 1 つ増えたときだけ渡す）
 };
 
+void brain_producer_link(bool live);
+bool brain_producer_live();
 void brain_init(const BrainPorts &ports);
 // 主のタスクから呼び続ける。w は今の状態
 void brain_tick(const sc_world_t *w);
