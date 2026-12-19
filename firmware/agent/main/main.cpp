@@ -569,6 +569,7 @@ extern "C" void app_main(void) {
 #else
     static NetConfig cfg;
     bool configured = net_load_config(&cfg);
+    cloud_stt_load();
     mode_init(configured, net_load_choice("outfit") ? SC_HACKER : SC_BARE, net_load_choice("provider") ? SC_PREALTIME : SC_PTEXT);
     for (int i = 0; i < SC_SETTING_ITEMS; i++) ui_set_item(i, net_has_config(&cfg, i) ? ITEM_SET : ITEM_EMPTY);
     size_t dict_bytes = 0;

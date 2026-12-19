@@ -14,6 +14,8 @@ struct CloudSttStats {
     bool retried;     // 前の接続が切れていたので、つなぎ直した
 };
 
+// 鍵と送り先を NVS から読む。起動のタスクで 1 回呼ぶ（文字起こしのタスクはスタックが PSRAM にあり、そこから flash を読むと止まる）
+void cloud_stt_load();
 bool cloud_stt_ready();   // 鍵があり、ネットにつながっている
 // 話し始めたときに呼ぶ。別のタスクで Space につないでおき（GET /）、聞き終わってすぐ送れるようにする。待たずに戻る
 void cloud_stt_warm();
