@@ -602,7 +602,7 @@ extern "C" void app_main(void) {
     uc.rx_buffer_size = 1024;   // 絵の写真の 1 行（500 字まで）が、読む前にあふれないように
     usb_serial_jtag_driver_install(&uc);
     draw_wire_start(17, 18);   // 隣の画面への線。PORT.C の黄が送信、白が受信
-#else
+#elif !CONFIG_SC_MOSAICO_SG90
     draw_wire_start(46, 47);   // 右のヘッダー H1 の 2 番が送信、4 番が受信。TX0・RX0 の端子には起動のログが流れるので使わない
 #endif
     brain_init({apply, motion_name, robot_play, draw_show, draw_script, draw_shot, draw_screen, music_ready, ask_music, show_reply, voice_push});
@@ -667,7 +667,9 @@ extern "C" void app_main(void) {
         slides_tick();
         music_tick();
         mu_unlock();
+#if !CONFIG_SC_MOSAICO_SG90
         draw_wire_poll();
+#endif
         mu_lock(-1);
 #endif
         for (size_t got = 0; got < sizeof line; got++) {   // 1 周は顔の 1 枚より長くかかるので、届いている分は続けて読む

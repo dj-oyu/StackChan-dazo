@@ -30,6 +30,7 @@
     "firmware/agent/components/zclaw/zc_json.c": 474,
     "firmware/agent/components/draw/document.cpp": 777,
     "firmware/agent/components/jscan/jscan.c": 560,
+    "firmware/test/host/motion_test.cpp": 415,
     "firmware/test/host/jscan_test.cpp": 580,
     "firmware/agent/components/mu/src/mu_core.c": 956,
     "firmware/agent/components/mu/src/mu_disp.c": 606,
@@ -45,8 +46,8 @@
       "max_files": 5
     },
     "firmware/test/host": {
-      "max_lines": 6314,
-      "max_files": 39
+      "max_lines": 6352,
+      "max_files": 40
     },
     "firmware/tools/harness": {
       "max_lines": 400,
@@ -57,8 +58,8 @@
       "max_files": 2
     },
     "firmware/agent/main": {
-      "max_lines": 7470,
-      "max_files": 53
+      "max_lines": 7548,
+      "max_files": 54
     },
     "firmware/agent/components/zclaw": {
       "max_lines": 1234,
@@ -177,6 +178,7 @@
     ]
   },
   "reasons": [
+    "Mosaico の SG90 選択時だけ H1 の UART を止め、2 軸 PWM と待機時の首の配分を追加。main +78 行・1 ファイル。変換・微小変化・遠隔操作を検査するため host +38 行・1 ファイル、motion_test.cpp は 415 行。",
     "HN112 の取得時と再利用時に不正な重みを拒否し、既存ファイルを保護するオフライン試験を追加（host +1 ファイル、run.sh を含め +31 行）。",
     "next/main の上限を 6010 行・49 ファイルに：AEC を別のタスクに分け（読むタスクで AEC をかけるとマイクの DMA があふれ、参照とずれた）、Realtime のときは作業領域（内蔵 RAM）から借りて作る devices_aec を足した（PSRAM では 1 回分 32 ms の音に平均 18〜23 ms）。mic.cpp が 400 行を超えたので、エコーの試しを devices/echo.cpp に分けた",
     "next/main の上限を 5920 に：エコーの試しに echo talk（静か・声だけ・声に似た音だけ・両方 と進めて、マイク・参照・AEC の後・門を録る）を足した。しきい値を耳で合わせるのをやめ、tools/echo_probe.py で声とエコーを分ける値を決めるため",

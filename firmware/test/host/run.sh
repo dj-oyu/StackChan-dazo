@@ -37,6 +37,8 @@ pids+=("$!:build")
 agent="$here/../../agent"
 (zig c++ -std=c++17 -O1 -g -Wall -Wextra -Werror -I"$agent/main/robot" -I"$agent/components/face3d/include" -I"$agent/components/lipsync/include"   "$agent/main/robot/motion.cpp" "$agent/components/lipsync/lips.cpp" "$here/motion_test.cpp" -o "$out/motion_test.exe" && "$out/motion_test.exe") >"$log/motion.txt" 2>&1 &
 pids+=("$!:motion")
+(zig cc -x c++ -std=c++17 -I"$agent/main/devices" "$here/sg90_test.cpp" -o "$out/sg90_test.exe" && "$out/sg90_test.exe") >"$log/sg90.txt" 2>&1 &
+pids+=("$!:sg90")
 (zig c++ -std=c++17 -O1 -g -Wall -Wextra -Werror -I"$agent/components/lipsync/include" "$agent/components/lipsync"/*.cpp "$here/lips_test.cpp" -o "$out/lips_test.exe" && "$out/lips_test.exe") >"$log/lips.txt" 2>&1 &
 pids+=("$!:lips")
 

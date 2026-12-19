@@ -3,7 +3,11 @@ menu "StackChan"
         bool "QEMU の仮想の板（テスト用。実機のドライバーを使わない）"
         default n
     config SC_BOARD_MOSAICO
-        bool "ESP-Mosaico（ESP32-S31、480x480 の AMOLED。サーボ・カメラ・マイクなし）"
+        bool "ESP-Mosaico（ESP32-S31、480x480 の AMOLED。カメラなし）"
         depends on IDF_TARGET_ESP32S31 && !SC_BOARD_QEMU
         default y
+    config SC_MOSAICO_SG90
+        bool "H1 に SG90 を 2 個接続（画面用 UART を停止）"
+        depends on SC_BOARD_MOSAICO
+        default n
 endmenu
