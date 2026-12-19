@@ -142,6 +142,9 @@ static void follow(MotionAxis &a, float rate, float max_speed, float dt) {
 }
 
 static void axis(const Motion &m, MotionAxis &a, float look, float share, float lo, float hi, float dt) {
+    // SG90 の待機時は小さな視線を画面に任せ、見回すときだけ首を大きく使う。
+    if (m.sg90 && m.clip == MOTION_IDLE && share > 0)
+        share = fabsf(look * share) < 3.5f ? 0 : fminf(0.8f, 22 / fabsf(look));
     if (m.neck_on) a.goal = clampf(a.aim + look * share, lo, hi);
     if (m.neck_on && once(m)) follow(a, 6, 45, dt);
     else if (m.neck_on) follow(a, 3, 30, dt);   // 待機の動きはゆっくり。急に動かすと電流が増え、電源が落ちることがある

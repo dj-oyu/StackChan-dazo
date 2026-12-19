@@ -85,6 +85,8 @@ CoreS3 と ESP-Mosaico の VChat で同じ非公開 Space を使うには、各�
 Claude が書いた SVG を、本体で中間の形（IR）に変えて、隣の画面に送る。動きは標準の SVG アニメーション（`animate` など）で書き、本体が時刻ごとの位置・色・形を計算して、変わった部品だけを送り続ける。変換と描く側は [esp32-dual-svg-renderer](https://github.com/dj-oyu/esp32-dual-svg-renderer)。
 送り先は、直につないだ UART の線か、PC が中継する USB の口。画面は 1 秒ごとに自分の大きさを名乗る。**Claude に画面の話と `robot_draw`・`robot_slides`・`robot_doc` を渡すのは、画面がつながっているときだけ**で、大きさも名乗ったものを書く。つながっているかは頼みごとの始めに見て、新しくつながっていたら、新しい会話にする。
 
+**ESP-Mosaico に SG90 を 2 個つなぐ場合**は `pwsh -File firmware/agent/flash_mosaico.ps1 -SG90` を使います。通常版とはビルド先を分けています。H1 の 4 番（GPIO47）がパン、2 番（GPIO46）がチルト、20 番が共通 GND です。サーボは別電源から給電し、書き込み中はサーボ電源を切ってください。SG90 版は H1 の画面用 UART を停止します。通常版ではサーボを外してから下表の配線に戻してください。
+
 **Guition と直につなぐ**（2 Mbps、3.3 V、3 本）。送信と受信は互いちがいにつなぐ。5 V はつながず、電源は別々に取る。
 
 | つなぐもの | StackChan の PORT.C | ESP-Mosaico の右ヘッダー H1 | Guition の JP1 |
@@ -186,7 +188,7 @@ pwsh -File firmware/agent/flash_mosaico.ps1
 - 板は Kconfig の `SC_BOARD_MOSAICO` で、ESP32-S31 なら自動で選ばれます（`sdkconfig.defaults.mosaico`）
 - 顔は液晶の大きさ（480×480、1.6 倍）で描き、手も出します。手のしぐさは動きごとに決めます（`robot/motion.cpp` の `kClips`。考える → あご、喜ぶ → 頬、怒る → 構えて突く など）。CoreS3 の 240 行では手が切れるので、出しません
 - 2D の画面（設定・キーボード・ログ・吹き出し）は 320×240 の座標のまま、1.5 倍に広げて描きます（`apps/text.h` の `band_at`）。上下に 60 行ずつ余ります。タッチは 320×240 の座標に直してから渡します
-- まだないもの: Realtime の会話とウェイクワード、カメラ、首のサーボ（`devices/mosaico.cpp` は空の実装）。読み上げ・文字起こし（VChat）と、マイク・スピーカー（ES8311）はある
+- まだないもの: Realtime の会話とウェイクワード、カメラ。読み上げ・文字起こし（VChat）と、マイク・スピーカー（ES8311）はある
 - 設定は `provision.ps1` で入れられるはずです（ポートは CDC の COM。まだ試していない）。CDC は esptool の DTR/RTS の並びでダウンロードモードに入るので、ほかの道具でポートを開くときは DTR/RTS を交互に切り替えないでください
 
 ## かな漢字変換（SKK）
