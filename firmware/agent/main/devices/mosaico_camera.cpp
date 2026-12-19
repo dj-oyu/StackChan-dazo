@@ -19,6 +19,7 @@ mosaico_camera_handle_t cam;
 jpeg_enc_handle_t enc;
 uint8_t *pixels;
 bool streaming;
+bool lent, refused;   // 映像を流すために始めたカメラか、始められなかったか（vstream.cpp）
 SemaphoreHandle_t lock() {
     static SemaphoreHandle_t m = xSemaphoreCreateMutex();
     return m;
@@ -55,17 +56,18 @@ bool start() {
     streaming = true;
     return true;
 }
-bool frame() {
+bool grab(uint8_t *dst, unsigned w, unsigned h) {
     if (!streaming) return false;
     mosaico_camera_frame_t f = {};
     esp_err_t err = mosaico_camera_get_frame(cam, &f);
     if (err) return false;
     bool ok = f.data && f.size && f.pixel_format == V4L2_PIX_FMT_UYVY &&
         esp_cache_msync((void *)f.data, f.size, ESP_CACHE_MSYNC_FLAG_DIR_M2C | ESP_CACHE_MSYNC_FLAG_INVALIDATE) == ESP_OK &&
-        camera_scale((const uint8_t *)f.data, f.size, f.width, f.height, f.bytes_per_line, pixels, W, H);
+        camera_scale((const uint8_t *)f.data, f.size, f.width, f.height, f.bytes_per_line, dst, w, h);
     if (!ok) ESP_LOGW(tag, "invalid frame %ux%u, %u bytes", (unsigned)f.width, (unsigned)f.height, (unsigned)f.size);
     return mosaico_camera_return_frame(cam, &f) == ESP_OK && ok;
 }
+bool frame() { return grab(pixels, W, H); }
 size_t jpeg(uint8_t *out) {
     int n = 0;
     return frame() && jpeg_enc_process(enc, pixels, W * H * 2, out, kJpegMax, &n) == JPEG_ERR_OK &&
@@ -75,7 +77,19 @@ size_t jpeg(uint8_t *out) {
 void devices_camera(bool on) {
     if (!lock() || !xSemaphoreTake(lock(), portMAX_DELAY)) return;
     if (on) start(); else stop();
+    lent = false;
     xSemaphoreGive(lock());
+}
+bool devices_camera_yuyv(uint8_t *out, int w, int h) {
+    if (!lock() || !xSemaphoreTake(lock(), pdMS_TO_TICKS(200))) return false;
+    bool ok = false;
+    if (!out) {
+        if (lent) stop();
+        lent = refused = false;
+    } else if (streaming || (!refused && (lent = start()))) ok = grab(out, w, h);
+    else refused = true;
+    xSemaphoreGive(lock());
+    return ok;
 }
 size_t devices_camera_jpeg(uint8_t *out) {
     if (!out || !lock() || !xSemaphoreTake(lock(), pdMS_TO_TICKS(200))) return 0;

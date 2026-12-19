@@ -44,3 +44,5 @@ void draw_song_volume(int percent);             // 0〜100。画面の電源を�
 // USB の口の 1 行が、ここの命令なら true: svglink・svgshot・svgpick・svgflick・svgmusic（上のとおり）/ draw <道具の引数の JSON>・drawshot（手で試す）。主のタスクから呼ぶ
 constexpr size_t kDrawLine = 16 * 1024;   // 1 行の長さの上限
 bool draw_command(const char *line);
+// ir_packet_type_t にない種類（0x40 の命令、0x43 のストリーム）のパケットを、送る形（COBS、前に 0）にして out に書く。長さを返す。中身は 1032 バイトまで
+size_t draw_frame(uint8_t type, const void *data, size_t n, uint8_t *out, size_t cap);

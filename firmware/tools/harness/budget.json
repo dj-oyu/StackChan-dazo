@@ -14,15 +14,15 @@
     "ReqSrc": 6,
     "Channel": 2
   },
-  "spec_max_events": 66,
+  "spec_max_events": 68,
   "files": {
     "_doc": "ファイルごとの行数の上限（空行・コメントも数える）",
-    "firmware/spec/stackchan.qnt": 1052,
+    "firmware/spec/stackchan.qnt": 1059,
     "firmware/components/sc_core/sc_core.c": 565,
-    "firmware/agent/components/draw/draw.cpp": 506,
+    "firmware/agent/components/draw/draw.cpp": 507,
     "firmware/components/sc_core/include/sc_core.h": 225,
     "firmware/agent/main/devices/cores3.cpp": 478,
-    "firmware/agent/main/main.cpp": 742,
+    "firmware/agent/main/main.cpp": 748,
     "firmware/agent/main/voice/tts.cpp": 454,
     "firmware/agent/components/face3d/face3d_data.cpp": 2020,
     "firmware/agent/components/face3d/raster.cpp": 704,
@@ -46,7 +46,7 @@
       "max_files": 5
     },
     "firmware/test/host": {
-      "max_lines": 6698,
+      "max_lines": 6702,
       "max_files": 43
     },
     "firmware/tools/harness": {
@@ -58,8 +58,8 @@
       "max_files": 2
     },
     "firmware/agent/main": {
-      "max_lines": 8657,
-      "max_files": 62
+      "max_lines": 8795,
+      "max_files": 64
     },
     "firmware/agent/components/zclaw": {
       "max_lines": 1264,
@@ -82,7 +82,7 @@
       "max_files": 3
     },
     "firmware/agent/components/draw": {
-      "max_lines": 2158,
+      "max_lines": 2162,
       "max_files": 16
     },
     "firmware/agent/components/jscan": {
@@ -192,6 +192,8 @@
     "Guition ProducerのUSBキュー、タップでの入力、接続中だけ使えるツールと境界テスト。",
     "Mosaico の手動撮影と確認画面、送信時だけ写真を含む JSON と操作・履歴のテスト。",
     "Mosaico のカメラ取得・USB 静止画・UYVY 変換を分離。main +167 行・2 ファイル、host +46 行・2 ファイルで画像の行幅・色順・縮小・短いフレーム・USB の欠落と CRC を検査。",
+    "カメラの映像を流すときはカメラ取り込みの devices_camera_yuyv から 240×240 の YUYV をもらう（mosaico_camera.cpp +15 行。見張りが使っていなければ借りて始め、止めるときに返す）。vstream.cpp は毎枚 1 tick 譲り、取り込みの時間も出す +2 行。カメラの枝と合わせた分で stackchan.qnt は 1057 行、main.cpp は 727 行。",
+    "カメラの映像を隣の画面に流すボタン（docs/video-stream.md）。仕様に stream と遷移 streamToggle・streamEnd を足した（+2 遷移、stackchan.qnt +7 行）。Mosaico の devices/vstream.cpp（esp_h264 のソフトのエンコーダー）を足し、main.cpp は stream の変わり目で呼ぶ +5 行、draw.cpp は送る形を出す draw_frame +2 行。agent/main は vstream.cpp・vstream.h の 2 ファイル +121 行、touch_test.cpp +4 行。",
     "Mosaico の SG90 選択時だけ H1 の UART を止め、2 軸 PWM と待機時の首の配分を追加。main +78 行・1 ファイル。変換・微小変化・遠隔操作を検査するため host +38 行・1 ファイル、motion_test.cpp は 415 行。",
     "HN112 の取得時と再利用時に不正な重みを拒否し、既存ファイルを保護するオフライン試験を追加（host +1 ファイル、run.sh を含め +31 行）。",
     "next/main の上限を 6010 行・49 ファイルに：AEC を別のタスクに分け（読むタスクで AEC をかけるとマイクの DMA があふれ、参照とずれた）、Realtime のときは作業領域（内蔵 RAM）から借りて作る devices_aec を足した（PSRAM では 1 回分 32 ms の音に平均 18〜23 ms）。mic.cpp が 400 行を超えたので、エコーの試しを devices/echo.cpp に分けた",

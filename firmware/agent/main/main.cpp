@@ -15,6 +15,7 @@
 #include "apps/touch.h"
 #include "apps/ui.h"
 #include "devices/devices.h"
+#include "devices/vstream.h"
 #include "esp_attr.h"
 #include "esp_heap_caps.h"
 #include "esp_memory_utils.h"
@@ -311,6 +312,7 @@ static void apply_input(const sc_event_t *e, [[maybe_unused]] bool physical) {
     sc_kbd_t was = w->kbd;
     sc_outfit_t outfit = w->outfit;
     sc_provider_t provider = w->provider;
+    const bool stream = w->stream;
     static char typed[sizeof w->kb.text];   // 決めると消えるので、先に写しておく
     if (was != SC_KOFF) memcpy(typed, w->kb.text, sizeof typed);
     if (mode_post(e) != SC_OK) {
@@ -335,6 +337,9 @@ static void apply_input(const sc_event_t *e, [[maybe_unused]] bool physical) {
     if (w->n.saves > saves) ui_set_item(w->kbd_item, net_save_config(kConfigKeys[w->kbd_item], typed) ? ITEM_SAVED : ITEM_FAILED);
     if (w->outfit != outfit) net_save_choice("outfit", w->outfit == SC_HACKER);
     if (w->provider != provider) net_save_choice("provider", w->provider == SC_PREALTIME);
+#if CONFIG_SC_BOARD_MOSAICO
+    if (w->stream != stream) vstream_set(w->stream);
+#endif
     if (e->kind == SC_EV_SETTINGS_REBOOT) esp_restart();   // 保存した設定は、起動するときに読む
 #else
     (void)alerts;
@@ -342,6 +347,7 @@ static void apply_input(const sc_event_t *e, [[maybe_unused]] bool physical) {
     (void)saves;
     (void)outfit;
     (void)provider;
+    (void)stream;
 #endif
     if (was != SC_KOFF) memset(typed, 0, sizeof typed);
     show();

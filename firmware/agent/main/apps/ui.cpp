@@ -267,10 +267,11 @@ static void draw_settings(const Band &b) {
         draw_center(b, x, y + 5, kItemW, kText, kItems[i].name);
         draw_center(b, x, y + 31, kItemW, s_item[i] == ITEM_FAILED ? kArmed : s_item[i] == ITEM_SAVED ? kTitle : kDim, STATE[s_item[i]]);
     }
-    // 下の段。真ん中の 2 つは、名前の下に今の選択を出す。音声は AI プロバイダー（本体で聞いて喋るか、Realtime か）
-    const char *LABEL[] = {"戻る", "服装", "音声", "再起動"};
-    const char *NOW[] = {nullptr, s_w->outfit == SC_HACKER ? "ハッカー" : "普段", s_w->provider == SC_PREALTIME ? "クラウド" : "本体", nullptr};
-    for (int i = 0; i < 4; i++) {
+    // 下の段。真ん中の 3 つは、名前の下に今の選択を出す。音声は AI プロバイダー（本体で聞いて喋るか、Realtime か）、カメラは隣の画面に流すか
+    const char *LABEL[] = {"戻る", "服装", "音声", "カメラ", "再起動"};
+    const char *NOW[] = {nullptr, s_w->outfit == SC_HACKER ? "ハッカー" : "普段", s_w->provider == SC_PREALTIME ? "クラウド" : "本体",
+                         s_w->stream ? "オン" : "オフ", nullptr};
+    for (int i = 0; i < 5; i++) {
         const int x = kButtonX[i], w = kButtonX[i + 1] - x;
         fill_rect(b, x + 1, kItemBottom + 1, w - 2, kScreenH - kItemBottom - 2, NOW[i] ? kKey : kLit);
         draw_center(b, x, kItemBottom + (NOW[i] ? 1 : 14), w, kText, LABEL[i]);
@@ -333,8 +334,8 @@ bool ui_show(const sc_world_t *w) {
     bool form = w->screen == SC_ONBOARDING;
     int guide = form ? (int)w->guide : -1;
     bool sentry = w->mode == SC_SENTRY;
-    const bool worn = w->screen == SC_SETTINGS && w->outfit * 2 + w->provider != chosen;   // 設定画面の、今の服か音声の名前が変わる
-    chosen = w->outfit * 2 + w->provider;
+    const bool worn = w->screen == SC_SETTINGS && w->outfit * 4 + w->provider * 2 + w->stream != chosen;   // 設定画面の、今の服・音声・カメラの名前が変わる
+    chosen = w->outfit * 4 + w->provider * 2 + w->stream;
     if (w->log == SC_LOFF && !typing && !was_typing && !worn && !over && guide == s_shown_guide && (int)w->screen == s_shown_screen && sentry == s_shown_sentry)
         return false;
     if (form) show_guide(guide);

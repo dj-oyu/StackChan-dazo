@@ -117,6 +117,7 @@ module stackchan {
     log: LogView, logBack: int, bubble: int,
     outfit: Outfit,   // 再起動しても残る
     provider: Provider,   // 再起動しても残る
+    stream: bool,   // カメラの映像を隣の画面に流している（docs/video-stream.md。再起動で消える）
     // 設定済みか（起動のときに決まり、再起動まで変わらない）/ 時刻が合ったか / 定期実行の数
     configured: bool, timeSynced: bool, cronCount: int,
     // 通信
@@ -278,6 +279,7 @@ module stackchan {
       ("bootDone", canBootDone(w)), ("onboardSkip", canOnboardSkip(w)), ("guideNext", canGuideNext(w)), ("guidePrev", canGuidePrev(w)),
       ("settingsOpen", canSettingsOpen(w)), ("settingsClose", canSettingsClose(w)),
       ("settingsReboot", canSettingsReboot(w)), ("outfitNext", canOutfitNext(w)), ("providerNext", canProviderNext(w)), ("logOpen", canLogOpen(w)),
+      ("streamToggle", canStreamToggle(w)), ("streamEnd", canStreamEnd(w)),
       ("logSwitch", canLogSwitch(w)), ("logClose", canLogClose(w)), ("sleep", canSleep(w)),
       ("touch", canTouch(w)), ("kbdAsk", canKbdAsk(w)), ("kbdCancel", canKbdCancel(w)), ("kbHold", canKbHold(w)), ("kbUp", canKbUp(w)), ("slideReply", canSlideReply(w)),
       ("wifiUp", canWifiUp(w)), ("wifiDown", canWifiDown(w)), ("internetUp", canInternetUp(w)),
@@ -314,7 +316,7 @@ module stackchan {
 
   pure def world0(configured: bool, outfit: Outfit, provider: Provider): World = {
     screen: Boot, asleep: false, guide: 0, kbd: KOff, kb: KB_CLOSED, kbdItem: 0,
-    field: false, draft: KB_CLOSED, log: LOff, logBack: 0, bubble: 0, outfit: outfit, provider: provider,
+    field: false, draft: KB_CLOSED, log: LOff, logBack: 0, bubble: 0, outfit: outfit, provider: provider, stream: false,
     configured: configured, timeSynced: false, cronCount: 0,
     wifi: false, internet: false, tailnet: false, remote: false,
     mode: Idle, res: wantRes(Boot, Idle, false, KOff, VIdle), talk: TNone, queue: 0, person: false,
@@ -405,6 +407,9 @@ module stackchan {
   // 設定画面で AI プロバイダーを替える
   pure def canProviderNext(w: World): bool = w.screen == Settings and w.kbd == KOff
   pure def fProviderNext(w: World): World = { ...w, provider: if (w.provider == PText) PRealtime else PText }
+  // 設定画面のボタンで、カメラの映像を隣の画面に流す / 止める。隣の画面が触られたら終わる（どの画面でも受ける）
+  pure def canStreamToggle(w: World): bool = w.screen == Settings and w.kbd == KOff
+  pure def canStreamEnd(w: World): bool = w.stream
 
   // 無操作で画面を消す（Idle のときだけ。本体には、まだ消すきっかけがない）。タッチでつける / 吹き出しを次のページに進める / ホームの入力欄を出す
   pure def canSleep(w: World): bool = w.screen == Avatar and w.mode == Idle and not(w.asleep) and w.kbd == KOff
@@ -794,6 +799,8 @@ module stackchan {
   action settingsReboot = all { canSettingsReboot(w), moveTo(fSettingsReboot(w), { ...EV0, name: "settingsReboot" }) }
   action outfitNext = all { canOutfitNext(w), moveTo(fOutfitNext(w), { ...EV0, name: "outfitNext" }) }
   action providerNext = all { canProviderNext(w), moveTo(fProviderNext(w), { ...EV0, name: "providerNext" }) }
+  action streamToggle = all { canStreamToggle(w), moveTo({ ...w, stream: not(w.stream) }, { ...EV0, name: "streamToggle" }) }
+  action streamEnd = all { canStreamEnd(w), moveTo({ ...w, stream: false }, { ...EV0, name: "streamEnd" }) }
   action logOpen = all { canLogOpen(w), moveTo(fLogOpen(w), { ...EV0, name: "logOpen" }) }
   action logSwitch = all { canLogSwitch(w), moveTo(fLogSwitch(w), { ...EV0, name: "logSwitch" }) }
   action logScroll(d: int): bool = all { canLogScroll(w, d), moveTo(fLogScroll(w, d), { ...EV0, name: "logScroll", arg: d }) }
@@ -890,7 +897,7 @@ module stackchan {
 
   action step = any {
     bootDone, onboardSkip, guideNext, guidePrev,
-    settingsOpen, settingsClose, settingsReboot, outfitNext, providerNext, sleep, touch,
+    settingsOpen, settingsClose, settingsReboot, outfitNext, providerNext, streamToggle, streamEnd, sleep, touch,
     kbdAsk, kbdCancel, kbHold, kbUp, slideReply,
     wifiUp, wifiDown, internetUp, tailnetUp, tailnetDown,
     remoteConnect, remoteDisconnect, remoteCmd, remoteRelease, ntpSync, sentryStart, sentryStop,

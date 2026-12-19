@@ -170,7 +170,7 @@ static void f_settings_reboot(sc_world_t *w) {
     w->kbd_item = 0;
     w->bubble = 0;
     sc_kb_start(&w->draft, SC_MKANA);
-    w->time_synced = false;
+    w->time_synced = w->stream = false;
     w->wifi = w->internet = w->tailnet = w->remote = false;
     w->res = want_res(SC_BOOT, SC_IDLE, false, SC_KOFF, SC_VIDLE);
     w->queue = 0;
@@ -320,7 +320,9 @@ bool sc_can(const sc_world_t *w, const sc_event_t *e) {
     case SC_EV_GUIDE_PREV: return w->screen == SC_ONBOARDING && w->guide > 0;
     case SC_EV_SETTINGS_OPEN: return w->screen == SC_AVATAR && w->mode == SC_IDLE && !w->asleep && w->kbd == SC_KOFF;
     case SC_EV_SETTINGS_CLOSE: return w->screen == SC_SETTINGS && w->kbd == SC_KOFF;
+    case SC_EV_STREAM_END: return w->stream;
     case SC_EV_SETTINGS_REBOOT:
+    case SC_EV_STREAM_TOGGLE:
     case SC_EV_PROVIDER_NEXT:
     case SC_EV_OUTFIT_NEXT: return w->screen == SC_SETTINGS && w->kbd == SC_KOFF;
     case SC_EV_SLEEP: return w->screen == SC_AVATAR && w->mode == SC_IDLE && !w->asleep && w->kbd == SC_KOFF;
@@ -414,6 +416,7 @@ sc_err_t sc_apply(sc_world_t *w, const sc_event_t *e) {
     case SC_EV_SETTINGS_REBOOT: f_settings_reboot(w); break;
     case SC_EV_OUTFIT_NEXT: w->outfit = w->outfit == SC_BARE ? SC_HACKER : SC_BARE; break;
     case SC_EV_PROVIDER_NEXT: w->provider = w->provider == SC_PTEXT ? SC_PREALTIME : SC_PTEXT; break;
+    case SC_EV_STREAM_TOGGLE: case SC_EV_STREAM_END: w->stream = e->kind == SC_EV_STREAM_TOGGLE && !w->stream; break;
     case SC_EV_SLEEP: go(w, SC_AVATAR, SC_IDLE, true); break;
     case SC_EV_TOUCH:
         if (w->asleep) go(w, SC_AVATAR, SC_IDLE, false);   // 消えているのは Idle の間だけ
