@@ -91,9 +91,11 @@ static void run(void *) {
                 put(part, 8 + k, kPktStream);
                 done += k, at += k;
             }
-            if (++sent % (5 * kFps) == 0)
+            if (++sent % (5 * kFps) == 0) {
                 ESP_LOGI(TAG, "%lu 枚（%s）、1 枚 %lu ms、%lu KB、失敗 %lu", (unsigned long)sent, camera ? "カメラ" : "試験の絵",
-                         (unsigned long)(took / 1000 / (5 * kFps)), (unsigned long)(at >> 10), (unsigned long)fails), took = 0;
+                         (unsigned long)(took / 1000 / (5 * kFps)), (unsigned long)(at >> 10), (unsigned long)fails);
+                took = 0;
+            }
         }
         put((const uint8_t *)"{\"stream\":0}", 12, 0x40);   // 終わり。PC が Guition へ伝えて、デモに戻す
         esp_h264_enc_close(enc), esp_h264_enc_del(enc), enc = nullptr;
