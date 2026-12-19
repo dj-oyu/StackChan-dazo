@@ -47,8 +47,9 @@ bool deck_route(const Deck &k, const char *say, int page, char *out, size_t cap)
 
 // 画面に送る形。パケット（ir_framing.h）を COBS にして中の 0 をなくし、前後に 0 を置く。UART も USB も同じで、欠けたりログが混ざったりしても、次の 0 から読み直せる
 constexpr uint8_t kPktCommand = 0x40;   // ir_packet_type_t の続き。中身は {"hit":…} などの文字。Guition の p4_drawing.c の PACKET_COMMAND と同じ
-constexpr size_t kCommandMax = 64, kPktMax = IR_MAX_BUFFER_BYTES + sizeof(ir_packet_header_t), kFrameMax = kPktMax + kPktMax / 254 + 3;
+constexpr size_t kCommandMax = 64, kOtherMax = 1032, kPktMax = IR_MAX_BUFFER_BYTES + sizeof(ir_packet_header_t), kFrameMax = kPktMax + kPktMax / 254 + 3;
 size_t frame_pack(const uint8_t *packet, size_t n, uint8_t *out, size_t cap);   // 長さを返す。入らなければ 0
+size_t frame_other(uint8_t type, const void *data, size_t n, uint8_t *out, size_t cap);   // ir_packet_type_t にない種類（命令と、song.h の曲）。n は kOtherMax まで
 size_t frame_command(const char *text, uint8_t *out, size_t cap);               // text は kCommandMax 字未満
 
 // 画面の写真（JPEG を base64 にした文字）。相手は少しずつ送るので、続きを順に集める

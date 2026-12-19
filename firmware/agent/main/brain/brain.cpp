@@ -151,6 +151,7 @@ static void receive() {
 static bool s_turn;          // 今のターンは、ここで始めたもの（口からイベントで始めたターンには手を出さない）
 static bool s_asked;         // 今の AwaitLlm で、もう送った
 static bool s_looking;       // 出した絵の写真を待っている
+static bool s_composing;     // 曲を頼んで、断られないかを見ている
 static int64_t s_retry_at;
 
 static void post(sc_event_kind_t kind) {
@@ -166,14 +167,14 @@ static void start_turn() {
     memmove(s_text[0], s_text[1], (size_t)--s_texts * ZCLAW_TEXT_MAX);
     post(SC_EV_AGENT_START);
     s_turn = s_w->ag.phase == SC_AWAIT_LLM;
-    s_asked = s_looking = false;
+    s_asked = s_looking = s_composing = false;
     if (s_script) *s_script = '\0';
     s_again = false;
     if (!s_turn) return;
     ESP_LOGI(NOTE, "頼みごとを受けた（%s）", s_w->ag.source == SC_FROM_DEVICE ? "本体" : s_w->ag.source == SC_FROM_VOICE ? "声" : "Telegram");
     int w, h;
     s_ports.screen(&w, &h);
-    chat_screen(&s_chat, w, h);
+    chat_screen(&s_chat, w, h, s_ports.music_ready());
     chat_begin(&s_chat, s_user, s_w->ag.turn_start == 0);
 }
 
@@ -215,7 +216,7 @@ static void await_llm() {
         if (e.llm == SC_R_PAUSED) ESP_LOGI(NOTE, "Web で調べている途中。続きを頼む");
         for (int i = 0; i < e.tools_len; i++) {   // 知らない名前は Motion として TUnknown、引数がおかしい服は TBadArgs で返す
             const ChatCall &c = s_chat.call[i];
-            e.tools[i] = c.tool == CHAT_DRAW ? SC_K_DRAW : c.tool != CHAT_OUTFIT ? SC_K_MOTION : c.value == SC_HACKER ? SC_K_WEAR_HACKER : SC_K_WEAR_BARE;
+            e.tools[i] = c.tool == CHAT_DRAW || c.tool == CHAT_MUSIC ? SC_K_DRAW : c.tool != CHAT_OUTFIT ? SC_K_MOTION : c.value == SC_HACKER ? SC_K_WEAR_HACKER : SC_K_WEAR_BARE;
         }
         ESP_LOGI(TAG, "llm: result=%d status=%d → %d", s_result, s_status, e.llm);
     }
@@ -253,10 +254,17 @@ static void run_tool() {
         s_looking = r == DRAW_OK && js_is_true(js_get(input, "look"));
         if (s_looking) return;
     }
+    if (c.tool == CHAT_MUSIC) {   // 絵と同じく、仕様には結果だけを渡す
+        js_val name, input;
+        const int r = s_composing ? s_ports.music(nullptr, drawn, sizeof drawn) : chat_call(&s_chat, i, &name, &input) ? s_ports.music(&input, drawn, sizeof drawn) : 1;
+        s_composing = r == 2;
+        if (s_composing) return;
+        e.ran = r ? SC_TBADARGS : SC_TOK;
+    }
     s_ports.post(&e);
     sc_tool_outcome_t o = s_w->execs[s_w->execs_len - 1].outcome;   // 仕様が決めた結果。TOk のときだけ動く
     const char *text = "動かせなかった。";
-    if (c.tool == CHAT_DRAW) {
+    if (c.tool == CHAT_DRAW || c.tool == CHAT_MUSIC) {
         text = drawn;
     } else if (c.tool == CHAT_OUTFIT && o == SC_TOK) {
         text = s_w->outfit == SC_HACKER ? "今はハッカーの服を着ている。" : "今は普段の姿。";

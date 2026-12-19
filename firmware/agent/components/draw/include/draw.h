@@ -1,6 +1,6 @@
 // 絵の道具（robot_draw・robot_slides・robot_doc）。SVG を変換して隣の画面に送り、動きの表があれば、部品の位置を送り続ける。
 //   送り先は、UART の線で svglink が来ていれば線、なければ USB の口（PC が中継する）。どちらも同じバイナリーで、IR のパケットを COBS にして 0 で区切る（drawing.h の frame_pack）。下の {…} の命令も、同じ形のパケットに入れる。相手からは文字の行が来る
-//   相手（Guition。中継なら agent/svg_bridge.py）は 1 秒ごとに「svglink <映している絵の番号> <横> <縦>」を送る。大きさは相手の画面の画素の数で、こちらには書かない。番号は SCENE_FULL のパケットの crc32（まだなければ 0）。
+//   相手（Guition。中継なら agent/svg_bridge.py）は 1 秒ごとに「svglink <映している絵の番号> <横> <縦>」を送る（曲を鳴らせるなら、後ろに「 music」を付ける）。大きさは相手の画面の画素の数で、こちらには書かない。番号は SCENE_FULL のパケットの crc32（まだなければ 0）。
 //   番号が今の絵と違えば、絵を初めから送り直す（あとからつないだとき、途中で欠けたとき）。3 秒来なければ、つながっていないとみなす。
 //   {"shot":<何文字目から>} と頼むと、画面の写真（JPEG を base64 にした文字）の一部を「svgshot …」の行（drawing.h の picture_take）で返す。0 で撮り直す
 //   動く絵は {"shot":0,"at":[<ms>,<ms>,<ms>,<ms>]} と頼む。相手は、映ってからその時刻の 4 つの絵を半分の大きさにして、左上から順に並べた 1 枚を撮る
@@ -33,6 +33,13 @@ void draw_screen(int *w, int *h);
 // 画面と直につなぐ UART を始める。2 Mbps。poll は主のタスクから、くり返し呼ぶ
 void draw_wire_start(int tx, int rx);
 void draw_wire_poll();
-// USB の口の 1 行が、ここの命令なら true: svglink・svgshot・svgpick・svgflick（上のとおり）/ draw <道具の引数の JSON>・drawshot（手で試す）。主のタスクから呼ぶ
+// 曲を画面のスピーカーで鳴らす（song.h）。start・put・end は 1 つのタスクから呼ぶ。止めるのと音量は主のタスクから
+bool draw_song_ready();                         // 曲を鳴らせる画面がつながっている
+bool draw_song_start();                         // 新しい曲。相手は、初めの put が届いたところで、前の曲と替える
+bool draw_song_put(const void *data, size_t n); // 曲の続き（x-opus-frames）。置き場が空くまで待つ。false なら、止められたか、相手が受け取らない
+void draw_song_end();                           // 曲はここまで
+bool draw_song_stop();                          // 鳴っている曲を止める。なければ false
+void draw_song_volume(int percent);             // 0〜100。画面の電源を切るまで残る
+// USB の口の 1 行が、ここの命令なら true: svglink・svgshot・svgpick・svgflick・svgmusic（上のとおり）/ draw <道具の引数の JSON>・drawshot（手で試す）。主のタスクから呼ぶ
 constexpr size_t kDrawLine = 16 * 1024;   // 1 行の長さの上限
 bool draw_command(const char *line);

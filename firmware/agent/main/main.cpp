@@ -41,6 +41,7 @@
 #include "brain/brain.h"
 #include "dict.h"
 #include "draw.h"
+#include "net/music.h"
 #include "net/net.h"
 #if !CONFIG_SC_BOARD_MOSAICO
 #include "driver/usb_serial_jtag.h"
@@ -406,6 +407,15 @@ static bool announce(const char *text) {   // 通知として積む（読み上�
     return mode_world()->queue > queued && voice_push(text);
 }
 
+static int ask_music(const js_val *input, char *why, size_t n) { return (int)music_call(input, why, n); }
+
+static void music_tick() {   // 頼んだあとで曲ができなかったら、声と吹き出しで伝える
+    const char *why = music_trouble();
+    if (!why) return;
+    show_reply(why);
+    announce(why);
+}
+
 static void slides_tick() {   // スライドは、話に合わせてめくる。隣の画面が触られたら、話す文から合成し直す（音は取っておかない）
     int deck, page;
     sc_event_t e;
@@ -595,7 +605,7 @@ extern "C" void app_main(void) {
 #else
     draw_wire_start(46, 47);   // 右のヘッダー H1 の 2 番が送信、4 番が受信。TX0・RX0 の端子には起動のログが流れるので使わない
 #endif
-    brain_init({apply, motion_name, robot_play, draw_show, draw_script, draw_shot, draw_screen, show_reply, voice_push});
+    brain_init({apply, motion_name, robot_play, draw_show, draw_script, draw_shot, draw_screen, music_ready, ask_music, show_reply, voice_push});
     if (configured) {
         net_tg_start();
         net_start(&cfg, post_async);
@@ -655,6 +665,7 @@ extern "C" void app_main(void) {
 #if !CONFIG_SC_BOARD_QEMU
         speak_tick();
         slides_tick();
+        music_tick();
         mu_unlock();
         draw_wire_poll();
         mu_lock(-1);

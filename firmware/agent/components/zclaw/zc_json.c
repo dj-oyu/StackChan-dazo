@@ -8,7 +8,7 @@
 #endif
 
 enum { kMaxTokens = 16384 };   // 考える分も含む。細かい絵の svg は 12 KB を超える
-static const char *MOTION = "robot_motion", *OUTFIT = "robot_outfit", *DRAW = "robot_draw", *SLIDES = "robot_slides", *DOC = "robot_doc";
+static const char *MOTION = "robot_motion", *OUTFIT = "robot_outfit", *DRAW = "robot_draw", *SLIDES = "robot_slides", *DOC = "robot_doc", *MUSIC = "robot_music";
 
 static const char *outfit_name(int i) {   // sc_outfit_t の順
     static const char *NAMES[] = {"normal", "hacker"};
@@ -129,6 +129,16 @@ static const char DOC_SCHEMA[] =
     "\"pictures\":{\"type\":\"array\",\"description\":\"文書の窓に差し込む絵。6 枚まで\",\"items\":{\"type\":\"object\",\"properties\":{" PICTURE_SCHEMA_ONLY
     "},\"required\":[\"svg\"],\"additionalProperties\":false}}},\"required\":[\"palette\",\"text\"],\"additionalProperties\":false}";
 
+// caption・lyrics・length は、曲を作る Space の受ける形と同じ（main/net/music.cpp がそのまま送る）
+static const char MUSIC_SCHEMA[] =
+    "{\"type\":\"object\",\"properties\":{"
+    "\"caption\":{\"type\":\"string\",\"description\":\"どう聞こえる曲か。英語で 1〜2 文。ジャンル、声（歌がなければ instrumental）、主な楽器、気分、テンポの順に\"},"
+    "\"lyrics\":{\"type\":\"string\",\"description\":\"歌詞。[Verse 1] や [Chorus] の行で区切り、1 行に 1 フレーズ。くり返す所も毎回書く。歌のない曲では省く\"},"
+    "\"length\":{\"type\":\"string\",\"enum\":[\"short\",\"mid\",\"long\"],\"description\":\"約 75 秒、105 秒、150 秒\"},"
+    "\"volume\":{\"type\":\"integer\",\"description\":\"音量。0〜100、初めは 60。10 で聞こえ方が少し変わる\"},"
+    "\"stop\":{\"type\":\"boolean\",\"description\":\"true なら、鳴っている曲と作りかけの曲を止める\"}},"
+    "\"additionalProperties\":false}";
+
 // Anthropic の側で動くツール（Web の検索・ページの取得）。結果は返事の content に入って返る。
 // 回数を絞る。コードが読み終えた結果（動的な絞り込み）は返事に入れさせず、返事と履歴を小さく保つ
 static void server_tool(jw *w, const char *type, const char *name, int max_uses, int max_content_tokens) {
@@ -237,6 +247,17 @@ static void write_head(Chat *c) {
         jw_key(w, "input_schema"); jw_raw(w, DOC_SCHEMA, sizeof DOC_SCHEMA - 1);
         jw_obj_end(w);
     }
+    if (!c->tool_at && c->screen[0] && c->screen[2]) {
+        jw_obj(w);
+        jw_key(w, "name"); jw_str(w, MUSIC); jw_key(w, "strict"); jw_bool(w, true);
+        jw_key(w, "description"); jw_str(w,
+            "新しい曲を作って、画面のスピーカーで鳴らす。曲か歌を作ってほしい、流してほしいと頼まれたときだけ使う（作れる量は 1 日ごとに決まっている）。"
+            "作るときは caption を書く。曲は 30 秒から 1 分半ほどあとに鳴り始めるので、返事では、作り始めたことだけを短く言う。鳴っている曲があれば、新しい曲に替わる。"
+            "知っている曲をそのまま鳴らすことはできない。実在の歌の歌詞は使わず、自分で書く。"
+            "音量だけを変えるときは volume だけ、止めるときは stop だけを渡す。");
+        jw_key(w, "input_schema"); jw_raw(w, MUSIC_SCHEMA, sizeof MUSIC_SCHEMA - 1);
+        jw_obj_end(w);
+    }
     server_tool(w, "web_search_20260318", "web_search", 3, 0);
     server_tool(w, "web_fetch_20260318", "web_fetch", 2, 16000);
     jw_arr_end(w);
@@ -255,13 +276,15 @@ static void open_message(jw *w, const char *role) {   // この後に content �
     jw_key(w, "content");
 }
 
-void chat_screen(Chat *c, int w, int h) {
+void chat_screen(Chat *c, int w, int h, bool music) {
+    c->next_screen[2] = music;
     c->next_screen[0] = w;
     c->next_screen[1] = h;
 }
 
 void chat_begin(Chat *c, const char *user, bool fresh) {
-    if (c->next_screen[0] && memcmp(c->screen, c->next_screen, sizeof c->screen) != 0) fresh = true;   // 外れただけなら忘れない（道具の結果で分かる）
+    // 画面か、曲の道具が増えたら、頭を書き直す。外れただけなら忘れない（道具の結果で分かる）
+    if (c->next_screen[0] && (memcmp(c->screen, c->next_screen, 2 * sizeof c->screen[0]) != 0 || c->next_screen[2] > c->screen[2])) fresh = true;
     // Web の結果で履歴は大きくなる。足せなくなってから詰まらないように、半分を超えたら忘れる
     if (fresh || !c->started || (c->w.len - c->head.len) * 2 > c->w.cap - c->head.len) write_head(c);
     c->turn = c->w;
@@ -300,8 +323,9 @@ static bool read_calls(Chat *c, js_val content) {
         int32_t n = js_str(f[B_ID], k->id, sizeof k->id);
         if (n <= 0 || n >= (int32_t)sizeof k->id) return false;
         k->tool = js_str_eq(f[B_NAME], MOTION) ? CHAT_MOTION : js_str_eq(f[B_NAME], OUTFIT) ? CHAT_OUTFIT
-                : js_str_eq(f[B_NAME], DRAW) || js_str_eq(f[B_NAME], SLIDES) || js_str_eq(f[B_NAME], DOC) ? CHAT_DRAW : CHAT_UNKNOWN;
-        k->value = -1;   // 絵の引数は、使う側が chat_call で引く
+                : js_str_eq(f[B_NAME], DRAW) || js_str_eq(f[B_NAME], SLIDES) || js_str_eq(f[B_NAME], DOC) ? CHAT_DRAW
+                : js_str_eq(f[B_NAME], MUSIC) ? CHAT_MUSIC : CHAT_UNKNOWN;
+        k->value = -1;   // 絵と曲の引数は、使う側が chat_call で引く
         const char *(*name)(int) = k->tool == CHAT_OUTFIT ? outfit_name : c->motion_name;
         js_val want = js_get(f[B_INPUT], k->tool == CHAT_OUTFIT ? "outfit" : "motion");
         for (int i = 0; name(i); i++)
