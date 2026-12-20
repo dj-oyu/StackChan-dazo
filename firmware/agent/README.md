@@ -150,6 +150,13 @@ PC で中継しながら、声を使わずに試すときは次のとおり（Cl
 uv run firmware/agent/svg_bridge.py COM9 --to COM5 --line "ask 静かなピアノの短い曲を作って"
 ```
 
+### Producer（ループを鳴らす）
+
+ESP-Mosaico では、「夜っぽい chill にして、文字は夜行」のように頼むと、Claude が `produce` を呼び、本体が 6 本のループ（120 BPM）を混ぜて Opus にし、Guition のスピーカーで鳴らす。画面（題名・拍の印・層の数）も本体が作り、拍の動きは曲の頭に合わせる。鳴っていれば、次の小節の頭で替わる。Producer の画面を触ると、本体の入力欄とキーボードが開く。PC は要らない。ループは区画 `loops` に書く（[tools/producer](../tools/producer/README.md)）。ループがなければ、`produce` は Claude に渡さない。混ぜ方と画面は `components/draw/groove.cpp`（PC で試せる）、鳴らすのは `main/net/loops.cpp`。
+
+- 20 ms の音 1 つを作る重さ（6 本を解く＋混ぜる＋符号にする）は、10 秒ごとに `loops: 1 フレームに … ms` とログに出す。まだ実機で測っていない
+- `robot_music` の曲を頼むとループは止まり、`produce` を呼ぶと作りかけの曲はやめる
+
 ### Tailscale
 
 1. Tailscale の管理画面の Settings → Keys で auth key を作る。1 回だけ使える（Reusable を付けない）、期限の短いものでよい。Ephemeral は付けない（本体の電源を切ると登録が消えるため）

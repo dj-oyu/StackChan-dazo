@@ -262,7 +262,7 @@ static void write_head(Chat *c) {
     if (c->producer) {
         static const char schema[] = "{\"type\":\"object\",\"properties\":{\"mood\":{\"type\":\"string\",\"enum\":[\"funk\",\"chill\",\"pop\",\"dream\",\"stop\"]},\"energy\":{\"type\":\"integer\",\"enum\":[1,2,3]},\"text\":{\"type\":\"string\",\"maxLength\":12}},\"additionalProperties\":false}";
         jw_obj(w); jw_key(w,"name"); jw_str(w,"produce");
-        jw_key(w,"description"); jw_str(w,"Guitionの演出変更依頼に使う。既存ループの雰囲気、音の層数、画面の短い見出し。変更項目だけ指定。stopで停止。");
+        jw_key(w,"description"); jw_str(w,"隣の画面（Guition）のスピーカーで、本体が混ぜるループ（120 BPM）を鳴らし、画面に短い見出しを出す。雰囲気、音の層数、見出しのうち変える項目だけを渡す。鳴っていなければ鳴り始め、鳴っていれば次の小節の頭で替わる。stopで止める。");
         jw_key(w,"input_schema"); jw_raw(w,schema,sizeof schema-1); jw_obj_end(w);
     }
     server_tool(w, "web_search_20260318", "web_search", 3, 0);

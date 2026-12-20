@@ -17,10 +17,10 @@ struct BrainPorts {
     int (*music)(const js_val *input, char *why, size_t n);  // 曲を頼む。0 できた・1 だめ・2 待つ（同上）
     void (*show)(const char *text);         // 本体への返事を画面に出す
     bool (*say)(const char *text);          // 読み上げる文を積む（返事を、仕様の queue が 1 つ増えたときだけ渡す）
+    bool (*groove_ready)();                 // Producer のループを鳴らせる（main/net/loops.h）。なければ nullptr
+    void (*groove)(int mood, int energy, const char *title);   // ループと画面をそれにする（同上）
 };
 
-void brain_producer_link(bool live);
-bool brain_producer_live();
 void brain_init(const BrainPorts &ports);
 // 主のタスクから呼び続ける。w は今の状態
 void brain_tick(const sc_world_t *w);

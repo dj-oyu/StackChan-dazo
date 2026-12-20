@@ -48,6 +48,13 @@ bool music_ready() {
     return s_key[0] && s_url[0] && draw_song_ready();
 }
 
+void music_quiet() {   // Producer が鳴らし始める。作りかけの曲は要らない
+    if (!s_lock) return;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    s_stop = true, s_queued = false;
+    xSemaphoreGive(s_lock);
+}
+
 static const char *const kTurn = "曲を作るサーバーが、まだ前の曲を作っているよ。少し待って、もう一度頼んでね。";
 
 static const char *refusal(int status) {
@@ -84,11 +91,12 @@ static const char *make(esp_http_client_handle_t h, char *buf) {
         return refusal(status);
     }
     size_t total = 0;
+    uint32_t id = 0;
     int64_t last = esp_timer_get_time();
     for (;;) {
         const int n = esp_http_client_read(h, buf, total ? (int)kChunk : 512);
         if (s_stop) {
-            if (total) draw_song_end();   // 次の曲に替えるときは、届いた所までは鳴らしておく
+            if (total) draw_song_end(id);   // 次の曲に替えるときは、届いた所までは鳴らしておく
             return nullptr;
         }
         const int64_t now = esp_timer_get_time();
@@ -96,15 +104,15 @@ static const char *make(esp_http_client_handle_t h, char *buf) {
         if (n <= 0) break;
         last = now;
         if (!total) {
-            if (!draw_song_start()) return "曲を置く場所が足りなかった。";
+            if (!(id = draw_song_start())) return "曲を置く場所が足りなかった。";
             s_sounding = true;
             ESP_LOGI(NOTE, "曲が届き始めた（頼んでから %d 秒）", (int)((now - t0) / 1000000));
         }
         total += (size_t)n;
-        if (!draw_song_put(buf, (size_t)n)) return s_stop ? nullptr : "曲を鳴らす画面が、受け取らなくなった。";
+        if (!draw_song_put(id, buf, (size_t)n)) return s_stop ? nullptr : "曲を鳴らす画面が、受け取らなくなった。";
     }
     const bool whole = esp_http_client_is_complete_data_received(h);
-    if (total) draw_song_end();   // 途中で切れても、届いた所までは鳴らす
+    if (total) draw_song_end(id);   // 途中で切れても、届いた所までは鳴らす
     ESP_LOGI(TAG, "曲を%s受け取った（%u KB、%d 秒）", whole ? "全部" : "途中まで", (unsigned)(total / 1024), (int)((esp_timer_get_time() - t0) / 1000000));
     return whole && total ? nullptr : kCut;
 }

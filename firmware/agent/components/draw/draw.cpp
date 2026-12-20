@@ -64,6 +64,8 @@ static SemaphoreHandle_t s_song_lock;
 static std::atomic<uint32_t> s_hush;  // 止めたい曲の番号。相手がまだ鳴らしていると答えたら、もう一度止める
 static std::atomic<bool> s_hush_now;
 static std::atomic<int64_t> s_wire_heard;    // そのうち、UART の線から来たもの。線が生きていれば、送るのも線へ
+static std::atomic<int64_t> s_origin;        // 流している曲の頭が鳴った時刻（相手の答えから。0 はまだ）
+static std::atomic<bool> s_groove, s_groove_tap;   // 今の絵は Producer の画面 / それが触られた
 
 static DrawPicture s_pic;             // 今の絵の写真。ここからの 3 つは、主のタスクだけが使う
 static DrawShot s_shot = SHOT_NONE;
@@ -284,7 +286,7 @@ DrawResult draw_show(js_val input, char *why, size_t n) {
     if (!linked()) return snprintf(why, n, "絵の画面がつながっていないので、絵は出せない。"), DRAW_NO_SCREEN;
     const int64_t t0 = esp_timer_get_time();
     s_job = {input, why, n, false, false};
-    s_ask = {}, s_expect = 0, s_answer = nullptr;
+    s_ask = {}, s_expect = 0, s_answer = nullptr, s_groove = false;
     xTaskNotifyGive(s_task);
     xSemaphoreTake(s_done, portMAX_DELAY);
     if (!s_job.ok) { ESP_LOGW(TAG, "絵を断った: %s 引数（頭）: %.*s", why, (int)(input.n < 1200 ? input.n : 1200), input.p); return DRAW_BAD; }
@@ -348,7 +350,9 @@ const char *draw_answer() {
 static void pick(const char *line) {   // svgpick <絵の番号> <node の id>…: 触った所を含む部品（描く側の svg_renderer_pick）
     unsigned shown;
     int at = 0, best = -1;
-    if (sscanf(line, "svgpick %u%n", &shown, &at) != 1 || !s || !s_page || shown != s_id) return;   // 前の絵を触った
+    if (sscanf(line, "svgpick %u%n", &shown, &at) != 1 || !s || shown != s_id) return;   // 前の絵を触った
+    if (s_groove) s_groove_tap = true;
+    if (!s_page) return;
     const DrawPage &p = s->now;
     for (int id, n; sscanf(line + at, "%d%n", &id, &n) == 1; at += n)
         for (int k = 0; k < p.links; k++) if (p.link[k] == id && k > best) best = k;   // 重なっていれば、後ろ（上に描いた方）
@@ -390,33 +394,50 @@ static void shot_line(const char *line) {
 }
 
 static void song_line(const char *line) {
-    unsigned id, have;
+    unsigned id, have, ms = 0;
     int state;
-    if (sscanf(line, "svgmusic %u %u %d", &id, &have, &state) != 3) return;
+    if (sscanf(line, "svgmusic %u %u %d %u", &id, &have, &state, &ms) < 3) return;
     if (id == s_hush && state != 2) s_hush_now = true;   // 止めたのが届いていない
     if (!s_song) return;
+    const int64_t now = esp_timer_get_time();
     xSemaphoreTake(s_song_lock, portMAX_DELAY);
-    song_heard(*s_song, id, have, state, esp_timer_get_time());
+    song_heard(*s_song, id, have, state, now);
+    if (id == s_song->id && state == 1) {   // 鳴らした長さから、頭の時刻を推す。行は 90 ms ほど遅れて届く（bridge.py で合わせた値）。揺れはならす
+        const int64_t head = now - (int64_t)ms * 1000 + 90000, was = s_origin;
+        s_origin = was ? (was * 4 + head) / 5 : head;
+    }
     xSemaphoreGive(s_song_lock);
 }
 
 bool draw_song_ready() { return linked() && s_speaker; }
 
-bool draw_song_start() {
+uint32_t draw_song_start() {
     if (!s_song_lock) s_song_lock = xSemaphoreCreateMutex();
-    if (!s_song_lock) return false;
+    if (!s_song_lock) return 0;
     if (!s_song) s_song = (Song *)heap_caps_calloc(1, sizeof(Song), MALLOC_CAP_SPIRAM);
-    if (!s_song) return false;
+    if (!s_song) return 0;
+    const uint32_t id = esp_random() | 1;
     xSemaphoreTake(s_song_lock, portMAX_DELAY);
-    song_start(*s_song, esp_random() | 1, esp_timer_get_time());
+    song_start(*s_song, id, esp_timer_get_time());
+    s_origin = 0;
     xSemaphoreGive(s_song_lock);
-    return true;
+    return id;
 }
 
-bool draw_song_put(const void *data, size_t n) {
+static_assert(DRAW_SONG_NONE == SONG_NONE && DRAW_SONG_FLOWING == SONG_FLOWING && DRAW_SONG_OVER == SONG_OVER && DRAW_SONG_LOST == SONG_LOST, "draw.h");
+int draw_song_where(uint32_t id, int64_t *origin) {
+    if (!s_song || !id) return *origin = 0, SONG_NONE;
+    xSemaphoreTake(s_song_lock, portMAX_DELAY);
+    const int state = s_song->id == id ? s_song->state : SONG_NONE;
+    *origin = state == SONG_NONE ? 0 : (int64_t)s_origin;
+    xSemaphoreGive(s_song_lock);
+    return state;
+}
+
+bool draw_song_put(uint32_t id, const void *data, size_t n) {
     for (const uint8_t *p = (const uint8_t *)data;;) {
         xSemaphoreTake(s_song_lock, portMAX_DELAY);
-        const bool on = s_song->state == SONG_FLOWING;
+        const bool on = s_song->state == SONG_FLOWING && s_song->id == id;
         const size_t took = on ? song_put(*s_song, p, n) : 0;
         xSemaphoreGive(s_song_lock);
         p += took, n -= took;
@@ -426,9 +447,9 @@ bool draw_song_put(const void *data, size_t n) {
     }
 }
 
-void draw_song_end() {
+void draw_song_end(uint32_t id) {
     xSemaphoreTake(s_song_lock, portMAX_DELAY);
-    s_song->closed = true;
+    if (s_song->id == id) s_song->closed = true;
     xSemaphoreGive(s_song_lock);
 }
 
@@ -446,6 +467,20 @@ void draw_song_volume(int percent) {
     snprintf(line, sizeof line, "{\"volume\":%d}", percent < 0 ? 0 : percent > 100 ? 100 : percent);
     say_command(line);
 }
+
+bool draw_groove(const char *svg, int64_t origin) {   // draw_show と同じ道で出し、動きの時計を曲の頭に合わせる
+    EXT_RAM_BSS_ATTR alignas(16) static char json[kSvgMax + 16];   // jscan の 4.7
+    char why[160];
+    const int len = snprintf(json, sizeof json, "{\"svg\":\"%s\"}", svg);   // groove_svg は " と \ を書かない
+    if (len < 0 || (size_t)len >= sizeof json || draw_show(js_parse(json, (size_t)len), why, sizeof why) != DRAW_OK) return ESP_LOGW(TAG, "Producer の絵を出せない: %s", why), false;
+    s_groove = true, s_groove_tap = false;
+    if (origin) s_start = origin;
+    return true;
+}
+
+void draw_groove_sync(int64_t origin) { if (s_groove && origin) s_start = origin; }
+
+bool draw_groove_tapped() { return s_groove_tap.exchange(false) && s_groove; }
 
 static bool screen_line(const char *line) {   // 画面から来た行なら true
     if (strncmp(line, "svglink ", 8) == 0) return link_up(line), true;

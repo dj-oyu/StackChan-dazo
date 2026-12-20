@@ -43,6 +43,9 @@
 #include "dict.h"
 #include "draw.h"
 #include "net/music.h"
+#if CONFIG_SC_BOARD_MOSAICO
+#include "net/loops.h"
+#endif
 #include "net/net.h"
 #if !CONFIG_SC_BOARD_MOSAICO
 #include "driver/usb_serial_jtag.h"
@@ -428,6 +431,23 @@ static void music_tick() {   // 頼んだあとで曲ができなかったら、
     announce(why);
 }
 
+#if CONFIG_SC_BOARD_MOSAICO
+static void groove_tick() {   // Producer: 画面を小節の頭で替え、動きを曲の頭に合わせる。画面が触られたら、本体の入力欄とキーボードを開く
+    int64_t origin;
+    if (const char *svg = loops_scene(&origin)) draw_groove(svg, origin);
+    else draw_groove_sync(origin);
+    const sc_world_t *w = mode_world();
+    if (!draw_groove_tapped() || w->kbd != SC_KOFF || w->screen != SC_AVATAR || w->mode != SC_IDLE || w->log != SC_LOFF || !w->configured) return;
+    sc_event_t tap = {};
+    if (w->asleep) { tap.kind = SC_EV_TOUCH; apply(&tap); }
+    if (w->bubble) { tap.kind = SC_EV_BUBBLE_EXPIRE; if (sc_can(w,&tap)) apply(&tap); }
+    if (!w->field) { tap.kind = SC_EV_TOUCH; if (sc_can(w,&tap)) apply(&tap); }
+    tap.kind = SC_EV_KBD_ASK;
+    if (sc_can(w,&tap)) apply(&tap);
+}
+static void groove_cue(int mood, int energy, const char *title) { loops_cue(mood, energy, title); }
+#endif
+
 static void slides_tick() {   // スライドは、話に合わせてめくる。隣の画面が触られたら、話す文から合成し直す（音は取っておかない）
     int deck, page;
     sc_event_t e;
@@ -467,23 +487,6 @@ static void touched(bool down, int x, int y, int64_t t) {   // x, y は液晶の
 
 static void console_line(char *line) {
 #if CONFIG_SC_BOARD_MOSAICO   // USB で続けて送る中身を flash に書く（flash・crc。devices/mosaico_usb.c）・文字にする（stt pcm <サンプル数>。stt mic はマイクで聞く）。PC は agent/mosaico_usb_send.py
-    if (!strcmp(line,"producer on") || !strcmp(line,"producer off")) {
-        brain_producer_link(!strcmp(line,"producer on"));
-        printf("\n@producer %d\n",brain_producer_live()); fflush(stdout);
-        return;
-    }
-    if (!strcmp(line,"producer tap")) {
-        const sc_world_t *w = mode_world();
-        if (!brain_producer_live() || w->kbd != SC_KOFF || w->screen != SC_AVATAR ||
-            w->mode != SC_IDLE || w->log != SC_LOFF || !w->configured) return;
-        sc_event_t tap = {};
-        if (w->asleep) { tap.kind = SC_EV_TOUCH; apply(&tap); }
-        if (w->bubble) { tap.kind = SC_EV_BUBBLE_EXPIRE; if (sc_can(w,&tap)) apply(&tap); }
-        if (!w->field) { tap.kind = SC_EV_TOUCH; if (sc_can(w,&tap)) apply(&tap); }
-        tap.kind = SC_EV_KBD_ASK;
-        if (sc_can(w,&tap)) apply(&tap);
-        return;
-    }
     if (mosaico_usb_command(line)) return;
     if (!strcmp(line, "snapshot")) { extern void mosaico_snapshot(); return mosaico_snapshot(); }
     if (strncmp(line, "stt ", 4) == 0) return voice_stt_test(line + 4);
@@ -647,7 +650,12 @@ extern "C" void app_main(void) {
 #elif !CONFIG_SC_MOSAICO_SG90
     draw_wire_start(46, 47);   // 右のヘッダー H1 の 2 番が送信、4 番が受信。TX0・RX0 の端子には起動のログが流れるので使わない
 #endif
-    brain_init({apply, motion_name, robot_play, draw_show, draw_script, draw_shot, draw_screen, music_ready, ask_music, show_reply, voice_push});
+#if CONFIG_SC_BOARD_MOSAICO
+    loops_init();
+    brain_init({apply, motion_name, robot_play, draw_show, draw_script, draw_shot, draw_screen, music_ready, ask_music, show_reply, voice_push, loops_ready, groove_cue});
+#else
+    brain_init({apply, motion_name, robot_play, draw_show, draw_script, draw_shot, draw_screen, music_ready, ask_music, show_reply, voice_push, nullptr, nullptr});
+#endif
     if (configured) {
         net_tg_start();
         net_start(&cfg, post_async);
@@ -708,6 +716,9 @@ extern "C" void app_main(void) {
         speak_tick();
         slides_tick();
         music_tick();
+#if CONFIG_SC_BOARD_MOSAICO
+        groove_tick();
+#endif
         mu_unlock();
 #if !CONFIG_SC_MOSAICO_SG90
         draw_wire_poll();

@@ -6,7 +6,7 @@ set(device_srcs "voice/tts.cpp" "voice/stt.cpp" "voice/cloud_stt.cpp" "voice/lis
 if(CONFIG_SC_BOARD_QEMU)
     list(APPEND srcs "devices/qemu.cpp")
 elseif(CONFIG_SC_BOARD_MOSAICO)   # 読み上げと文字起こしはある。ウェイクワード・Realtime はない
-    list(APPEND srcs "devices/mosaico.cpp" "devices/mosaico_usb.c" "devices/mosaico_camera.cpp" "apps/photo.cpp" ${device_srcs})
+    list(APPEND srcs "devices/mosaico.cpp" "devices/mosaico_usb.c" "devices/mosaico_camera.cpp" "apps/photo.cpp" "net/loops.cpp" ${device_srcs})
 else()
     list(APPEND srcs "devices/cores3.cpp" ${device_srcs} "voice/realtime.cpp" "voice/rt.cpp" "devices/mic.cpp" "devices/pcm.cpp" "devices/arena.cpp" "devices/charlcd.cpp" "devices/marquee.cpp")
 endif()

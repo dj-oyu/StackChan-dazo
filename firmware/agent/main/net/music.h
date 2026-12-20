@@ -11,3 +11,4 @@ bool music_ready();   // 鍵と頼む先があり、曲を鳴らせる画面が�
 MusicResult music_call(const js_val *input, char *why, size_t n);
 // 戻ったあとで曲ができなかったら、1 回だけ、その訳（話す文）。なければ nullptr
 const char *music_trouble();
+void music_quiet();   // 作りかけ・届きかけの曲をやめる（Producer のループに替えるとき）。画面への送り出しは、相手の曲が替わって止まる

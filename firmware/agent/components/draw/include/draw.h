@@ -35,12 +35,20 @@ void draw_wire_start(int tx, int rx);
 void draw_wire_poll();
 // 曲を画面のスピーカーで鳴らす（song.h）。start・put・end は 1 つのタスクから呼ぶ。止めるのと音量は主のタスクから
 bool draw_song_ready();                         // 曲を鳴らせる画面がつながっている
-bool draw_song_start();                         // 新しい曲。相手は、初めの put が届いたところで、前の曲と替える
-bool draw_song_put(const void *data, size_t n); // 曲の続き（x-opus-frames）。置き場が空くまで待つ。false なら、止められたか、相手が受け取らない
-void draw_song_end();                           // 曲はここまで
+uint32_t draw_song_start();                     // 新しい曲。その番号（0 はだめ）。相手は、初めの put が届いたところで、前の曲と替える
+// 曲 id の続き（x-opus-frames）。置き場が空くまで待つ。false なら、止められたか、別の曲に替わったか、相手が受け取らない
+bool draw_song_put(uint32_t id, const void *data, size_t n);
+enum { DRAW_SONG_NONE, DRAW_SONG_FLOWING, DRAW_SONG_OVER, DRAW_SONG_LOST };   // song.h の SongState と同じ
+// 曲 id の様子（上の 4 つ。今の曲でなければ NONE）。origin に、頭が鳴った時刻（esp_timer の us。まだ分からなければ 0）
+int draw_song_where(uint32_t id, int64_t *origin);
+void draw_song_end(uint32_t id);                // 曲 id はここまで（もう替わっていれば、何もしない）
 bool song_lyrics_forgotten(js_val input);   // robot_music の引数に、歌詞がなく、歌がないとも書いていない（caption の instrumental）
 bool draw_song_stop();                          // 鳴っている曲を止める。なければ false
 void draw_song_volume(int percent);             // 0〜100。画面の電源を切るまで残る
+// Producer の画面（groove.h の groove_svg）を出す。動きの時計は origin（曲の頭が鳴った時刻。0 なら今）から。道具の絵が出たら、Producer の画面ではなくなる
+bool draw_groove(const char *svg, int64_t origin);
+void draw_groove_sync(int64_t origin);          // 頭の時刻が分かった・揺れたら、合わせ直す
+bool draw_groove_tapped();                      // Producer の画面が触られたら、1 回だけ true。主のタスクから呼ぶ
 // USB の口の 1 行が、ここの命令なら true: svglink・svgshot・svgpick・svgflick・svgmusic（上のとおり）/ draw <道具の引数の JSON>・drawshot（手で試す）。主のタスクから呼ぶ
 constexpr size_t kDrawLine = 16 * 1024;   // 1 行の長さの上限
 bool draw_command(const char *line);

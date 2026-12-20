@@ -1,6 +1,7 @@
 // 絵の道具（agent/components/draw/drawing.cpp）のテスト。引数の JSON から IR を作り、相手の側（agent/svg の renderer）で描いた画素を見る
 #include "document.h"
 #include "draw.h"
+#include "groove.h"
 #include "song.h"
 #include "source.h"
 #include <math.h>
@@ -94,6 +95,57 @@ static bool red(float t, int x, int y) {   // t 秒の絵で、その画素が�
     return s_fb[y * 800 + x] == 0xF800;
 }
 static int reds() { int n = 0; for (uint16_t c : s_fb) n += c == 0xF800; return n; }
+
+static uint16_t at(float t, int x, int y) { red(t, x, y); return s_fb[y * 800 + x]; }   // t 秒の絵の、その画素の色
+
+// Producer の音（groove.h）: 重み、小節の頭での替わり目、足し算。絵: 題名がふくらみ、拍の印が進む
+static void groove() {
+    float w[kLoops];
+    groove_weights(0, 2, w);
+    CHECK(w[3] == .44f && w[5] == .44f && !w[0] && !w[1] && !w[2] && !w[4]);
+    groove_weights(3, 3, w);
+    CHECK(w[1] == .44f && w[3] == .44f && w[4] == .44f && !w[0] && !w[2] && !w[5]);
+    groove_weights(kGrooveStop, 3, w);
+    CHECK(!w[0] && !w[1] && !w[2] && !w[3] && !w[4] && !w[5]);
+    static int16_t loops[kLoops][kLoopFrame], out[kLoopFrame];
+    const int16_t *loop[kLoops];
+    for (int k = 0; k < kLoops; k++) { loop[k] = loops[k]; for (int16_t &v : loops[k]) v = (int16_t)(1000 * (k + 1)); }
+    Groove g;
+    groove_start(g, 0, 1);   // 鍵盤 K2 だけ: 0.44 * 6000
+    for (int i = 0; i < 37; i++) groove_frame(g, loop, out);
+    CHECK(out[0] == 2640 && out[kLoopFrame - 1] == 2640);
+    CHECK(groove_cue(g, 1, 3) == 100 && g.mood == 0);   // 次の小節の頭
+    while (g.idx < 100) groove_frame(g, loop, out);
+    CHECK(out[500] == 2640 && g.mood == 0);
+    groove_frame(g, loop, out);   // 100 番目: 前の重みから滑らかに替える（D1・B1・K1 で 0.44 * 9000）
+    CHECK(g.mood == 1 && g.energy == 3 && out[0] == 2640 && out[kLoopFrame - 1] == 3960 && out[480] > 2640 && out[480] < 3960);
+    groove_frame(g, loop, out);
+    CHECK(out[0] == 3960);
+    CHECK(groove_cue(g, 2, 2) == 200);
+    for (int16_t &v : loops[0]) v = 32000;
+    groove_start(g, 0, 3);
+    for (int16_t &v : loops[1]) v = 32000;
+    for (int16_t &v : loops[3]) v = 32000;
+    for (int16_t &v : loops[5]) v = 32000;
+    groove_frame(g, loop, out);
+    CHECK(out[0] == 32767);   // あふれれば切る
+    CHECK(kGrooveSongFrames % kLoopFrames == 0);   // 曲の替わり目がループの頭に来る
+
+    // 絵。属性は ' だけなので、そのまま JSON の文字列に入る
+    static char svg[kSvgMax];
+    CHECK(groove_svg(0, 3, "A'<&\"\\夜", svg, sizeof svg) && !strchr(svg, '"') && !strchr(svg, '\\'));
+    CHECK(!groove_svg(0, 3, "GROOVE", svg, 200));
+    CHECK(groove_svg(0, 3, "GROOVE", svg, sizeof svg));
+    CHECK(read(std::string("{\"svg\":\"") + svg + "\"}") && !s_why[0] && d.motion.node_count == 3);
+    show();
+    const uint16_t mark = at(.1f, 59, 344), paper = at(.1f, 20, 20);
+    CHECK(mark != paper);
+    CHECK(at(.6f, 104, 344) == mark && at(.6f, 59, 344) == paper);   // 2 拍目
+    CHECK(at(2.1f, 239, 344) == mark && at(7.6f, 734, 344) == mark && at(8.1f, 59, 344) == mark);   // 5 拍目、16 拍目、次の周
+    const auto ink = [&](float t) { at(t, 0, 0); int n = 0; for (int y = 100; y < 330; y++) for (int x = 0; x < 800; x++) n += s_fb[y * 800 + x] != paper; return n; };
+    CHECK(ink(0) > ink(.2f) && ink(.5f) > ink(.7f) && ink(0) > ink(.5f));   // 拍の頭でふくらみ、1 拍目がいちばん大きい
+    CHECK(groove_svg(kGrooveStop, 3, "PAUSE", svg, sizeof svg) && read(std::string("{\"svg\":\"") + svg + "\"}") && !s_why[0] && !d.motion.node_count);
+}
 
 // 中心 (400, 240) の右 100 にある 40×40 の赤い四角。g の transform で置く（動かす前の行列が残ることも見る）
 static std::string box(const char *inside) {
@@ -355,6 +407,7 @@ int main(int, char **argv) {
     CHECK(size && ir_packet_validate(back, ir_cobs_decode(frame + 1, size - 2, back, sizeof back), &h, &body) && h.pkt_type == kPktMusic && !memcmp(body, s_ir, kSongHead + kSongPart));
     CHECK(!frame_other(kPktMusic, s_ir, kOtherMax + 1, frame, sizeof frame));
     songs();
+    groove();
 
     if (s_bad) return 1;
     puts("draw_test: ok");

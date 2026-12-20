@@ -20,4 +20,6 @@ en_kana,  data, 0x45,    0xd20000, 0xc0000
 # 画面の字（agent/font/jp_sans.ttf、1,141,240 B。Noto Sans JP を agent/font/make_font.py で 4,149 字に絞ったもの）。
 #   mu が mmap したまま TrueType として読む。idf.py flash でアプリと一緒に書く（main/CMakeLists.txt）
 font,     data, 0x46,    0xde0000, 0x130000
-# 0xf10000 から後ろの 960 KB は空き
+# Producer のループ（tools/producer/pack.py で作る。6 本 × 8 秒の Opus 96 kbps で約 580 KB）。アプリとは別に
+#   mosaico_usb_send.py flash 0xf10000=loops.bin で書く。空でも動く（produce を Claude に渡さないだけ）
+loops,    data, 0x47,    0xf10000, 0xf0000

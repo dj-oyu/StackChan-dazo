@@ -167,13 +167,8 @@ static void post(sc_event_kind_t kind) {
     s_ports.post(&e);
 }
 
-static int64_t s_producer_until;
-static Setlist s_set;
-void brain_producer_link(bool live) {
-    if (!brain_producer_live() || !live) s_set = Setlist{};
-    s_producer_until = live ? esp_timer_get_time() + 4000000 : 0;
-}
-bool brain_producer_live() { return esp_timer_get_time() < s_producer_until; }
+static Setlist s_set;   // Producer の今の mood・energy・題名。produce は変える所だけを渡す
+static bool groove_ready() { return s_ports.groove_ready && s_ports.groove_ready(); }
 
 static void start_turn() {
     if (s_w->ag.inbox_len == 0) return;
@@ -193,7 +188,7 @@ static void start_turn() {
     ESP_LOGI(NOTE, "頼みごとを受けた（%s）", s_w->ag.source == SC_FROM_DEVICE ? "本体" : s_w->ag.source == SC_FROM_VOICE ? "声" : "Telegram");
     int w, h;
     s_ports.screen(&w, &h);
-    s_chat.producer = brain_producer_live() && s_w->ag.source == SC_FROM_DEVICE;
+    s_chat.producer = groove_ready();
     chat_screen(&s_chat, w, h, s_ports.music_ready());
     chat_begin(&s_chat, s_user, s_w->ag.turn_start == 0);
 }
@@ -282,7 +277,7 @@ static void run_tool() {
     Setlist cue = s_set;
     if (c.tool == CHAT_PRODUCE) {
         js_val name, input;
-        e.ran = !brain_producer_live() ? SC_TUNKNOWN :
+        e.ran = !groove_ready() ? SC_TUNKNOWN :
             chat_call(&s_chat,i,&name,&input) && cue.update(input) ? SC_TOK : SC_TBADARGS;
     }
     if (c.tool == CHAT_MUSIC) {   // 絵と同じく、仕様には結果だけを渡す
@@ -297,11 +292,9 @@ static void run_tool() {
     const char *text = "動かせなかった。";
     if (c.tool == CHAT_PRODUCE && o == SC_TOK) {
         s_set = cue;
-        char hex[97] = {};
-        for (size_t j=0; cue.title[j]; ++j) snprintf(hex+2*j,3,"%02x",(unsigned char)cue.title[j]);
-        printf("\n@produce %d %d %s\n",cue.mood,cue.energy,hex);
-        fflush(stdout);
-        text = "USBに送出";
+        s_ports.groove(cue.mood, cue.energy, cue.title);
+        if (!cue.active()) s_set = Setlist{};   // 次に鳴らすときは、初めの GROOVE から
+        text = cue.active() ? "画面のスピーカーでループを鳴らした。鳴っていたなら、次の小節の頭で替わる。" : "ループを止めた。";
     } else if (c.tool == CHAT_DRAW || c.tool == CHAT_MUSIC) {
         text = drawn;
     } else if (c.tool == CHAT_OUTFIT && o == SC_TOK) {
