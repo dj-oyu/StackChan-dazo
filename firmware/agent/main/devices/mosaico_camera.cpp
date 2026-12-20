@@ -12,6 +12,10 @@
 #include <cstdio>
 #include <cstdlib>
 
+// JPEG の符号器（esp_new_jpeg）は、作業領域を内蔵 RAM から先に取る。カメラを使う間、Wi-Fi と TLS の分がなくなるので、PSRAM に置く
+extern "C" void *__wrap_jpeg_calloc_inner(size_t size) { return heap_caps_calloc(1, size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT); }
+extern "C" void *__wrap_jpeg_calloc_align_inner(size_t size, int aligned) { return heap_caps_aligned_calloc(aligned, 1, size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT); }
+
 namespace {
 constexpr unsigned W = 320, H = 240;
 constexpr char tag[] = "camera";

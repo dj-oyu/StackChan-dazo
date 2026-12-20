@@ -22,6 +22,7 @@ if(NOT CONFIG_SC_BOARD_QEMU)
 endif()
 if(CONFIG_SC_BOARD_MOSAICO)
     target_link_options(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_panic_handler")   # devices/mosaico.cpp（落ちた場所を残す）
+    target_link_options(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=jpeg_calloc_inner" "-Wl,--wrap=jpeg_calloc_align_inner")   # devices/mosaico_camera.cpp
 endif()
 if(NOT CONFIG_SC_BOARD_QEMU AND NOT CONFIG_SC_BOARD_MOSAICO)
     foreach(f malloc calloc free heap_caps_malloc heap_caps_calloc heap_caps_aligned_alloc heap_caps_aligned_calloc heap_caps_calloc_prefer heap_caps_free)

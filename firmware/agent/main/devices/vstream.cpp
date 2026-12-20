@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "draw.h"
+#include "esp_attr.h"
 #include "esp_h264_enc_single.h"
 #include "esp_h264_enc_single_sw.h"
 #include "esp_heap_caps.h"
@@ -38,7 +39,7 @@ static void pattern(uint8_t *yuyv, int n) {   // 色の帯が横に流れ、真�
 }
 
 static void put(const uint8_t *data, size_t n, uint8_t type) {   // パケットを 1 つ、USB の口へ（1 回の fwrite で、ログと混ざらない）
-    static uint8_t frame[kPart + 64];
+    static EXT_RAM_BSS_ATTR uint8_t frame[kPart + 64];
     size_t len = draw_frame(type, data, n, frame, sizeof frame - 1);
     if (!len) return;
     frame[len++] = '\n';   // 口は \n が来るまで溜める（draw.cpp の say と同じ）
@@ -48,7 +49,7 @@ static void put(const uint8_t *data, size_t n, uint8_t type) {   // パケット
 static void run(void *) {
     uint8_t *yuv = (uint8_t *)heap_caps_aligned_calloc(64, 1, kW * kH * 2, MALLOC_CAP_SPIRAM);
     uint8_t *au = (uint8_t *)heap_caps_aligned_calloc(64, 1, kAuMax, MALLOC_CAP_SPIRAM);
-    static uint8_t part[8 + kPart];
+    static EXT_RAM_BSS_ATTR uint8_t part[8 + kPart];
     esp_h264_enc_cfg_sw_t cfg = {};
     cfg.pic_type = ESP_H264_RAW_FMT_YUYV, cfg.gop = kGop, cfg.fps = kFps, cfg.res = {kW, kH}, cfg.rc = {kBitrate, 20, 40};
     esp_h264_enc_handle_t enc = nullptr;
