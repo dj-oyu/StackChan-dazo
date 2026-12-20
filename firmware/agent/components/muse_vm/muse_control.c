@@ -1,8 +1,12 @@
 #include "muse_control.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 #define REGISTER_WAIT_MS 30000u
+#define GET_WAIT_MS 15000u
+#define GET_STREAM 100
 #define BEAT_MS (24u * 3600u * 1000u)
 
 static void say(muse_control_t *m, const char *what, unsigned n) {
@@ -171,10 +175,64 @@ static bool next_record(muse_control_t *m, uint32_t now) {
     return got;
 }
 
+// ---------- 読む（GET） ----------
+
+static void get_end(muse_control_t *m, const char *why) {
+    m->get.why = why, m->get.state = why ? MUSE_GET_FAILED : MUSE_GET_DONE;
+}
+
+// 途中でやめる。VM にも、もう送らなくてよいと伝える（伝えられなくても、届いた分は捨てる）
+static void get_cancel(muse_control_t *m, const char *why) {
+    const size_t n = mgc_wire_reset(m->out, sizeof m->out, MGC_SERVICE_GADGET, m->get.stream, MGC_RESET_CANCELLED, NULL);
+    if (n) mglc_send(m->carrier, m->sid, m->out, n);
+    get_end(m, why);
+}
+
+static bool named(const mgc_hdr_t *h, const char *name) { return h->key_len == strlen(name) && strncasecmp(h->key, name, h->key_len) == 0; }
+
+static void get_take(muse_control_t *m, const mgc_frame_t *f, uint32_t now) {
+    muse_get_t *g = &m->get;
+    g->at = now;
+    if (f->kind == MGC_FRAME_RESET) return get_end(m, "reset by VM");
+    if (f->kind == MGC_FRAME_RESPONSE) {
+        g->status = (int)f->status;
+        for (int i = 0; i < f->nh; i++) {
+            char v[96];
+            const mgc_hdr_t *h = &f->hdrs[i];
+            if (!h->value_len || h->value_len >= sizeof v) continue;
+            memcpy(v, h->value, h->value_len), v[h->value_len] = '\0';
+            const char *slash = strchr(v, '/');
+            if (named(h, "etag")) strcpy(g->etag, v);
+            else if (named(h, "content-range") && slash) g->total = strtoul(slash + 1, NULL, 10);
+        }
+    }
+    if (f->len > g->cap - g->len) return get_cancel(m, "reply too large");
+    if (f->len) memcpy(g->buf + g->len, f->data, f->len), g->len += f->len;
+    if (f->end) get_end(m, g->status ? NULL : "no status");
+}
+
+bool muse_control_get(muse_control_t *m, const char *path, size_t offset, size_t want, uint8_t *buf, size_t cap, uint32_t now) {
+    if (m->link != MUSE_LINK_REGISTERED || m->get.state == MUSE_GET_BUSY) return false;
+    char range[48];
+    snprintf(range, sizeof range, "bytes=%u-%u", (unsigned)offset, (unsigned)(offset + want - 1));
+    const char *const hdrs[] = {"Range", range};
+    const int64_t stream = m->get.stream + 1;   // 同じセッションで、番号を使い回さない
+    const size_t n = mgc_wire_request(m->out, sizeof m->out, MGC_SERVICE_GADGET, stream, "GET", path, hdrs, want ? 1 : 0, NULL, 0, true);
+    if (!n || !mglc_send(m->carrier, m->sid, m->out, n)) return false;
+    m->get = (muse_get_t){.state = MUSE_GET_BUSY, .buf = buf, .cap = cap, .stream = stream, .at = now};
+    return true;
+}
+
 // 届いた 1 通を、たまっているところに足す。続けられなければ false
-static bool take(muse_control_t *m, size_t n) {
+static bool take(muse_control_t *m, size_t n, uint32_t now) {
     mgc_frame_t f;
-    if (mgc_wire_parse(m->msg, n, &f) || f.stream != MGC_CTRL_STREAM || f.kind == MGC_FRAME_OTHER) {
+    const bool bad = mgc_wire_parse(m->msg, n, &f) || f.kind == MGC_FRAME_OTHER;
+    if (!bad && m->get.state == MUSE_GET_BUSY && f.stream == m->get.stream) {
+        get_take(m, &f, now);
+        return true;
+    }
+    if (!bad && f.stream > GET_STREAM && f.stream <= m->get.stream) return true;   // やめたものの続き
+    if (bad || f.stream != MGC_CTRL_STREAM) {
         say(m, "使わないフレーム", (unsigned)n);
         return true;
     }
@@ -200,6 +258,8 @@ void muse_control_step(muse_control_t *m, uint32_t now) {
     if (sid != m->sid) {
         m->sid = sid;
         m->link = MUSE_LINK_DOWN;
+        if (m->get.state == MUSE_GET_BUSY) get_end(m, "link down");
+        m->get.stream = GET_STREAM;
         if (sid && !open_session(m, now)) {
             say(m, "命令の口を開けない", 0);
             mglc_end(m->carrier, sid);
@@ -211,6 +271,7 @@ void muse_control_step(muse_control_t *m, uint32_t now) {
         m->reg_waiting = false, m->link = MUSE_LINK_REFUSED;
         say(m, "登録の返事が来ない", REGISTER_WAIT_MS / 1000);
     }
+    if (m->get.state == MUSE_GET_BUSY && now - m->get.at >= GET_WAIT_MS) get_cancel(m, "no reply");
     if (m->link == MUSE_LINK_REGISTERED && now - m->beat_at >= BEAT_MS) m->beat = true, m->beat_at = now;
     // 送りかけがあるうちは、次の 1 件を読まない。命令 1 つに返事は 1 つで、返事の置き場も 1 つ
     while (flush(m) && m->link != MUSE_LINK_UNPAIRED) {
@@ -223,7 +284,7 @@ void muse_control_step(muse_control_t *m, uint32_t now) {
         if (next_record(m, now)) continue;
         if (!mglc_next_len(m->carrier, sid)) return;
         const size_t n = mglc_take(m->carrier, sid, m->msg, sizeof m->msg);
-        if (n && !take(m, n)) {
+        if (n && !take(m, n, now)) {
             mglc_end(m->carrier, sid);
             return;
         }

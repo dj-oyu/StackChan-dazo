@@ -4,6 +4,8 @@
   python mosaico_usb_send.py flash [0x20000=build_mosaico/stackchan-agent.bin ...]   # default: the app; then reboots
   python mosaico_usb_send.py stt a.wav [b.wav ...]                                 # 16 kHz mono 16-bit wavs
   python mosaico_usb_send.py snapshot photo.jpg  # one JPEG, no overwrite
+  python mosaico_usb_send.py clips               # names of the paired Muse's avatar clips
+  python mosaico_usb_send.py clip idle idle.mp4 [light]  # save one clip, no overwrite
   python mosaico_usb_send.py mic [times]                                           # listen with the board's mic
 
 The app must already have the `flash` / `stt pcm` console commands (devices/mosaico_usb.c, voice/stt.cpp).
@@ -177,6 +179,73 @@ def snapshot(path):
     say(f"JPEG {len(data)} bytes, CRC OK: {path}")
 
 
+def ask_clip(c, line):
+    c.send(line)
+    r = c.wait("clip: ", 10, lambda l: not l.startswith("clip: 0"))
+    if r != "clip: asked":
+        raise RuntimeError(r or "no answer from the board")
+    r = c.wait("clip: ", 180, lambda l: l.startswith(("clip: names", "clip: ready", "clip: failed")))
+    if not r or r.startswith("clip: failed"):
+        raise RuntimeError(r or "the board did not finish in 180 s")
+    return r
+
+
+def read_part(c, at):
+    """One part (up to 2048 bytes), or None when a line was lost."""
+    c.send(f"muse part {at}")
+    rows = {}
+    while True:
+        r = c.wait("clip: ", 5)
+        if not r or r == "clip: bad part":
+            return None
+        f = r.split()
+        if f[1] == "part" and len(f) == 5 and int(f[2], 16) == at:
+            data = b"".join(rows[k] for k in sorted(rows))
+            return data if len(data) == int(f[3]) and zlib.crc32(data) == int(f[4], 16) else None
+        try:
+            rows[int(f[1], 16)] = bytes.fromhex(f[2])
+        except (ValueError, IndexError):
+            pass
+
+
+def clip(kind, path, tone):
+    if os.path.exists(path):
+        sys.exit(f"already exists: {path}")
+    c = Console()
+    try:
+        r = ask_clip(c, f"muse clip {kind} {tone}".strip())
+        size, crc = int(r.split()[2]), int(r.split()[3], 16)
+        say(f"the board has {size} bytes; reading")
+        data, lost = bytearray(), 0
+        while len(data) < size:
+            part = read_part(c, len(data))
+            if part:
+                data.extend(part)
+                if len(data) % (128 * 1024) == 0:
+                    say(f"read {len(data) >> 10} / {size >> 10} KiB, {lost} parts asked again")
+            else:
+                lost += 1
+                if lost > 100:
+                    raise RuntimeError("too many lost lines")
+        if len(data) != size or zlib.crc32(data) != crc:
+            raise ValueError("clip CRC mismatch")
+    finally:
+        c.send("muse drop")
+        c.s.close()
+    with open(path, "xb") as f:
+        f.write(data)
+    say(f"{size} bytes, CRC OK, {lost} parts asked again: {path}")
+
+
+def clips():
+    c = Console()
+    try:
+        say(ask_clip(c, "muse clips"))
+    finally:
+        c.send("muse drop")
+        c.s.close()
+
+
 def mic(times):
     c = Console()
     if sys.stdin.isatty():
@@ -197,13 +266,17 @@ def mic(times):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) < 2 or sys.argv[1] not in ("flash", "stt", "mic", "snapshot"):
+    if len(sys.argv) < 2 or sys.argv[1] not in ("flash", "stt", "mic", "snapshot", "clips", "clip") or (sys.argv[1] == "clip" and len(sys.argv) < 4):
         print(__doc__); sys.exit(2)
     if sys.argv[1] == "flash":
         args = sys.argv[2:] or [f"0x20000={os.path.join(HERE, 'build_mosaico', 'stackchan-agent.bin')}"]
         flash([(int(a.split("=", 1)[0], 16), a.split("=", 1)[1]) for a in args])
     elif sys.argv[1] == "snapshot":
         snapshot(sys.argv[2] if len(sys.argv) > 2 else "photo.jpg")
+    elif sys.argv[1] == "clips":
+        clips()
+    elif sys.argv[1] == "clip":
+        clip(sys.argv[2], sys.argv[3], sys.argv[4] if len(sys.argv) > 4 else "")
     elif sys.argv[1] == "mic":
         mic(int(sys.argv[2]) if len(sys.argv) > 2 else 1)
     else:

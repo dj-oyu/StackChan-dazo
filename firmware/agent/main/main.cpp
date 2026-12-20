@@ -481,6 +481,7 @@ static void console_line(char *line) {
     if (!strcmp(line, "snapshot")) { extern void mosaico_snapshot(); return mosaico_snapshot(); }
     if (strncmp(line, "stt ", 4) == 0) return voice_stt_test(line + 4);
     if (strcmp(line, "muse pair") == 0) muse_pair_request();
+    if (muse_clip_command(line)) return;
 #endif
 #if !CONFIG_SC_BOARD_QEMU
     if (strncmp(line, "sttfmt", 6) == 0) {   // クラウドに送る音の形式: sttfmt pcm / sttfmt opus <kbps> <complexity>（次に聞くときから）
