@@ -17,17 +17,17 @@
   "spec_max_events": 66,
   "files": {
     "_doc": "ファイルごとの行数の上限（空行・コメントも数える）",
-    "firmware/spec/stackchan.qnt": 1052,
+    "firmware/spec/stackchan.qnt": 1050,
     "firmware/components/sc_core/sc_core.c": 565,
     "firmware/agent/components/draw/draw.cpp": 506,
     "firmware/components/sc_core/include/sc_core.h": 225,
     "firmware/agent/main/devices/cores3.cpp": 478,
-    "firmware/agent/main/main.cpp": 741,
+    "firmware/agent/main/main.cpp": 721,
     "firmware/agent/main/voice/tts.cpp": 454,
     "firmware/agent/components/face3d/face3d_data.cpp": 2020,
     "firmware/agent/components/face3d/raster.cpp": 704,
     "firmware/agent/components/face3d/rain.cpp": 570,
-    "firmware/agent/components/zclaw/zc_json.c": 502,
+    "firmware/agent/components/zclaw/zc_json.c": 492,
     "firmware/agent/components/draw/document.cpp": 777,
     "firmware/agent/components/jscan/jscan.c": 560,
     "firmware/test/host/motion_test.cpp": 415,
@@ -46,7 +46,7 @@
       "max_files": 5
     },
     "firmware/test/host": {
-      "max_lines": 6490,
+      "max_lines": 6462,
       "max_files": 42
     },
     "firmware/tools/harness": {
@@ -58,11 +58,11 @@
       "max_files": 2
     },
     "firmware/agent/main": {
-      "max_lines": 7985,
-      "max_files": 59
+      "max_lines": 7885,
+      "max_files": 58
     },
     "firmware/agent/components/zclaw": {
-      "max_lines": 1264,
+      "max_lines": 1253,
       "max_files": 10
     },
     "firmware/agent/components/face3d": {
@@ -178,7 +178,6 @@
     ]
   },
   "reasons": [
-    "Guition ProducerのUSBキュー、タップでの入力、接続中だけ使えるツールと境界テスト。",
     "Mosaico の手動撮影と確認画面、送信時だけ写真を含む JSON と操作・履歴のテスト。",
     "Mosaico のカメラ取得・USB 静止画・UYVY 変換を分離。main +167 行・2 ファイル、host +46 行・2 ファイルで画像の行幅・色順・縮小・短いフレーム・USB の欠落と CRC を検査。",
     "Mosaico の SG90 選択時だけ H1 の UART を止め、2 軸 PWM と待機時の首の配分を追加。main +78 行・1 ファイル。変換・微小変化・遠隔操作を検査するため host +38 行・1 ファイル、motion_test.cpp は 415 行。",

@@ -467,23 +467,6 @@ static void touched(bool down, int x, int y, int64_t t) {   // x, y は液晶の
 
 static void console_line(char *line) {
 #if CONFIG_SC_BOARD_MOSAICO   // USB で続けて送る中身を flash に書く（flash・crc。devices/mosaico_usb.c）・文字にする（stt pcm <サンプル数>。stt mic はマイクで聞く）。PC は agent/mosaico_usb_send.py
-    if (!strcmp(line,"producer on") || !strcmp(line,"producer off")) {
-        brain_producer_link(!strcmp(line,"producer on"));
-        printf("\n@producer %d\n",brain_producer_live()); fflush(stdout);
-        return;
-    }
-    if (!strcmp(line,"producer tap")) {
-        const sc_world_t *w = mode_world();
-        if (!brain_producer_live() || w->kbd != SC_KOFF || w->screen != SC_AVATAR ||
-            w->mode != SC_IDLE || w->log != SC_LOFF || !w->configured) return;
-        sc_event_t tap = {};
-        if (w->asleep) { tap.kind = SC_EV_TOUCH; apply(&tap); }
-        if (w->bubble) { tap.kind = SC_EV_BUBBLE_EXPIRE; if (sc_can(w,&tap)) apply(&tap); }
-        if (!w->field) { tap.kind = SC_EV_TOUCH; if (sc_can(w,&tap)) apply(&tap); }
-        tap.kind = SC_EV_KBD_ASK;
-        if (sc_can(w,&tap)) apply(&tap);
-        return;
-    }
     if (mosaico_usb_command(line)) return;
     if (!strcmp(line, "snapshot")) { extern void mosaico_snapshot(); return mosaico_snapshot(); }
     if (strncmp(line, "stt ", 4) == 0) return voice_stt_test(line + 4);

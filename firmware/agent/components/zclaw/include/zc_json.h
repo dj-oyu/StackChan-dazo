@@ -15,7 +15,7 @@
 extern "C" {
 #endif
 
-typedef enum { CHAT_UNKNOWN, CHAT_MOTION, CHAT_OUTFIT, CHAT_DRAW, CHAT_MUSIC, CHAT_PRODUCE } ChatTool;   // 知らない名前 / robot_motion / robot_outfit / robot_draw・robot_slides・robot_doc（引数で分かる） / robot_music
+typedef enum { CHAT_UNKNOWN, CHAT_MOTION, CHAT_OUTFIT, CHAT_DRAW, CHAT_MUSIC } ChatTool;   // 知らない名前 / robot_motion / robot_outfit / robot_draw・robot_slides・robot_doc（引数で分かる） / robot_music
 typedef struct {
     char id[64];
     ChatTool tool;
@@ -27,7 +27,6 @@ typedef struct {   // chat_init が全部を埋める
     jw w;                 // 履歴の終わりまで書いた位置
     jw head;              // 頭の終わり（会話を忘れるとき戻る）
     jw turn;              // 今のターンの始まり（失敗したとき戻る）
-    bool producer, producer_head;
     bool started;         // 頭を書いた
     int screen[3], next_screen[3];   // 絵を出す画面の横と縦（なければ 0）と、曲を鳴らせるか。頭に書いたものと、今のもの
     ChatCall call[SC_MAX_TOOLS_PER_RESP];
