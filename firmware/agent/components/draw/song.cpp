@@ -36,6 +36,10 @@ size_t song_part(Song &s, int64_t now, uint8_t *out) {
     return kSongHead + n;
 }
 
+bool song_sounding(const Song &s) { return s.state == SONG_FLOWING && s.put; }
+
+bool song_hushes_mic(bool playing, bool called, int stage) { return playing && !called && !stage; }
+
 bool song_lyrics_forgotten(js_val input) {
     static const char kNone[] = "instrumental";
     char head[64];

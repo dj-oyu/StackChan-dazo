@@ -19,7 +19,7 @@
     "_doc": "ファイルごとの行数の上限（空行・コメントも数える）",
     "firmware/spec/stackchan.qnt": 1050,
     "firmware/components/sc_core/sc_core.c": 565,
-    "firmware/agent/components/draw/draw.cpp": 506,
+    "firmware/agent/components/draw/draw.cpp": 513,
     "firmware/components/sc_core/include/sc_core.h": 225,
     "firmware/agent/main/devices/cores3.cpp": 478,
     "firmware/agent/main/main.cpp": 700,
@@ -46,7 +46,7 @@
       "max_files": 5
     },
     "firmware/test/host": {
-      "max_lines": 6352,
+      "max_lines": 6357,
       "max_files": 40
     },
     "firmware/tools/harness": {
@@ -58,7 +58,7 @@
       "max_files": 2
     },
     "firmware/agent/main": {
-      "max_lines": 7548,
+      "max_lines": 7551,
       "max_files": 54
     },
     "firmware/agent/components/zclaw": {
@@ -82,7 +82,7 @@
       "max_files": 3
     },
     "firmware/agent/components/draw": {
-      "max_lines": 2158,
+      "max_lines": 2174,
       "max_files": 16
     },
     "firmware/agent/components/jscan": {
@@ -299,6 +299,7 @@
     "2026-12-19: 画面へのパケットを base64 の行から COBS のバイナリーにし、最大のパケットの往復・置き場の不足・命令のパケットを draw_test.cpp で確かめる（test/host 6192 → 6208 行。送る側の draw.cpp は 440 → 406 行に減った）",
     "2026-12-19: CoreS3 と Mosaico 共通の音声送信範囲と、録音用メモリがない場合・無発話の場合のテストを追加（test/host 6208 → 6214 行）",
     "2026-12-19: 音楽の道具 robot_music（ユーザーの希望: 曲を作らせ、絵と同じ線で Guition のスピーカーへ流す）。流す順番と送り直しは PC で試せる song.cpp・song.h（+2 ファイル）、絵と同じ線に載せる所は draw.cpp、Space への頼みと受け取りは main/net/music.cpp・music.h（+2 ファイル）。仕様の ToolKind は Draw のまま（ほかの画面に出すだけで、状態は何も変えない）。draw.cpp 440 → 506、draw 1990 → 2146、zc_json.c 454 → 474、zclaw 1214 → 1234、test/host 6245 → 6308、agent/main 51 → 53 ファイル",
-    "2026-12-19: 歌入りを頼まれたのに歌詞を渡し忘れた頼みを song.cpp で見分けて書き直させ、作りかけの曲をやめて頼み直せるようにした（ユーザーの希望）。draw 2146 → 2158、agent/main 7467 → 7470、test/host 6308 → 6314 行"
+    "2026-12-19: 歌入りを頼まれたのに歌詞を渡し忘れた頼みを song.cpp で見分けて書き直させ、作りかけの曲をやめて頼み直せるようにした（ユーザーの希望）。draw 2146 → 2158、agent/main 7467 → 7470、test/host 6308 → 6314 行",
+    "2026-12-19: 鳴っている曲を話し声と取り違えて返事をしたので、曲の間は返事の続きを聞かない（実機で起きた不具合。顔を触れば聞く）。判断は PC で試せる song.cpp、曲が流れているかは draw.cpp、会話を終えるのは main.cpp。draw 2158 → 2174（draw.cpp 506 → 513）、agent/main 7548 → 7551、test/host 6352 → 6357 行"
   ]
 }

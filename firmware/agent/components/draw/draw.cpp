@@ -432,6 +432,14 @@ void draw_song_end() {
     xSemaphoreGive(s_song_lock);
 }
 
+bool draw_song_playing() {
+    if (!s_song || !linked()) return false;
+    xSemaphoreTake(s_song_lock, portMAX_DELAY);
+    const bool on = song_sounding(*s_song);
+    xSemaphoreGive(s_song_lock);
+    return on;
+}
+
 bool draw_song_stop() {
     if (!s_song) return false;
     xSemaphoreTake(s_song_lock, portMAX_DELAY);

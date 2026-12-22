@@ -63,7 +63,7 @@ module voice {
     },
   }
 
-  // 会話が終わる: 黙ったまま時間が過ぎた・何も聞き取れなかった / 聞いている・考えている間のタッチ /
+  // 会話が終わる: 黙ったまま時間が過ぎた・何も聞き取れなかった・続きを聞いている間に曲が鳴り始めた / 聞いている・考えている間のタッチ /
   // 画面やモードの切り替え。待ち受けなら何も変わらない
   pure def vEnd(v: Voice): Voice =
     { phase: VIdle, n: { ...v.n, abandoned: v.n.abandoned + (if (inFlight(v.phase)) 1 else 0) } }

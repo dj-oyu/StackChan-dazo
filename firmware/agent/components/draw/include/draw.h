@@ -39,6 +39,9 @@ bool draw_song_start();                         // 新しい曲。相手は、�
 bool draw_song_put(const void *data, size_t n); // 曲の続き（x-opus-frames）。置き場が空くまで待つ。false なら、止められたか、相手が受け取らない
 void draw_song_end();                           // 曲はここまで
 bool song_lyrics_forgotten(js_val input);   // robot_music の引数に、歌詞がなく、歌がないとも書いていない（caption の instrumental）
+bool draw_song_playing();                       // 曲が流れている（鳴り始める少し前から、鳴り終わるまで）
+// 曲を話し声と取り違えないように、続きを聞くのをやめるか。called: 顔を触って話しかけた。stage: voice_listen_stage（0 は、まだ話していない）
+bool song_hushes_mic(bool playing, bool called, int stage);
 bool draw_song_stop();                          // 鳴っている曲を止める。なければ false
 void draw_song_volume(int percent);             // 0〜100。画面の電源を切るまで残る
 // USB の口の 1 行が、ここの命令なら true: svglink・svgshot・svgpick・svgflick・svgmusic（上のとおり）/ draw <道具の引数の JSON>・drawshot（手で試す）。主のタスクから呼ぶ
