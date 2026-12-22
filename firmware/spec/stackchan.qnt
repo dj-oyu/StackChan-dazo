@@ -629,7 +629,7 @@ module stackchan {
   }
   pure def fHeard(w: World): World =
     chatTo({ ...w, ag: { ...w.ag, inbox: w.ag.inbox.append(FromVoice) } }, vHeard(w.voice))
-  // 黙ったまま時間が過ぎた / 何も聞き取れなかった / 頼みごとを渡せなかった
+  // 黙ったまま時間が過ぎた / 何も聞き取れなかった / 頼みごとを渡せなかった / 返事の続きを聞いている間に曲が鳴り始めた（draw.h の song_hushes_mic）
   pure def canHeardNothing(w: World): bool = w.mode == VChat and w.voice.phase == VListening
   pure def fHeardNothing(w: World): World = go(w, Avatar, Idle, false)
   // 声からのターンが終わった。返事（失敗の知らせも）を読み上げる。ターンを片づける（finish）のはこのあと

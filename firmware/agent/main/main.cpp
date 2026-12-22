@@ -297,6 +297,7 @@ static void offer_candidate() {
 
 #if !CONFIG_SC_BOARD_QEMU
 static char s_heard[512];   // 声で聞き取ったかな（エージェントに渡す）
+static bool s_called;      // 顔を触って話しかけた（返事のあとで続きを聞いているのではない）
 static const char *s_answer;   // スライドの #reply で押された <a> の中の文字（draw_answer。渡すまで残る）
 #endif
 
@@ -322,6 +323,7 @@ static void apply(const sc_event_t *e) {
     if (w->ag.inbox_len > inbox && w->ag.inbox[inbox] == SC_FROM_DEVICE) brain_typed(e->kind == SC_EV_SLIDE_REPLY ? s_answer : typed);
     if (w->ag.inbox_len > inbox && w->ag.inbox[inbox] == SC_FROM_VOICE) brain_typed(s_heard);
     if (w->n.saves > saves) ui_set_item(w->kbd_item, net_save_config(kConfigKeys[w->kbd_item], typed) ? ITEM_SAVED : ITEM_FAILED);
+    if (e->kind == SC_EV_WAKE || e->kind == SC_EV_HEARD || e->kind == SC_EV_SPEAK_END) s_called = e->kind == SC_EV_WAKE || (e->kind == SC_EV_SPEAK_END && e->how == SC_END_TOUCH);
     if (w->outfit != outfit) net_save_choice("outfit", w->outfit == SC_HACKER);
     if (w->provider != provider) net_save_choice("provider", w->provider == SC_PREALTIME);
     if (e->kind == SC_EV_SETTINGS_REBOOT) esp_restart();   // 保存した設定は、起動するときに読む
@@ -368,6 +370,7 @@ static void chat_tick(const sc_world_t *w) {
     e.how = SC_END_DONE;
     int heard = e.kind == SC_EV_HEARD && w->voice.phase == SC_VLISTENING ? voice_heard(s_heard, sizeof s_heard) : -1;
     const UiListen st = (UiListen)voice_listen_stage();   // 画面の帯と顔に今の段を出す（聞き取ったかなは、考えている間に）
+    if (heard < 0 && w->voice.phase == SC_VLISTENING && song_hushes_mic(draw_song_playing(), s_called, st)) heard = 0;   // 曲が鳴り始めた
     ui_set_listen(st);
     if (heard > 0) ui_set_heard(s_heard);
     robot_status(w->voice.phase == SC_VSPEAKING ? STATUS_SPEAK : w->voice.phase == SC_VTHINKING || st == UI_WRITING ? STATUS_THINK
@@ -602,7 +605,7 @@ extern "C" void app_main(void) {
     uc.rx_buffer_size = 1024;   // 絵の写真の 1 行（500 字まで）が、読む前にあふれないように
     usb_serial_jtag_driver_install(&uc);
     draw_wire_start(17, 18);   // 隣の画面への線。PORT.C の黄が送信、白が受信
-#else
+#elif !CONFIG_SC_MOSAICO_SG90
     draw_wire_start(46, 47);   // 右のヘッダー H1 の 2 番が送信、4 番が受信。TX0・RX0 の端子には起動のログが流れるので使わない
 #endif
     brain_init({apply, motion_name, robot_play, draw_show, draw_script, draw_shot, draw_screen, music_ready, ask_music, show_reply, voice_push});
@@ -667,7 +670,9 @@ extern "C" void app_main(void) {
         slides_tick();
         music_tick();
         mu_unlock();
+#if !CONFIG_SC_MOSAICO_SG90
         draw_wire_poll();
+#endif
         mu_lock(-1);
 #endif
         for (size_t got = 0; got < sizeof line; got++) {   // 1 周は顔の 1 枚より長くかかるので、届いている分は続けて読む

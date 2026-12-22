@@ -19,7 +19,7 @@
     "_doc": "ファイルごとの行数の上限（空行・コメントも数える）",
     "firmware/spec/stackchan.qnt": 1050,
     "firmware/components/sc_core/sc_core.c": 565,
-    "firmware/agent/components/draw/draw.cpp": 506,
+    "firmware/agent/components/draw/draw.cpp": 513,
     "firmware/components/sc_core/include/sc_core.h": 225,
     "firmware/agent/main/devices/cores3.cpp": 478,
     "firmware/agent/main/main.cpp": 700,
@@ -30,6 +30,7 @@
     "firmware/agent/components/zclaw/zc_json.c": 486,
     "firmware/agent/components/draw/document.cpp": 777,
     "firmware/agent/components/jscan/jscan.c": 560,
+    "firmware/test/host/motion_test.cpp": 415,
     "firmware/test/host/jscan_test.cpp": 580,
     "firmware/agent/components/mu/src/mu_core.c": 956,
     "firmware/agent/components/mu/src/mu_disp.c": 606,
@@ -45,8 +46,8 @@
       "max_files": 5
     },
     "firmware/test/host": {
-      "max_lines": 6328,
-      "max_files": 39
+      "max_lines": 6371,
+      "max_files": 40
     },
     "firmware/tools/harness": {
       "max_lines": 400,
@@ -57,8 +58,8 @@
       "max_files": 2
     },
     "firmware/agent/main": {
-      "max_lines": 7475,
-      "max_files": 53
+      "max_lines": 7556,
+      "max_files": 54
     },
     "firmware/agent/components/zclaw": {
       "max_lines": 1248,
@@ -81,7 +82,7 @@
       "max_files": 3
     },
     "firmware/agent/components/draw": {
-      "max_lines": 2158,
+      "max_lines": 2174,
       "max_files": 16
     },
     "firmware/agent/components/jscan": {
@@ -177,6 +178,7 @@
     ]
   },
   "reasons": [
+    "Mosaico の SG90 選択時だけ H1 の UART を止め、2 軸 PWM と待機時の首の配分を追加。main +78 行・1 ファイル。変換・微小変化・遠隔操作を検査するため host +38 行・1 ファイル、motion_test.cpp は 415 行。",
     "HN112 の取得時と再利用時に不正な重みを拒否し、既存ファイルを保護するオフライン試験を追加（host +1 ファイル、run.sh を含め +31 行）。",
     "next/main の上限を 6010 行・49 ファイルに：AEC を別のタスクに分け（読むタスクで AEC をかけるとマイクの DMA があふれ、参照とずれた）、Realtime のときは作業領域（内蔵 RAM）から借りて作る devices_aec を足した（PSRAM では 1 回分 32 ms の音に平均 18〜23 ms）。mic.cpp が 400 行を超えたので、エコーの試しを devices/echo.cpp に分けた",
     "next/main の上限を 5920 に：エコーの試しに echo talk（静か・声だけ・声に似た音だけ・両方 と進めて、マイク・参照・AEC の後・門を録る）を足した。しきい値を耳で合わせるのをやめ、tools/echo_probe.py で声とエコーを分ける値を決めるため",
@@ -298,6 +300,7 @@
     "2026-12-19: CoreS3 と Mosaico 共通の音声送信範囲と、録音用メモリがない場合・無発話の場合のテストを追加（test/host 6208 → 6214 行）",
     "2026-12-19: 音楽の道具 robot_music（ユーザーの希望: 曲を作らせ、絵と同じ線で Guition のスピーカーへ流す）。流す順番と送り直しは PC で試せる song.cpp・song.h（+2 ファイル）、絵と同じ線に載せる所は draw.cpp、Space への頼みと受け取りは main/net/music.cpp・music.h（+2 ファイル）。仕様の ToolKind は Draw のまま（ほかの画面に出すだけで、状態は何も変えない）。draw.cpp 440 → 506、draw 1990 → 2146、zc_json.c 454 → 474、zclaw 1214 → 1234、test/host 6245 → 6308、agent/main 51 → 53 ファイル",
     "2026-12-19: 歌入りを頼まれたのに歌詞を渡し忘れた頼みを song.cpp で見分けて書き直させ、作りかけの曲をやめて頼み直せるようにした（ユーザーの希望）。draw 2146 → 2158、agent/main 7467 → 7470、test/host 6308 → 6314 行",
-    "2026-12-19: 絵と曲に動きを付けた 3 つの呼び出しで返事を丸ごと捨てていたので、上限を 2 → 4 にした。読めなかった返事は、stop_reason とブロックの種類だけをログに残す（chat_shape）。zc_json.c 474 → 486、zclaw 1234 → 1248、agent/main 7470 → 7475、test/host 6314 → 6328 行"
+    "2026-12-19: 鳴っている曲を話し声と取り違えて返事をしたので、曲の間は返事の続きを聞かない（実機で起きた不具合。顔を触れば聞く）。判断は PC で試せる song.cpp、曲が流れているかは draw.cpp、会話を終えるのは main.cpp。draw 2158 → 2174（draw.cpp 506 → 513）、agent/main 7548 → 7551、test/host 6352 → 6357 行",
+    "2026-12-19: 絵と曲に動きを付けた 3 つの呼び出しで返事を丸ごと捨てていたので、上限を 2 → 4 にした。読めなかった返事は、stop_reason とブロックの種類だけをログに残す（chat_shape）。zc_json.c 474 → 486、zclaw 1234 → 1248、agent/main 7551 → 7556、test/host 6357 → 6371 行"
   ]
 }
