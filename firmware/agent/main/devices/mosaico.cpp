@@ -186,7 +186,6 @@ bool devices_battery(BatteryState *out) {
 }
 
 // ---------- ない部品 ----------
-#if CONFIG_SC_MOSAICO_SG90
 // H1-4 が左右、H1-2 が上下。振動モーターと電源のタイマー 0・1 を避ける。
 #include "driver/ledc.h"
 #include "sg90.h"
@@ -217,15 +216,15 @@ static bool sg90_init() {
     return true;
 }
 
+static bool s_sg90;
+void devices_sg90_start() {
+    s_sg90 = sg90_init();
+    ESP_LOGI(TAG, "SG90 G47/G46 %s %lu Hz", s_sg90 ? "ready" : "failed",
+             (unsigned long)(s_sg90 ? ledc_get_freq(kMode, LEDC_TIMER_3) : 0));
+}
+
 void devices_servo(int id, int raw, int) {
-    static const bool ready = sg90_init();
-    static bool reported;
-    if (!reported) {
-        ESP_LOGI(TAG, "SG90 G47/G46 %s %lu Hz", ready ? "ready" : "failed",
-                 (unsigned long)(ready ? ledc_get_freq(kMode, LEDC_TIMER_3) : 0));
-        reported = true;
-    }
-    if (!ready || id < 1 || id > 2) return;
+    if (!s_sg90 || id < 1 || id > 2) return;
     const int us = sg90_us(id, raw);
     static int sent[2] = {1500, 1500};
     if (!sg90_change(sent[id - 1], us)) return;
@@ -239,9 +238,6 @@ void devices_servo(int id, int raw, int) {
         ESP_LOGI(TAG, "SG90 %d %d us", id, us);
     }
 }
-#else
-void devices_servo(int, int, int) {}
-#endif
 int devices_servo_zero(int id) { return id == 1 ? 460 : 620; }
 // 内蔵 RAM の作業領域。使うのは読み上げだけ（文字起こしの esp-dl は PSRAM で動かし、マイクの DMA は I2S のドライバーが持つ）なので、取って渡すだけ
 uint8_t *arena_init(size_t n) { return (uint8_t *)heap_caps_aligned_alloc(16, n, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT); }

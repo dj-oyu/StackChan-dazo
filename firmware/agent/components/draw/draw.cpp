@@ -477,7 +477,8 @@ void draw_wire_start(int tx, int rx) {
 }
 
 void draw_wire_poll() {
-    static char line[512];   // svgshot の 1 行は 500 字まで
+    if (!uart_is_driver_installed(kWire)) return;   // ESP-Mosaico が SG90 を使うときは、線を始めない
+    EXT_RAM_BSS_ATTR static char line[512];   // svgshot の 1 行は 500 字まで
     static size_t n;
     const int64_t until = esp_timer_get_time() + 40 * 1000;
     for (char c; esp_timer_get_time() < until && uart_read_bytes(kWire, &c, 1, s_shot == SHOT_WAIT && s_pic.len ? pdMS_TO_TICKS(10) : 0) == 1;) {   // 写真は何十行にもなるので、続きを少し待つ

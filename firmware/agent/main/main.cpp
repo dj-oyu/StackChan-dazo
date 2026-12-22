@@ -554,6 +554,9 @@ static void console_line(char *line) {
     if (strncmp(line, "rain", 4) == 0) { extern int g_rain_test; g_rain_test = atoi(line + 4); printf("{\"rain\":%d}\n", g_rain_test); return; }   // 試験用: 考え中の文字の雨（0 消す・1 地の文・2 コード入り）
     if (strcmp(line, "jscan") == 0) { jscan_probe_start(); return; }   // PIE の分類を試す（docs/jscan-spec.md の 8 章）
 #endif
+#if CONFIG_SC_BOARD_MOSAICO
+    if (!strcmp(line, "sg90 on") || !strcmp(line, "sg90 off")) return net_save_choice("sg90", !strcmp(line, "sg90 on"));   // 次の起動から効く
+#endif
 #if !CONFIG_SC_BOARD_QEMU
     if (draw_command(line)) return;
     if (strncmp(line, "cfg ", 4) == 0) {   // 設定を書く: cfg <key> <value>（agent/provision.ps1 が送る）
@@ -656,8 +659,9 @@ extern "C" void app_main(void) {
     uc.rx_buffer_size = 1024;   // 絵の写真の 1 行（500 字まで）が、読む前にあふれないように
     usb_serial_jtag_driver_install(&uc);
     draw_wire_start(17, 18);   // 隣の画面への線。PORT.C の黄が送信、白が受信
-#elif !CONFIG_SC_MOSAICO_SG90
-    draw_wire_start(46, 47);   // 右のヘッダー H1 の 2 番が送信、4 番が受信。TX0・RX0 の端子には起動のログが流れるので使わない
+#else   // SG90 と画面への線は H1 の同じ 2 本を使うので、どちらか一方（コンソールの sg90 on / off で選ぶ）
+    if (net_load_choice("sg90")) devices_sg90_start(), robot_sg90();
+    else draw_wire_start(46, 47);   // 右のヘッダー H1 の 2 番が送信、4 番が受信。TX0・RX0 の端子には起動のログが流れるので使わない
 #endif
     brain_init({apply, motion_name, robot_play, draw_show, draw_script, draw_shot, draw_screen, music_ready, ask_music, show_reply, voice_push});
     if (configured) {
@@ -722,9 +726,7 @@ extern "C" void app_main(void) {
         slides_tick();
         music_tick();
         mu_unlock();
-#if !CONFIG_SC_MOSAICO_SG90
         draw_wire_poll();
-#endif
         mu_lock(-1);
 #endif
         for (size_t got = 0; got < sizeof line; got++) {   // 1 周は顔の 1 枚より長くかかるので、届いている分は続けて読む

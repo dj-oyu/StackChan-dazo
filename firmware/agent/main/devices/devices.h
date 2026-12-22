@@ -15,6 +15,7 @@ bool devices_battery(BatteryState *out);
 // mu の帯（液晶の幅 × kBandRows 行を 2 本。1 本を送る間に、もう 1 本を描く）。画素は RGB565 で、上位バイトが先
 #if CONFIG_SC_BOARD_MOSAICO
 static constexpr int kBandRows = 8;   // BSP が QSPI の 1 回の転送を 8 行（480 × 8 × 2 B）までにしている
+void devices_sg90_start();   // H1 の 2 番と 4 番で SG90 を動かし始める。呼ぶまで devices_servo は何もしない
 int devices_console_read(uint8_t *c);   // USB の CDC のコンソールから 1 字読む（最大 20 ms 待つ）。読めたら 1
 extern "C" {   // USB から中身をそのまま受け取る（devices/mosaico_usb.c。PC は agent/mosaico_usb_send.py）
 size_t mosaico_usb_recv(uint8_t *buf, size_t n, int idle_ms);
