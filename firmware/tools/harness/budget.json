@@ -27,7 +27,7 @@
     "firmware/agent/components/face3d/face3d_data.cpp": 2020,
     "firmware/agent/components/face3d/raster.cpp": 704,
     "firmware/agent/components/face3d/rain.cpp": 570,
-    "firmware/agent/components/zclaw/zc_json.c": 474,
+    "firmware/agent/components/zclaw/zc_json.c": 486,
     "firmware/agent/components/draw/document.cpp": 777,
     "firmware/agent/components/jscan/jscan.c": 560,
     "firmware/test/host/motion_test.cpp": 415,
@@ -46,7 +46,7 @@
       "max_files": 5
     },
     "firmware/test/host": {
-      "max_lines": 6357,
+      "max_lines": 6371,
       "max_files": 40
     },
     "firmware/tools/harness": {
@@ -58,11 +58,11 @@
       "max_files": 2
     },
     "firmware/agent/main": {
-      "max_lines": 7551,
+      "max_lines": 7556,
       "max_files": 54
     },
     "firmware/agent/components/zclaw": {
-      "max_lines": 1234,
+      "max_lines": 1248,
       "max_files": 10
     },
     "firmware/agent/components/face3d": {
@@ -300,6 +300,7 @@
     "2026-12-19: CoreS3 と Mosaico 共通の音声送信範囲と、録音用メモリがない場合・無発話の場合のテストを追加（test/host 6208 → 6214 行）",
     "2026-12-19: 音楽の道具 robot_music（ユーザーの希望: 曲を作らせ、絵と同じ線で Guition のスピーカーへ流す）。流す順番と送り直しは PC で試せる song.cpp・song.h（+2 ファイル）、絵と同じ線に載せる所は draw.cpp、Space への頼みと受け取りは main/net/music.cpp・music.h（+2 ファイル）。仕様の ToolKind は Draw のまま（ほかの画面に出すだけで、状態は何も変えない）。draw.cpp 440 → 506、draw 1990 → 2146、zc_json.c 454 → 474、zclaw 1214 → 1234、test/host 6245 → 6308、agent/main 51 → 53 ファイル",
     "2026-12-19: 歌入りを頼まれたのに歌詞を渡し忘れた頼みを song.cpp で見分けて書き直させ、作りかけの曲をやめて頼み直せるようにした（ユーザーの希望）。draw 2146 → 2158、agent/main 7467 → 7470、test/host 6308 → 6314 行",
-    "2026-12-19: 鳴っている曲を話し声と取り違えて返事をしたので、曲の間は返事の続きを聞かない（実機で起きた不具合。顔を触れば聞く）。判断は PC で試せる song.cpp、曲が流れているかは draw.cpp、会話を終えるのは main.cpp。draw 2158 → 2174（draw.cpp 506 → 513）、agent/main 7548 → 7551、test/host 6352 → 6357 行"
+    "2026-12-19: 鳴っている曲を話し声と取り違えて返事をしたので、曲の間は返事の続きを聞かない（実機で起きた不具合。顔を触れば聞く）。判断は PC で試せる song.cpp、曲が流れているかは draw.cpp、会話を終えるのは main.cpp。draw 2158 → 2174（draw.cpp 506 → 513）、agent/main 7548 → 7551、test/host 6352 → 6357 行",
+    "2026-12-19: 絵と曲に動きを付けた 3 つの呼び出しで返事を丸ごと捨てていたので、上限を 2 → 4 にした。読めなかった返事は、stop_reason とブロックの種類だけをログに残す（chat_shape）。zc_json.c 474 → 486、zclaw 1234 → 1248、agent/main 7551 → 7556、test/host 6357 → 6371 行"
   ]
 }
