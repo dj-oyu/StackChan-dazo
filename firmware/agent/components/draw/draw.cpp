@@ -477,6 +477,7 @@ void draw_wire_start(int tx, int rx) {
 }
 
 void draw_wire_poll() {
+    if (!uart_is_driver_installed(kWire)) return;   // ESP-Mosaico が SG90 を使うときは、線を始めない
     static char line[512];   // svgshot の 1 行は 500 字まで
     static size_t n;
     const int64_t until = esp_timer_get_time() + 40 * 1000;

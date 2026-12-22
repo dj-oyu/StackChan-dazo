@@ -15,11 +15,9 @@ static Motion s_motion;   // 顔と首の動き。ここから両方に伝える
 void robot_tracker(bool on) { ESP_LOGI(TAG, "tracker=%d", on); }
 void robot_idle_motion(bool on) {
     ESP_LOGI(TAG, "idleMotion=%d", on);
-#if CONFIG_SC_MOSAICO_SG90
-    s_motion.sg90 = true;
-#endif
     motion_idle(s_motion, on);
 }
+void robot_sg90() { s_motion.sg90 = true; }
 void robot_beat(bool on) { ESP_LOGI(TAG, "beat=%d", on); }
 void robot_give(RobotPart part, RobotDriver driver) {
     ESP_LOGI(TAG, "%s=%s", PART[part], DRIVER[driver]);

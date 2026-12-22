@@ -19,10 +19,10 @@
     "_doc": "ファイルごとの行数の上限（空行・コメントも数える）",
     "firmware/spec/stackchan.qnt": 1050,
     "firmware/components/sc_core/sc_core.c": 565,
-    "firmware/agent/components/draw/draw.cpp": 513,
+    "firmware/agent/components/draw/draw.cpp": 514,
     "firmware/components/sc_core/include/sc_core.h": 225,
     "firmware/agent/main/devices/cores3.cpp": 478,
-    "firmware/agent/main/main.cpp": 700,
+    "firmware/agent/main/main.cpp": 701,
     "firmware/agent/main/voice/tts.cpp": 454,
     "firmware/agent/components/face3d/face3d_data.cpp": 2020,
     "firmware/agent/components/face3d/raster.cpp": 704,
@@ -82,7 +82,7 @@
       "max_files": 3
     },
     "firmware/agent/components/draw": {
-      "max_lines": 2174,
+      "max_lines": 2175,
       "max_files": 16
     },
     "firmware/agent/components/jscan": {
@@ -301,6 +301,7 @@
     "2026-12-19: 音楽の道具 robot_music（ユーザーの希望: 曲を作らせ、絵と同じ線で Guition のスピーカーへ流す）。流す順番と送り直しは PC で試せる song.cpp・song.h（+2 ファイル）、絵と同じ線に載せる所は draw.cpp、Space への頼みと受け取りは main/net/music.cpp・music.h（+2 ファイル）。仕様の ToolKind は Draw のまま（ほかの画面に出すだけで、状態は何も変えない）。draw.cpp 440 → 506、draw 1990 → 2146、zc_json.c 454 → 474、zclaw 1214 → 1234、test/host 6245 → 6308、agent/main 51 → 53 ファイル",
     "2026-12-19: 歌入りを頼まれたのに歌詞を渡し忘れた頼みを song.cpp で見分けて書き直させ、作りかけの曲をやめて頼み直せるようにした（ユーザーの希望）。draw 2146 → 2158、agent/main 7467 → 7470、test/host 6308 → 6314 行",
     "2026-12-19: 鳴っている曲を話し声と取り違えて返事をしたので、曲の間は返事の続きを聞かない（実機で起きた不具合。顔を触れば聞く）。判断は PC で試せる song.cpp、曲が流れているかは draw.cpp、会話を終えるのは main.cpp。draw 2158 → 2174（draw.cpp 506 → 513）、agent/main 7548 → 7551、test/host 6352 → 6357 行",
-    "2026-12-19: 絵と曲に動きを付けた 3 つの呼び出しで返事を丸ごと捨てていたので、上限を 2 → 4 にした。読めなかった返事は、stop_reason とブロックの種類だけをログに残す（chat_shape）。zc_json.c 474 → 486、zclaw 1234 → 1248、agent/main 7551 → 7556、test/host 6357 → 6371 行"
+    "2026-12-19: 絵と曲に動きを付けた 3 つの呼び出しで返事を丸ごと捨てていたので、上限を 2 → 4 にした。読めなかった返事は、stop_reason とブロックの種類だけをログに残す（chat_shape）。zc_json.c 474 → 486、zclaw 1234 → 1248、agent/main 7551 → 7556、test/host 6357 → 6371 行",
+    "2026-12-22: ESP-Mosaico の SG90 版と通常版を 1 つのファームにまとめた（ユーザーの希望）。同じ 2 本を使う SG90 と画面への線を、ビルドではなく本体に保存した選択（コンソールの sg90 on / off）で起動時に選ぶ。main.cpp 700 → 701、draw.cpp 513 → 514、draw 2174 → 2175 行。Kconfig の項目と sdkconfig.defaults.sg90 は消した"
   ]
 }

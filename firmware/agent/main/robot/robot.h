@@ -8,6 +8,7 @@ enum RobotDriver { DRIVER_NONE, DRIVER_REMOTE, DRIVER_TOOL, DRIVER_STATUS, DRIVE
 
 void robot_tracker(bool on);
 void robot_idle_motion(bool on);
+void robot_sg90();   // 首が SG90（ESP-Mosaico）。待機では、見回すときだけ首を使う
 void robot_beat(bool on);
 void robot_give(RobotPart part, RobotDriver driver);
 void robot_mood(MotionMood mood);   // エージェントの様子を、待機の動きに出す
