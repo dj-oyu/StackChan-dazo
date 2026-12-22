@@ -17,17 +17,17 @@
   "spec_max_events": 68,
   "files": {
     "_doc": "ファイルごとの行数の上限（空行・コメントも数える）",
-    "firmware/spec/stackchan.qnt": 1060,
+    "firmware/spec/stackchan.qnt": 1058,
     "firmware/components/sc_core/sc_core.c": 565,
     "firmware/agent/components/draw/draw.cpp": 516,
     "firmware/components/sc_core/include/sc_core.h": 225,
     "firmware/agent/main/devices/cores3.cpp": 478,
-    "firmware/agent/main/main.cpp": 753,
+    "firmware/agent/main/main.cpp": 736,
     "firmware/agent/main/voice/tts.cpp": 454,
     "firmware/agent/components/face3d/face3d_data.cpp": 2020,
     "firmware/agent/components/face3d/raster.cpp": 704,
     "firmware/agent/components/face3d/rain.cpp": 570,
-    "firmware/agent/components/zclaw/zc_json.c": 514,
+    "firmware/agent/components/zclaw/zc_json.c": 504,
     "firmware/agent/components/draw/document.cpp": 777,
     "firmware/agent/components/jscan/jscan.c": 560,
     "firmware/test/host/motion_test.cpp": 415,
@@ -46,7 +46,7 @@
       "max_files": 5
     },
     "firmware/test/host": {
-      "max_lines": 6721,
+      "max_lines": 6680,
       "max_files": 43
     },
     "firmware/tools/harness": {
@@ -58,11 +58,11 @@
       "max_files": 2
     },
     "firmware/agent/main": {
-      "max_lines": 8803,
-      "max_files": 64
+      "max_lines": 8696,
+      "max_files": 63
     },
     "firmware/agent/components/zclaw": {
-      "max_lines": 1278,
+      "max_lines": 1267,
       "max_files": 10
     },
     "firmware/agent/components/face3d": {
@@ -190,7 +190,6 @@
     "main.cpp の上限 742 行: カメラ・Producer と Muse の接続を合わせた（muse_vm_start の 1 行）。main と test/host の上限は、両方の増えた分の和。",
     "Muse の VM につながって命令を待つ所を追加（ユーザーの希望。ESP-Mosaico だけ）: 受け答えと API の本文 components/muse_vm を 420 行・4 ファイルで新設、つなぐ所 main/muse_vm.cpp で main +330 行・1 ファイル、テスト muse_test.c と run.sh で test/host +196 行・1 ファイル。Noise と WebSocket は Muse Gadget SDK のものを使う。",
     "Muse アプリから BLE でデバイストークンを受け取る、専用の起動（コンソールの muse pair。ESP-Mosaico だけ）を追加: main +332 行・2 ファイル（muse_pair.cpp・muse_pair.h）、NimBLE とのつなぎ components/muse_link を 200 行・2 ファイルで新設。手順と暗号は Muse Gadget SDK のものをそのまま使う。",
-    "Guition ProducerのUSBキュー、タップでの入力、接続中だけ使えるツールと境界テスト。",
     "Mosaico の手動撮影と確認画面、送信時だけ写真を含む JSON と操作・履歴のテスト。",
     "Mosaico のカメラ取得・USB 静止画・UYVY 変換を分離。main +167 行・2 ファイル、host +46 行・2 ファイルで画像の行幅・色順・縮小・短いフレーム・USB の欠落と CRC を検査。",
     "カメラの映像を流すときはカメラ取り込みの devices_camera_yuyv から 240×240 の YUYV をもらう（mosaico_camera.cpp +15 行。見張りが使っていなければ借りて始め、止めるときに返す）。vstream.cpp は毎枚 1 tick 譲り、取り込みの時間も出す +2 行。カメラの枝と合わせた分で stackchan.qnt は 1057 行、main.cpp は 727 行。",
@@ -320,6 +319,7 @@
     "2026-12-19: 鳴っている曲を話し声と取り違えて返事をしたので、曲の間は返事の続きを聞かない（実機で起きた不具合。顔を触れば聞く）。判断は PC で試せる song.cpp、曲が流れているかは draw.cpp、会話を終えるのは main.cpp。draw 2158 → 2174（draw.cpp 506 → 513）、agent/main 7548 → 7551、test/host 6352 → 6357 行",
     "2026-12-19: 絵と曲に動きを付けた 3 つの呼び出しで返事を丸ごと捨てていたので、上限を 2 → 4 にした。読めなかった返事は、stop_reason とブロックの種類だけをログに残す（chat_shape）。zc_json.c 474 → 486、zclaw 1234 → 1248、agent/main 7551 → 7556、test/host 6357 → 6371 行",
     "2026-12-22: ESP-Mosaico の SG90 版と通常版を 1 つのファームにまとめた（ユーザーの希望）。同じ 2 本を使う SG90 と画面への線を、ビルドではなく本体に保存した選択（コンソールの sg90 on / off）で起動時に選ぶ。main.cpp 700 → 701、draw.cpp 513 → 514、draw 2174 → 2175 行。Kconfig の項目と sdkconfig.defaults.sg90 は消した",
-    "2026-12-22: feat/mosaico-muse に main（PR 22・23・28）を取り込んだ。上限は両方の大きいほうに、合わせた分を足した（draw.cpp 516、main.cpp 753、draw 2179）"
+    "2026-12-22: feat/mosaico-muse に main（PR 22・23・28）を取り込んだ。上限は両方の大きいほうに、合わせた分を足した（draw.cpp 516、main.cpp 753、draw 2179）",
+    "2026-12-22: feat/mosaico-muse に feat/mosaico-camera（PR 27: PC の Producer ブリッジを外す）を取り込んだ。Producer の分を減らした（main.cpp 736、zc_json.c 504、stackchan.qnt 1058、agent/main 8696 行・63 ファイル、test/host 6680、zclaw 1267）"
   ]
 }
