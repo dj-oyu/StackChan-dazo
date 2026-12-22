@@ -32,6 +32,29 @@ static float turn(const char *name) {
 }
 
 int main() {
+    {
+        Motion m = {};
+        m.sg90 = m.neck_on = m.face_on = true;
+        motion_idle(m, true);
+        auto beat = [&](int i) {
+            motion_beat(m, i);
+            m.beat_flip = m.beat_time = m.beat_size = 1;
+            run(m, 0.1f);
+        };
+        beat(1);
+        CHECK(m.yaw.goal <= -19 && m.yaw.goal >= -22);
+        CHECK(m.pitch.goal == kPitchMin);
+        beat(3);
+        CHECK(m.pitch.goal >= kPitchMin + 9);
+        beat(6);
+        CHECK(m.yaw.goal == 0 && m.pitch.goal == kPitchMin);
+        beat(2);
+        CHECK(m.yaw.goal == 0);
+        m.neck_on = false;
+        motion_aim(m, 10, 24);
+        beat(1);
+        CHECK(m.yaw.goal == 10 && m.pitch.goal == 24);
+    }
     // スマホで首を動かす: 目、頭、首の順に動きだし、最後は首だけが向く
     {
         Motion m = {};

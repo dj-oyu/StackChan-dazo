@@ -1,5 +1,5 @@
 // ESP-Mosaico（ESP32-S31）の板。液晶は CO5300（480×480 の AMOLED、QSPI）、タッチは CST9217、スピーカーとマイクは ES8311。
-// ドライバーは BSP（agent/esp-mosaico-bsp。python fetch_repos.py agent/esp-mosaico-bsp）。首のサーボとカメラはない
+// ドライバーは BSP（agent/esp-mosaico-bsp。python fetch_repos.py agent/esp-mosaico-bsp）。首は SG90 2 軸を選択可能。カメラは未対応
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -189,7 +189,62 @@ bool devices_battery(BatteryState *out) {
 void devices_camera(bool on) { ESP_LOGI(TAG, "camera=%d（カメラはない）", on); }
 size_t devices_camera_jpeg(uint8_t *) { return 0; }
 bool devices_camera_gray(uint8_t *) { return false; }
+#if CONFIG_SC_MOSAICO_SG90
+// H1-4 が左右、H1-2 が上下。振動モーターと電源のタイマー 0・1 を避ける。
+#include "driver/ledc.h"
+#include "sg90.h"
+static constexpr auto kMode = LEDC_LOW_SPEED_MODE;
+static constexpr ledc_channel_t kServos[] = {LEDC_CHANNEL_6, LEDC_CHANNEL_7};
+static constexpr unsigned duty(int us) { return (us * 16384u + 10000) / 20000; }
+
+static bool sg90_init() {
+    ledc_timer_config_t t = {};
+    t.speed_mode = kMode;
+    t.timer_num = LEDC_TIMER_3;
+    t.duty_resolution = LEDC_TIMER_14_BIT;
+    t.freq_hz = 50;
+    t.clk_cfg = LEDC_AUTO_CLK;
+    if (ledc_timer_config(&t) != ESP_OK) return false;
+    for (int i = 0; i < 2; ++i) {
+        ledc_channel_config_t c = {};
+        c.gpio_num = i ? 46 : 47;
+        c.speed_mode = kMode;
+        c.channel = kServos[i];
+        c.timer_sel = t.timer_num;
+        c.duty = duty(1500);
+        if (ledc_channel_config(&c) != ESP_OK) {
+            if (i) ledc_stop(kMode, kServos[0], 0);
+            return false;
+        }
+    }
+    return true;
+}
+
+void devices_servo(int id, int raw, int) {
+    static const bool ready = sg90_init();
+    static bool reported;
+    if (!reported) {
+        ESP_LOGI(TAG, "SG90 G47/G46 %s %lu Hz", ready ? "ready" : "failed",
+                 (unsigned long)(ready ? ledc_get_freq(kMode, LEDC_TIMER_3) : 0));
+        reported = true;
+    }
+    if (!ready || id < 1 || id > 2) return;
+    const int us = sg90_us(id, raw);
+    static int sent[2] = {1500, 1500};
+    if (!sg90_change(sent[id - 1], us)) return;
+    const auto ch = kServos[id - 1];
+    if (ledc_set_duty(kMode, ch, duty(us)) != ESP_OK || ledc_update_duty(kMode, ch) != ESP_OK)
+        ESP_LOGE(TAG, "SG90 update failed %d", id);
+    else sent[id - 1] = us;
+    static int left[2] = {8, 8};
+    if (left[id - 1] > 0) {
+        --left[id - 1];
+        ESP_LOGI(TAG, "SG90 %d %d us", id, us);
+    }
+}
+#else
 void devices_servo(int, int, int) {}
+#endif
 int devices_servo_zero(int id) { return id == 1 ? 460 : 620; }
 // 内蔵 RAM の作業領域。使うのは読み上げだけ（文字起こしの esp-dl は PSRAM で動かし、マイクの DMA は I2S のドライバーが持つ）なので、取って渡すだけ
 uint8_t *arena_init(size_t n) { return (uint8_t *)heap_caps_aligned_alloc(16, n, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT); }

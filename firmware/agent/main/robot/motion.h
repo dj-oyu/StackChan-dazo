@@ -29,6 +29,7 @@ struct Motion {
     MotionMood mood;
     MotionStatus status;      // 声の会話の段。STATUS_NONE のあいだは待機の動き
     float t;                  // clip を始めてからの秒数
+    bool sg90 = false;
     bool neck_on, face_on;    // clip で首・顔を動かしてよいか（仕様の持ち主）
     MotionAxis yaw = {}, pitch = {kPitchMin, kPitchMin, kPitchMin, 0, 0, 0};
     FaceEmotion emotion;
