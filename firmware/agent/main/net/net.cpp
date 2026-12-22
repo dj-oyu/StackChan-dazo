@@ -40,14 +40,14 @@ extern "C" void __wrap_mbedtls_ssl_conf_ca_cb(mbedtls_ssl_config *conf, mbedtls_
     else __real_mbedtls_ssl_conf_ca_cb(conf, ca_without_leak, (void *)find);
 }
 
-// よそのコード（microlink・zclaw）が立てるタスクのスタックを PSRAM に置く。内蔵 RAM は読み上げの合成の作業領域に回す。
+// よそのコード（microlink・zclaw・ESP-Mosaico のモジュールの管理）が立てるタスクのスタックを PSRAM に置く。内蔵 RAM は読み上げの合成の作業領域に回す。
 // flash に書かないタスクだけ（書いている間はキャッシュが止まり、PSRAM のスタックを読めない）。
-// どれも起動時に 1 回だけ立て、作り直さない（vTaskDelete で終わるので、作り直すとスタックが漏れる）
+// どれも 1 回だけ立て、作り直さない（vTaskDelete で終わるので、作り直すとスタックが漏れる）
 extern "C" BaseType_t __real_xTaskCreatePinnedToCore(TaskFunction_t fn, const char *name, uint32_t stack, void *arg,
                                                      UBaseType_t prio, TaskHandle_t *h, BaseType_t core);
 extern "C" BaseType_t __wrap_xTaskCreatePinnedToCore(TaskFunction_t fn, const char *name, uint32_t stack, void *arg,
                                                      UBaseType_t prio, TaskHandle_t *h, BaseType_t core) {
-    static const char *const ext[] = {"ml_derp_tx", "ml_coord", "ml_net_io", "tg_send"};   // ml_wg_mgr は相手を NVS に書くので内蔵のまま
+    static const char *const ext[] = {"ml_derp_tx", "ml_coord", "ml_net_io", "tg_send", "module_event", "module_scan"};   // ml_wg_mgr は相手を NVS に書くので内蔵のまま
     for (const char *e : ext)
         if (name && strcmp(name, e) == 0) return xTaskCreatePinnedToCoreWithCaps(fn, name, stack, arg, prio, h, core, MALLOC_CAP_SPIRAM);
     return __real_xTaskCreatePinnedToCore(fn, name, stack, arg, prio, h, core);
@@ -117,6 +117,7 @@ bool net_save_config(const char *key, const char *value) {
     known = known || (strcmp(key, "oai_key") == 0 && strlen(value) < 256);   // OpenAI の鍵（Realtime。voice/realtime.cpp が読む）。本体では打たない
     known = known || (strcmp(key, "stt_key") == 0 && strlen(value) < 128) || (strcmp(key, "stt_url") == 0 && strlen(value) < 160);   // クラウドの文字起こし（voice/cloud_stt.cpp）
     known = known || (strcmp(key, "music_key") == 0 && strlen(value) < 128) || (strcmp(key, "music_url") == 0 && strlen(value) < 160);   // 曲を作る Space（net/music.cpp）
+    known = known || (strcmp(key, "muse_sdk") == 0 && strlen(value) < 97);   // Muse の SDK トークン（muse_pair.cpp）
     for (const char *p = value; *p; p++) known = known && (unsigned char)*p >= ' ' && *p != 0x7f;   // 見えない字（貼り付けの失敗など）は書かない
     nvs_handle_t h;
     if (!known || nvs_open("sc", NVS_READWRITE, &h) != ESP_OK) return false;

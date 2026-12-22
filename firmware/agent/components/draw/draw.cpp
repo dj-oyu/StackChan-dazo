@@ -512,3 +512,5 @@ bool draw_command(const char *line) {
     ESP_LOGI(TAG, "draw: %d %s", (int)r, why);
     return true;
 }
+
+size_t draw_frame(uint8_t type, const void *data, size_t n, uint8_t *out, size_t cap) { return frame_other(type, data, n, out, cap); }

@@ -14,16 +14,18 @@
   uv run svg_bridge.py COM9 --to COM5 --line "ask 短い曲を作って"   # つながったら、本体の口に 1 行送る
   uv run svg_bridge.py COM9 --shot x.png --seconds 8   # 窓を出さず、8 秒後の絵を保存して終わる
 
+本体の設定画面の「カメラ」を押すと、本体が H.264 を 0x43 のパケットで出す。--to があれば Guition へ流す（Streamer。docs/video-stream.md）。
+
 描くのは agent/svg の renderer（Guition と同じコード）を zig でビルドしたもの。送られてくるバイナリーの形は components/draw/include/draw.h。
 """
-import argparse, base64, ctypes, io, json, pathlib, re, struct, subprocess, sys, threading, time, zlib
+import argparse, base64, ctypes, io, json, pathlib, random, re, struct, subprocess, sys, threading, time, zlib
 import numpy as np
 import serial
 from PIL import Image
 
 HERE = pathlib.Path(__file__).resolve().parent
 W, H = 800, 480
-SCENE, XFORM, COMMIT, COMMAND, MUSIC = 1, 2, 4, 0x40, 0x41
+SCENE, XFORM, COMMIT, COMMAND, MUSIC, STREAM = 1, 2, 4, 0x40, 0x41, 0x43
 MAGIC = struct.pack("<I", 0x53564732)
 SHIM = """
 #include "renderer.h"
@@ -113,6 +115,7 @@ class Bridge:
         self.look, self.photo, self.parts, self.sheeting = args.look, "", {}, False
         self.good = self.bad = self.moves = 0
         self.song = None   # 鳴らしている曲の番号と様子
+        self.stream = Streamer(self)
         self.t0 = time.time()
         threading.Thread(target=self.from_chan, daemon=True).start()
         if self.gui:
@@ -205,6 +208,8 @@ class Bridge:
                 self.say("Guition:", m[1])
                 with self.sending:
                     self.chan.write(f"{m[1]}\n".encode())
+            elif m := re.search(r"svgstream (\d+) (\d+) (\d+) (\d+)$", line):   # 映像がどこまで届き、何枚出たか
+                self.stream.report(*map(int, m.groups()))
             elif m := re.search(r"svgmusic \d+ \d+ \d+ \d+$", line):   # 曲がどこまで届き、どこまで鳴ったか
                 with self.sending:
                     self.chan.write(f"{m[0]}\n".encode())
@@ -225,6 +230,9 @@ class Bridge:
                 yield ln.decode("utf-8", "replace").strip()
 
     def command(self, text, frame):   # {"hit":…} と {"shot":…}
+        if text == '{"stream":0}':   # 本体のボタンで止めた
+            self.stream.stop()
+            return
         if self.gui:
             if '"shot":0' in text:
                 self.parts = {}
@@ -261,6 +269,9 @@ class Bridge:
         if pkt and pkt[5] == COMMAND:
             self.command(pkt[16:].decode(), frame)
             return
+        if pkt and pkt[5] == STREAM:
+            self.stream.take(pkt[16:])
+            return
         if pkt and pkt[5] == MUSIC:   # 曲は、窓では鳴らさない
             self.relay(frame)
             return
@@ -296,6 +307,127 @@ class Bridge:
             px = np.ctypeslib.as_array(self.lib.draw(), (H, W)).copy().astype(np.uint32)
         r, g, b = px >> 11, px >> 5 & 63, px & 31
         return Image.fromarray(np.dstack([r * 255 // 31, g * 255 // 63, b * 255 // 31]).astype(np.uint8))
+
+
+def frame_of(kind, payload):   # パケットを COBS にして、前後を 0 で区切る（drawing.cpp の frame_other と同じ）
+    head = struct.pack("<IBBHI", 0x53564732, 7, kind, 0, len(payload))
+    raw = head + struct.pack("<I", zlib.crc32(head + bytes(4) + payload)) + payload
+    out = bytearray(1)
+    for block in raw.split(b"\0"):
+        while len(block) >= 254:
+            out += b"\xff" + block[:254]
+            block = block[254:]
+        out += bytes([len(block) + 1]) + block
+    return bytes(out) + b"\0"
+
+
+class Streamer:
+    """本体の映像（0x43 のかけら）をフレームに戻し、Guition へ送り直す。Guition が追いつかなければ、フレームごと捨てて次のキーフレームから。
+    Guition に届くバイト列は、いつもフレームの切れ目がそろっている（docs/video-stream.md）。"""
+    AHEAD, PART, STUCK, LAG = 12 << 10, 1024, 0.6, 24 << 10   # 先送り / かけら / 進まなければ送り直す秒 / これより溜まれば捨てる
+    RATE = 100 << 10   # 送る速さ（バイト/秒）。速すぎると Guition の受け口があふれて、かけらが欠ける
+
+    def __init__(self, br):
+        self.br, self.lock = br, threading.Condition()
+        self.src = self.src_at = None   # 本体のストリームの番号と、次に来るはずの位置
+        self.buf, self.need_key = b"", True
+        self.out = bytearray()   # Guition へ送るバイト列（まだ受け取られていない分から）
+        self.id = self.base = self.sent = self.have = 0   # Guition へのストリームの番号、out の頭の位置、送った所、受け取られた所
+        self.moved, self.ended, self.frames, self.dropped = 0.0, None, 0, 0
+        threading.Thread(target=self.pump, daemon=True).start()
+
+    def take(self, payload):   # 本体から 1 かけら
+        if len(payload) < 8 or not self.br.gui:
+            return
+        src, at = struct.unpack_from("<II", payload)
+        with self.lock:
+            if src == self.ended:   # Guition が触られて終わったストリーム。ボタンが押し直されるまで流さない
+                return
+            if src != self.src:
+                self.begin(src)
+            if at != self.src_at:   # 欠けた。次のフレームの頭を探し、キーフレームから
+                self.buf, self.need_key = b"", True
+            self.src_at = at + len(payload) - 8
+            self.buf += payload[8:]
+            self.split()
+
+    def begin(self, src):
+        self.src, self.src_at, self.buf, self.need_key = src, None, b"", True
+        self.id = random.randrange(1, 0xFFFFFFFF)
+        self.out, self.base, self.sent, self.have, self.moved, self.frames, self.dropped = bytearray(), 0, 0, 0, time.time(), 0, 0
+        self.br.say(f"映像を流し始めた（Guition への番号 {self.id}）")
+
+    def split(self):   # buf からフレームを取り出す
+        while True:
+            if len(self.buf) >= 1 and self.buf[0] != 0x56 or len(self.buf) >= 12 and self.buf[8:12] not in (b"\0\0\0\1",) and self.buf[8:11] != b"\0\0\1":
+                i = self.buf.find(b"V", 1)   # 頭が合わない。次の候補まで捨てる
+                self.buf, self.need_key = (self.buf[i:] if i > 0 else b""), True
+                continue
+            if len(self.buf) < 8:
+                return
+            n = struct.unpack_from("<I", self.buf, 4)[0]
+            if len(self.buf) < 8 + n:
+                return
+            f, self.buf = self.buf[:8 + n], self.buf[8 + n:]
+            key = f[1] & 1
+            if not key and (self.need_key or len(self.out) - (self.sent - self.base) > self.LAG):
+                self.need_key = True   # 追いつかない間は、キーフレームまで捨てる
+                self.dropped += 1
+                continue
+            if key and len(self.out) - (self.sent - self.base) > self.LAG:   # 溜まりすぎ。まだ送っていない分を捨てて、このキーフレームから
+                cut = self.sent - self.base
+                self.dropped += 1
+                del self.out[cut:]
+            self.need_key = False
+            self.out += f
+            self.frames += 1
+            self.lock.notify()
+
+    def report(self, sid, have, state, shown):   # Guition の svgstream
+        with self.lock:
+            if sid != self.id:
+                return
+            now = time.time()
+            if have > self.have:
+                del self.out[:have - self.base]
+                self.base = self.have = have
+                self.moved = now
+            elif have == self.have and self.sent > have and now - self.moved > 0.02:   # 同じ所を 2 度。その先のかけらが欠けたので、すぐ送り直す
+                self.sent, self.moved = have, now
+                self.lock.notify()
+            if state == 2 and self.src is not None:   # 触られて終わった。本体のボタンを止まった表示に戻す
+                self.br.say(f"Guition が流すのをやめた（{shown} 枚出した、{self.frames} 枚送った、{self.dropped} 枚捨てた）")
+                self.ended, self.src = self.src, None
+                self.out.clear()
+                with self.br.sending:
+                    self.br.chan.write(b"streamEnd\n")
+
+    def stop(self):   # 本体で止めた
+        with self.lock:
+            if self.src is None:
+                return
+            self.br.say(f"映像を止めた（{self.frames} 枚送った、{self.dropped} 枚捨てた）")
+            self.src, self.ended = None, None
+            self.out.clear()
+        self.br.relay(frame_of(COMMAND, b'{"stream":0}')[1:-1])
+
+    def pump(self):   # Guition へ、RATE の速さで 1 かけらずつ。受け取られていない分は AHEAD まで。進まなければ、受け取られた所から送り直す
+        while True:
+            with self.lock:
+                if self.src is None or not self.out or not (self.sent - self.have < self.AHEAD and self.sent - self.base < len(self.out)):
+                    self.lock.wait(0.05)
+                if self.src is None or not self.out:
+                    continue
+                if self.sent > self.have and time.time() - self.moved > self.STUCK:
+                    self.sent, self.moved = self.have, time.time()
+                if not (self.sent - self.have < self.AHEAD and self.sent - self.base < len(self.out)):
+                    continue
+                at = self.sent - self.base
+                chunk = bytes(self.out[at:at + self.PART])
+                f = frame_of(STREAM, struct.pack("<II", self.id, self.sent) + chunk)
+                self.sent += len(chunk)
+            self.br.relay(f[1:-1])
+            time.sleep(len(chunk) / self.RATE)
 
 
 def main():

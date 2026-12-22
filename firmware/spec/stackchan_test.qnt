@@ -799,6 +799,24 @@ module stackchan_test {
       .expect(w.n.stallAlerts == 0 and w.mode == Sentry and w.sawMotion)
       .then(wifiUp).then(internetUp).then(still).expect(w.n.stallAlerts == 1)
 
+  // ---------- カメラの映像を隣の画面に流す（docs/video-stream.md） ----------
+  // 設定画面のボタンで流し始め、もう一度押すと止める。打っている間は押せない
+  run streamToggleTest =
+    homeOnline.expect(not(w.stream) and not(canStreamToggle(w)) and not(canStreamEnd(w)))
+      .then(settingsOpen).then(streamToggle).expect(w.stream and w.screen == Settings)
+      .then(settingsClose).expect(w.stream and w.screen == Avatar)
+      .then(settingsOpen).then(streamToggle).expect(not(w.stream))
+      .then(kbdSetting(0)).expect(not(canStreamToggle(w)))
+
+  // 隣の画面が触られると、流すのは終わる（ボタンは止まった表示に戻る）。どの画面にいても受ける
+  run streamEndTest =
+    homeOnline.then(settingsOpen).then(streamToggle).then(settingsClose).then(wake)
+      .expect(canStreamEnd(w)).then(streamEnd).expect(not(w.stream) and not(canStreamEnd(w)))
+
+  // 再起動すると止まる（保存しない）
+  run streamRebootTest =
+    homeOnline.then(settingsOpen).then(streamToggle).then(settingsReboot).expect(not(w.stream))
+
   // ---------- 服装 ----------
   // 設定画面で替える。はじめは普段の姿で、押すたびに次の服になり、最後の次は普段に戻る
   run outfitSettingsTest =

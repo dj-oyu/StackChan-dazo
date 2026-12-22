@@ -5,8 +5,8 @@ set(srcs "main.cpp" "mode.cpp" "voice/voice.cpp" "robot/robot.cpp" "robot/motion
 set(device_srcs "voice/tts.cpp" "voice/stt.cpp" "voice/cloud_stt.cpp" "voice/listen.cpp" "net/net.cpp" "net/web.cpp" "net/tg.cpp" "net/tailnet.cpp" "net/music.cpp" "brain/brain.cpp" "dict.cpp")
 if(CONFIG_SC_BOARD_QEMU)
     list(APPEND srcs "devices/qemu.cpp")
-elseif(CONFIG_SC_BOARD_MOSAICO)   # 読み上げと文字起こしはある。ウェイクワード・Realtime・カメラはない
-    list(APPEND srcs "devices/mosaico.cpp" "devices/mosaico_usb.c" ${device_srcs})
+elseif(CONFIG_SC_BOARD_MOSAICO)   # 読み上げと文字起こしはある。ウェイクワード・Realtime はない。映像を隣の画面に流す（vstream）
+    list(APPEND srcs "devices/mosaico.cpp" "devices/mosaico_usb.c" "devices/mosaico_camera.cpp" "apps/photo.cpp" "devices/vstream.cpp" "muse_pair.cpp" "muse_vm.cpp" ${device_srcs})
 else()
     list(APPEND srcs "devices/cores3.cpp" ${device_srcs} "voice/realtime.cpp" "voice/rt.cpp" "devices/mic.cpp" "devices/pcm.cpp" "devices/arena.cpp" "devices/charlcd.cpp" "devices/marquee.cpp")
 endif()
@@ -15,13 +15,14 @@ idf_component_register(
     INCLUDE_DIRS "."
     REQUIRES sc_core sc_console face3d lipsync mu esp_partition esp_driver_uart esp_driver_usb_serial_jtag esp_driver_i2c esp_driver_i2s esp_driver_spi
              esp_lcd esp_timer nvs_flash esp_wifi esp_netif esp_event esp_http_server esp_http_client
-             esp-tls mbedtls zclaw draw skk_core tts_dict esp_partition jscan)
+             esp-tls mbedtls zclaw draw skk_core tts_dict esp_partition jscan muse_link muse_vm)
 # 板ごとの部品（BSP など）は idf_component.yml の rules で選び、そこから REQUIRES に入る
 if(NOT CONFIG_SC_BOARD_QEMU)
     target_link_options(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=mbedtls_ssl_conf_ca_cb" "-Wl,--wrap=xTaskCreatePinnedToCore")   # net/net.cpp
 endif()
 if(CONFIG_SC_BOARD_MOSAICO)
     target_link_options(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_panic_handler")   # devices/mosaico.cpp（落ちた場所を残す）
+    target_link_options(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=jpeg_calloc_inner" "-Wl,--wrap=jpeg_calloc_align_inner")   # devices/mosaico_camera.cpp
 endif()
 if(NOT CONFIG_SC_BOARD_QEMU AND NOT CONFIG_SC_BOARD_MOSAICO)
     foreach(f malloc calloc free heap_caps_malloc heap_caps_calloc heap_caps_aligned_alloc heap_caps_aligned_calloc heap_caps_calloc_prefer heap_caps_free)

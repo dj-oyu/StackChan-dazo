@@ -295,14 +295,47 @@ void chat_begin(Chat *c, const char *user, bool fresh) {
     jw_obj_end(&c->w);
 }
 
-const char *chat_request(Chat *c) {
-    jw t = c->w;   // 尻は写しの jw で書く。次に書き足すと上書きされる
+static void content(jw *w, const char *text, const char *jpeg, size_t n) {
+    if (jpeg) {
+        jw_arr(w);
+        jw_obj(w); jw_key(w, "type"); jw_str(w, "text"); jw_key(w, "text");
+    }
+    jw_str(w, text);
+    if (jpeg) {
+        jw_obj_end(w);
+        jw_obj(w); jw_key(w, "type"); jw_str(w, "image");
+        jw_key(w, "source"); jw_obj(w);
+        jw_key(w, "type"); jw_str(w, "base64");
+        jw_key(w, "media_type"); jw_str(w, "image/jpeg");
+        jw_key(w, "data"); jw_strn(w, jpeg, n);
+        jw_obj_end(w);
+        jw_obj_end(w);
+        jw_arr_end(w);
+    }
+}
+
+static const char *close_request(Chat *c, jw t) {
     while (t.depth > 0 && !t.err) {
         if ((t.obj >> (t.depth - 1)) & 1) { jw_obj_end(&t); continue; }
         jw_arr_end(&t);   // messages を閉じた
         if (t.depth == 1 && c->container[0]) { jw_key(&t, "container"); jw_str(&t, c->container); }
     }
     return jw_end(&t) < 0 ? NULL : t.buf;
+}
+
+const char *chat_request(Chat *c) { return close_request(c, c->w); }
+
+// 最後の利用者の文だけ別の置き場に書き直す。履歴や道具の続きには写真を残さない。
+const char *chat_photo_request(Chat *c, const char *user, const char *jpeg, char *buf, size_t cap) {
+    jw t = c->turn;
+    if (!buf || !jpeg || !*jpeg || t.err || (size_t)t.len >= cap || c->w.err) return NULL;
+    memcpy(buf, t.buf, t.len);
+    t.buf = buf;
+    t.cap = cap;
+    open_message(&t, "user");
+    content(&t, user, jpeg, strlen(jpeg));
+    jw_obj_end(&t);
+    return close_request(c, t);
 }
 
 // content からツールの呼び出しを読む。数が合わないか、id がおかしければ false
@@ -452,22 +485,7 @@ void chat_result_jpeg(Chat *c, int i, sc_tool_outcome_t outcome, const char *tex
     else if (nth_call(c, i, f)) jw_raw(w, f[B_ID].p, f[B_ID].n);   // 本文の文字列を、そのまま写す
     else w->err = true;   // そんな呼び出しはない（呼ぶ側の誤り）。送らせない
     jw_key(w, "content");
-    if (jpeg) {
-        jw_arr(w);
-        jw_obj(w); jw_key(w, "type"); jw_str(w, "text"); jw_key(w, "text");
-    }
-    jw_str(w, text);
-    if (jpeg) {
-        jw_obj_end(w);
-        jw_obj(w); jw_key(w, "type"); jw_str(w, "image");
-        jw_key(w, "source"); jw_obj(w);
-        jw_key(w, "type"); jw_str(w, "base64");
-        jw_key(w, "media_type"); jw_str(w, "image/jpeg");
-        jw_key(w, "data"); jw_strn(w, jpeg, n);
-        jw_obj_end(w);
-        jw_obj_end(w);
-        jw_arr_end(w);
-    }
+    content(w, text, jpeg, n);
     if (outcome != SC_TOK) { jw_key(w, "is_error"); jw_bool(w, true); }
     jw_obj_end(w);
     if (i == c->calls - 1) {

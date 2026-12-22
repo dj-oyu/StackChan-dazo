@@ -45,6 +45,12 @@
         "branch": "255263d2d719eff9cc195618ed300d7d562669fd"
     },
     {
+        "url": "https://github.com/meta/muse-gadget-sdk.git",
+        "path": "agent/muse-gadget-sdk",
+        "branch": "4d8eda8a581fc820906855c0a7c5cedd68316893",
+        "patch": "patches/muse-gadget-sdk.patch"
+    },
+    {
         "url": "https://github.com/DaveGamble/cJSON.git",
         "path": "test/cjson",
         "branch": "v1.7.19"

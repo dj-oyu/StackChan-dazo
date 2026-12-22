@@ -87,6 +87,8 @@ Claude が書いた SVG を、本体で中間の形（IR）に変えて、隣の
 
 **ESP-Mosaico に SG90 を 2 個つなぐ場合**は、USB のコンソールに `sg90 on` と `reboot` を送る（ファームは同じ。選んだほうは本体が覚え、書き換えても残る。初めは `sg90 off`）。H1 の 4 番（GPIO47）がパン、2 番（GPIO46）がチルト、20 番が共通 GND。画面への線と同じ 2 本を使うので、`sg90 on` の間は線を止める（画面は PC の中継でつなぐ）。サーボは別電源から給電し、書き込みと切り替えの間は電源を切っておく。線に戻すときは、サーボを外してから `sg90 off` と `reboot` を送る。
 
+**ESP-Mosaico で静止画を撮る**　左スロットにカメラを装着し、見張りを終了して USB で PC に接続します。PC で `python firmware/agent/mosaico_usb_send.py snapshot photo.jpg` を実行すると、中央を 4:3 に切り出した 320×240 の JPEG を 1 枚保存します。既存ファイルには上書きしません。受信時に長さ、順序、CRC32 を検査します。カメラは撮影中と見張り中だけ開きます。右側の SG90 と併用する場合は `-SG90` を指定してビルドします。
+
 **Guition と直につなぐ**（2 Mbps、3.3 V、3 本）。送信と受信は互いちがいにつなぐ。5 V はつながず、電源は別々に取る。
 
 | つなぐもの | StackChan の PORT.C | ESP-Mosaico の右ヘッダー H1 | Guition の JP1 |
@@ -189,7 +191,7 @@ pwsh -File firmware/agent/flash_mosaico.ps1
 - 板は Kconfig の `SC_BOARD_MOSAICO` で、ESP32-S31 なら自動で選ばれます（`sdkconfig.defaults.mosaico`）
 - 顔は液晶の大きさ（480×480、1.6 倍）で描き、手も出します。手のしぐさは動きごとに決めます（`robot/motion.cpp` の `kClips`。考える → あご、喜ぶ → 頬、怒る → 構えて突く など）。CoreS3 の 240 行では手が切れるので、出しません
 - 2D の画面（設定・キーボード・ログ・吹き出し）は 320×240 の座標のまま、1.5 倍に広げて描きます（`apps/text.h` の `band_at`）。上下に 60 行ずつ余ります。タッチは 320×240 の座標に直してから渡します
-- まだないもの: Realtime の会話とウェイクワード、カメラ。読み上げ・文字起こし（VChat）と、マイク・スピーカー（ES8311）はある
+- まだないもの: Realtime の会話とウェイクワード。読み上げ・文字起こし（VChat）と、マイク・スピーカー（ES8311）はある
 - 設定は `provision.ps1` で入れられるはずです（ポートは CDC の COM。まだ試していない）。CDC は esptool の DTR/RTS の並びでダウンロードモードに入るので、ほかの道具でポートを開くときは DTR/RTS を交互に切り替えないでください
 
 ## かな漢字変換（SKK）
@@ -251,6 +253,42 @@ pwsh -File firmware/agent/dict.ps1 -Jisyo SKK-JISYO.ML -Port COM9
 - **鍵の形をした並びは、ためる前に `***` にする。** `sk-` か `tskey-` で始まるものと、英字と数字が混ざった 20 字以上の並び。長い ID なども一緒に隠れることがある。**どの形でもない短いパスワードは見分けられない**ので、ログには鍵やパスワードの値を書かない。伏せるのは画面だけで、シリアルのログは変えない
 - 行数と 1 行の長さには上限がある（`main/apps/log.h`）。PSRAM に置くので、再起動すると消える（異常終了する直前の行も残らない）
 - 時刻は、起動してからの時間。日時ではない
+
+#### Muse アプリとつなぐ（デバイストークンを受け取る）
+
+`muse pair` で、液晶・タッチ・USB のコンソール・BLE だけの起動に切り替わり、Muse アプリから BLE でデバイストークンを受け取ります。BLE は普段の起動では動きません（内蔵 RAM がほぼ空のため）。受け取ったあとは、普段の起動が自分で Muse の VM につなぎ、命令を待ちます（下の「Muse から使う」）。
+
+1. `python firmware/fetch_repos.py agent/muse-gadget-sdk` で SDK を取ってきて、ビルドして書き込む
+2. `provision.ps1` で、Wi-Fi と「Muse の SDK トークン」（[gadgets.muse.ai/settings/sdk-tokens](https://gadgets.muse.ai/settings/sdk-tokens) で作る）を入れる
+3. USB のコンソールに `muse pair` と打つ。再起動して、画面に `MuseGadget-StackChan-XXXXXX` と出る
+4. Muse アプリの Settings → Devices → Developer mode で Allow community devices を入れ、Devices でその名前を選ぶ
+5. 本体に「Muse アプリとつなぎますか？」と出たら「つなぐ」を押す
+6. アプリが Wi-Fi を選ぶ画面を出したら、1 つだけ出る名前（本体に設定済みの Wi-Fi）を選ぶ。パスワードは要らない。本体はここではつながないので、アプリの「つながった」は、Wi-Fi を確かめた結果ではない
+7. 「つながりました」と出たら、自分で普段の起動に戻る
+
+「やめる」、電源の入れ直し、コンソールの `reboot`、だれもつながない 10 分のどれでも、普段の起動に戻ります。この間もコンソールの `cfg`・`flash`・`crc` は使えます。
+
+| NVS | 中身 |
+|---|---|
+| `sc` / `muse_sdk` | SDK トークン（`provision.ps1`） |
+| `muse` / `set` | 受け取った組を 1 つの blob で: node_id、アクセストークン、リフレッシュトークン、ユーザー名、API の URL、Noise のホスト、VM（`main/muse_pair.cpp` の `muse_set_save`） |
+
+つなぎ直すと、組は丸ごと入れ替わります。保存に失敗したら、前の組が残ります。NVS は暗号化していません。ペアリングの手順と暗号は Muse Gadget SDK の `mg_link_setup` で、`components/muse_link` がそれを NimBLE につなぎます。
+
+#### Muse から使う
+
+組があれば、Wi-Fi につながったあとに自分で Muse の VM を探してつなぎ、切れたらつなぎ直します（`main/muse_vm.cpp`）。組がなければ、タスクもメモリも使いません。
+
+| 命令 | すること |
+|---|---|
+| `device.guide` | この機械の説明を返す |
+| `stackchan.status` | モード・通信・内蔵 RAM の空き（`/state` と同じ）を返す。何も変えない |
+
+命令は `main/muse_vm.cpp` の `kCmds` に足します。すぐに終わるものだけにします（返事を待つ間、ほかの通信も待つため）。
+
+- API（VM を探す・鍵を新しくする・眠った VM を起こす）は `esp_http_client`、トンネルの外側は `esp-tls`、暗号は ESP-IDF の Mbed TLS（PSA）。Noise XX と WebSocket は Muse Gadget SDK のもので、Mbed TLS 4 で組めるように `patches/muse-gadget-sdk.patch` を当てる
+- 鍵が断られたら、1 度だけ新しくして NVS の組を入れ替える。それも断られたとき（401）と、Muse の側でペアリングを解いたときは、次の起動まで何もしない。`muse pair` でつなぎ直す
+- 家の中のネットワークへの中継（SDK の tunnel）は使わない
 
 ## 本体で設定を入れる
 
@@ -381,3 +419,12 @@ CoreS3 と ESP-Mosaico は、初回のビルド設定時または `voice_data.ps
 
 重みはファームに組み込むため、tts_model 区画への書き込みは不要。辞書などのデータは引き続き必要。
 ファームを再配布する場合は [モデルの利用条件](https://huggingface.co/dj-oyu/sanoTTS-jp-HN112/blob/main/LICENSE-MODEL.md) に従う。
+
+### ESP-Mosaico で頼みごとに写真を添える
+
+「頼みごと」の上端で「＋ 写真を撮る」をタップすると、１枚だけ撮影して表示します。
+「破棄」で消すか「添付」で入力へ戻ります。添付中の帯をタップすれば同じ写真を確認・破棄できます。
+文を入力し、変換を終えてから「確定」で文と写真を Claude に送ります。写真だけでは送れません。
+送信前に ▽ で閉じるか、入力がタイムアウトすると写真は破棄されます。
+端末の履歴には本文だけを残します。同じ送信の通信リトライには写真も含みます。
+撮影ツールはエージェントに公開していません。既存の USB snapshot と見張り機能は独立しています。

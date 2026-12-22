@@ -36,6 +36,7 @@ bool arena_free();
 void devices_camera(bool on);
 // カメラがついているときだけ撮れる
 static constexpr size_t kJpegMax = 64 * 1024;
+char *mosaico_photo(uint16_t **preview);   // JPEG の base64 と RGB565 は呼び出し側が free
 size_t devices_camera_jpeg(uint8_t *out);   // out（kJpegMax バイト）に 1 枚入れて、長さを返す。撮れなければ 0
 // 映像の比べ用に、輝度を 40×30 に縮めて out（1200 バイト）に入れる
 static constexpr int kGrayW = 40, kGrayH = 30;
