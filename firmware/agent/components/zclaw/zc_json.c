@@ -258,13 +258,6 @@ static void write_head(Chat *c) {
         jw_key(w, "input_schema"); jw_raw(w, MUSIC_SCHEMA, sizeof MUSIC_SCHEMA - 1);
         jw_obj_end(w);
     }
-    c->producer_head = c->producer;
-    if (c->producer) {
-        static const char schema[] = "{\"type\":\"object\",\"properties\":{\"mood\":{\"type\":\"string\",\"enum\":[\"funk\",\"chill\",\"pop\",\"dream\",\"stop\"]},\"energy\":{\"type\":\"integer\",\"enum\":[1,2,3]},\"text\":{\"type\":\"string\",\"maxLength\":12}},\"additionalProperties\":false}";
-        jw_obj(w); jw_key(w,"name"); jw_str(w,"produce");
-        jw_key(w,"description"); jw_str(w,"Guitionの演出変更依頼に使う。既存ループの雰囲気、音の層数、画面の短い見出し。変更項目だけ指定。stopで停止。");
-        jw_key(w,"input_schema"); jw_raw(w,schema,sizeof schema-1); jw_obj_end(w);
-    }
     server_tool(w, "web_search_20260318", "web_search", 3, 0);
     server_tool(w, "web_fetch_20260318", "web_fetch", 2, 16000);
     jw_arr_end(w);
@@ -293,7 +286,7 @@ void chat_begin(Chat *c, const char *user, bool fresh) {
     // 画面か、曲の道具が増えたら、頭を書き直す。外れただけなら忘れない（道具の結果で分かる）
     if (c->next_screen[0] && (memcmp(c->screen, c->next_screen, 2 * sizeof c->screen[0]) != 0 || c->next_screen[2] > c->screen[2])) fresh = true;
     // Web の結果で履歴は大きくなる。足せなくなってから詰まらないように、半分を超えたら忘れる
-    if (fresh || c->producer != c->producer_head || !c->started || (c->w.len - c->head.len) * 2 > c->w.cap - c->head.len) write_head(c);
+    if (fresh || !c->started || (c->w.len - c->head.len) * 2 > c->w.cap - c->head.len) write_head(c);
     c->turn = c->w;
     c->calls = 0;
     c->container[0] = '\0';
@@ -364,7 +357,6 @@ static bool read_calls(Chat *c, js_val content) {
         if (n <= 0 || n >= (int32_t)sizeof k->id) return false;
         k->tool = js_str_eq(f[B_NAME], MOTION) ? CHAT_MOTION : js_str_eq(f[B_NAME], OUTFIT) ? CHAT_OUTFIT
                 : js_str_eq(f[B_NAME], DRAW) || js_str_eq(f[B_NAME], SLIDES) || js_str_eq(f[B_NAME], DOC) ? CHAT_DRAW
-                : c->producer && js_str_eq(f[B_NAME], "produce") ? CHAT_PRODUCE
                 : js_str_eq(f[B_NAME], MUSIC) ? CHAT_MUSIC : CHAT_UNKNOWN;
         k->value = -1;   // 絵と曲の引数は、使う側が chat_call で引く
         const char *(*name)(int) = k->tool == CHAT_OUTFIT ? outfit_name : c->motion_name;
