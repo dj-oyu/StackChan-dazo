@@ -3,6 +3,7 @@
 #include "draw.h"
 #include "song.h"
 #include "source.h"
+#include "speech.h"
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -74,6 +75,53 @@ static void songs() {
     auto forgot = [](const char *json) { return song_lyrics_forgotten(js_parse(json, strlen(json))); };
     CHECK(forgot(R"({"caption":"Bright J-pop, female vocals"})") && forgot(R"({"caption":"calm piano","lyrics":" \n"})"));
     CHECK(!forgot(R"({"caption":"calm piano, Instrumental"})") && !forgot(R"({"caption":"J-pop","lyrics":"[Verse 1]\nおはよう"})"));
+}
+
+// 文を話させる順番（speech.h）。相手の代わりに、行を返したり落としたりする
+static void speeches() {
+    constexpr int64_t ms = 1000;
+    Speech s = {};
+    speech_heard(s, 0, 2, 0);   // 何も頼んでいない
+    CHECK(s.state == SPEECH_NONE && speech_step(s, 0) == SPEECH_SEND_NONE);
+    speech_start(s, 7, 0);
+    CHECK(speech_step(s, 0) == SPEECH_SEND_TEXT && speech_step(s, 10 * ms) == SPEECH_SEND_NONE);
+    speech_heard(s, 5, 2, 20 * ms);   // 前の文の答え
+    CHECK(s.state == SPEECH_ASKED && speech_step(s, 310 * ms) == SPEECH_SEND_TEXT);   // 答えがないので、同じ番号でもう一度
+    speech_heard(s, 7, 1, 320 * ms);
+    CHECK(s.state == SPEECH_SOUNDING && speech_step(s, 700 * ms) == SPEECH_SEND_NONE);
+    speech_heard(s, 7, 1, 3000 * ms);
+    speech_step(s, 6000 * ms);
+    CHECK(s.state == SPEECH_SOUNDING && s.taken == 320 * ms);   // 1 秒ごとの答えが 2 つ欠けても、待つ
+    speech_heard(s, 7, 2, 6100 * ms);
+    CHECK(s.state == SPEECH_SAID);
+    speech_start(s, 8, 0), speech_step(s, 0), speech_heard(s, 8, 1, 0), speech_step(s, 5000 * ms);
+    CHECK(s.state == SPEECH_LOST);   // 途中で線が抜けた
+    speech_start(s, 9, 0), speech_heard(s, 9, 2, 0);
+    CHECK(s.state == SPEECH_SAID);   // 短くて、答える前に話し終えた
+    // 受け取らない相手には、話さないように言ってから、あきらめる（本体の声で話すので、あとから重ならないように）
+    speech_start(s, 10, 0);
+    int texts = 0;
+    int64_t t = 0;
+    for (; s.state == SPEECH_ASKED; t += 10 * ms) {
+        const SpeechSend what = speech_step(s, t);
+        texts += what == SPEECH_SEND_TEXT;
+        CHECK((s.state == SPEECH_REFUSED) == (what == SPEECH_SEND_STOP));
+    }
+    CHECK(s.state == SPEECH_REFUSED && texts == 5);
+    speech_heard(s, 10, 1, t);   // 遅れて話し始めた
+    CHECK(s.state == SPEECH_REFUSED && speech_step(s, t) == SPEECH_SEND_STOP && speech_step(s, t) == SPEECH_SEND_NONE);
+    // やめさせる。届いていなければ、もう一度
+    speech_start(s, 11, 0), speech_step(s, 0), speech_heard(s, 11, 1, 0), speech_stop(s);
+    CHECK(s.state == SPEECH_NONE && speech_step(s, 0) == SPEECH_SEND_STOP && speech_step(s, 0) == SPEECH_SEND_NONE);
+    speech_heard(s, 11, 1, 0);
+    CHECK(speech_step(s, 0) == SPEECH_SEND_STOP);
+    speech_heard(s, 11, 2, 0);
+    CHECK(speech_step(s, 0) == SPEECH_SEND_NONE);
+    speech_stop(s);
+    CHECK(speech_step(s, 0) == SPEECH_SEND_NONE);   // 話していなければ、何も送らない
+    uint8_t out[16];
+    CHECK(speech_part(0x04030201, "abc", 3, out, sizeof out) == 11 && !memcmp(out, "\1\2\3\4\1\0\x64\0abc", 11));
+    CHECK(speech_part(0, nullptr, 0, out, sizeof out) == kSpeechHead && !out[0] && !speech_part(1, "123456789", 9, out, sizeof out));
 }
 
 static bool read(const std::string &json) {
@@ -360,6 +408,7 @@ int main(int, char **argv) {
     CHECK(size && ir_packet_validate(back, ir_cobs_decode(frame + 1, size - 2, back, sizeof back), &h, &body) && h.pkt_type == kPktMusic && !memcmp(body, s_ir, kSongHead + kSongPart));
     CHECK(!frame_other(kPktMusic, s_ir, kOtherMax + 1, frame, sizeof frame));
     songs();
+    speeches();
 
     if (s_bad) return 1;
     puts("draw_test: ok");

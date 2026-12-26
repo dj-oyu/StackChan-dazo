@@ -561,6 +561,7 @@ static void console_line(char *line) {
         }
         return;
     }
+    if (!strcmp(line, "voice body") || !strcmp(line, "voice screen")) return voice_body(line[6] == 'b'), net_save_choice("body_voice", line[6] == 'b');   // 読み上げを、本体の声にするか、つながった画面の声にするか
     if (strncmp(line, "say ", 4) == 0) {   // 読み上げを試す: say <文>
         printf("{\"say\":\"%s\"}\n", announce(strcmp(line + 4, "slides") ? line + 4 : draw_script()) ? "ok" : "busy"), fflush(stdout);
         return;
@@ -647,6 +648,7 @@ extern "C" void app_main(void) {
     if (net_load_choice("sg90")) devices_sg90_start(), robot_sg90();
     else draw_wire_start(46, 47);   // 右のヘッダー H1 の 2 番が送信、4 番が受信。TX0・RX0 の端子には起動のログが流れるので使わない
 #endif
+    voice_body(net_load_choice("body_voice"));
     brain_init({apply, motion_name, robot_play, draw_show, draw_script, draw_shot, draw_screen, music_ready, ask_music, show_reply, voice_push});
     if (configured) {
         net_tg_start();

@@ -29,6 +29,7 @@ int voice_listen_stage();   // 聞いている間の段。0: 声を待ってい�
 // 喋るのは仕様が tts を立てたとき（voice_tts(true)。積んだ順に 1 つ）。鳴り終わるまで voice_busy() が true
 void voice_init();   // 起動の最初に呼ぶ（合成の作業領域を内蔵 RAM に取っておく）
 bool voice_ready();   // 読み上げの準備がそろった
+void voice_body(bool on);   // true なら、文を話せる画面がつながっていても、いつも本体の声で話す
 bool voice_push(const char *text);
 bool voice_busy();
 // いま鳴っている声の大きさ（0〜1。喋っていなければ 0）。口の開き具合に使う

@@ -1,10 +1,12 @@
 // 読み上げ（sanoTTS-jp。実機だけ）。文 → 英単語を読みに・全角に（tts_text_prep）→ 文ごとに辞書で ids（saan_kanji_to_ids）
 // → 合成（saan_stream）→ スピーカー。重みと辞書は flash の区画を mmap したまま読む（agent/voice_data.ps1 で書く）。
 // 1 文が長すぎる（形態素 44 個・ids 350 個を超える）ときは、読点で区切り直す
+// 文を話せる画面（Guition）がつながっていれば、文を送って画面に話させる（tell）。こちらは音を作らず、口・字幕・ページの時計だけを同じように進める
 #include <math.h>
 #include <string.h>
 #include "devices/devices.h"
 #include "devices/audio_memory.h"
+#include <atomic>
 #include <new>
 #include "esp_heap_caps.h"
 #include "esp_attr.h"
@@ -17,6 +19,7 @@
 #include "voice/caption.h"
 #include "en_kana.h"
 #include "lips.h"
+#include "draw.h"
 #include "tts_text.h"
 #include "tts_gain.h"
 extern "C" {
@@ -69,6 +72,9 @@ static uint32_t s_from;                       // 途切れずに鳴らし始め�
 static int64_t s_from_at;
 static constexpr int kMarks = 128;            // 字幕の印（原文の文ごと）。輪の 24 秒に短い文が並んでも足りる数
 EXT_RAM_BSS_ATTR static CaptionMark s_mark[kMarks];
+static volatile bool s_mute;                  // 輪の音を鳴らさず、時計だけを進める（画面が話している）
+static std::atomic<bool> s_body;              // いつも本体の声で話す
+static float s_pace = 1.25f;                  // 画面の声の長さ ÷ こちらの見積もり。1 文ごとに直す（初めの値は、実機で測った 4 文から）
 static int s_marks;                           // 今の文で置いた印の数（s_mux で守る。喋り終えたら 0）
 
 static uint32_t get(uint32_t *v) {
@@ -166,12 +172,15 @@ static void player(void *) {
         const int64_t quiet = now - s_from_at - (int64_t)(t - s_from) * 1000000 / SAAN_SR;
         if (quiet >= 0) s_from = t, s_from_at = now;
         portEXIT_CRITICAL(&s_mux);
-        if (quiet > 0 && !s_first) ESP_LOGI(TAG, "次の文の合成を待って %d ms 途切れた", (int)(quiet / 1000));
+        if (quiet > 0 && !s_first && !s_mute) ESP_LOGI(TAG, "次の文の合成を待って %d ms 途切れた", (int)(quiet / 1000));
         s_first = false;
         uint32_t i = t % kRing, n = r - t;
         if (n > kRing - i) n = kRing - i;
         if (n > (uint32_t)kChunk) n = kChunk;
-        devices_play(SAAN_SR, s_ring + i, n);
+        if (s_mute) {   // 鳴らしたつもりで、n サンプル分だけ待つ
+            const int64_t until = s_from_at + (int64_t)(t + n - s_from) * 1000000 / SAAN_SR;
+            while (!s_stop && !get(&s_skip) && esp_timer_get_time() < until) vTaskDelay(1);
+        } else devices_play(SAAN_SR, s_ring + i, n);
         portENTER_CRITICAL(&s_mux);
         s_sent = t + n;
         portEXIT_CRITICAL(&s_mux);
@@ -345,14 +354,91 @@ static size_t cut_raw(const char *s, size_t n, size_t max) {
     return j ? j : max;
 }
 
+static void wait_played() { while (!s_stop && get(&s_sent) != get(&s_ready)) vTaskDelay(pdMS_TO_TICKS(20)); }
+
+static void skip_rest() {   // 鳴らしていない音を捨て、鳴らすタスクが捨て終えるのを待つ
+    portENTER_CRITICAL(&s_mux);
+    s_skip_to = s_head, s_skip = 1;
+    portEXIT_CRITICAL(&s_mux);
+    while (get(&s_skip)) vTaskDelay(1);
+}
+
+// 画面が話す文の口を、こちらの辞書と音素の長さから作って輪に置く（音は置かない）。まだ時計は進めない
+static void shape(const char *s, size_t n) {
+    int32_t n_ids = 0;
+    int n_tok = 0;
+    saan_arena a;
+    saan_stream st;
+    if (saan_kanji_to_ids(&s_dict, s, n, s_karena, kArena, s_ids, kIdsCap, &n_ids, &n_tok) != SAAN_KANJI_OK || n_ids > kMaxIds) return;
+    show_reading(s, n);
+    saan_arena_init(&a, s_arena, s_arena_n);
+    if (saan_stream_init(&st, &s_w, &a, s_ids, n_ids, SAAN_S_V * kSlow * s_pace) != SAAN_OK) return;
+    const int frames = lips_track(kSanoTtsPhones, s_ids, st.d_hat, n_ids, s_track, kTrack);
+    for (int i = 0; i < frames && s_head + SAAN_HOP - get(&s_sent) <= kRing; i++, s_head += SAAN_HOP) {
+        const FaceMouth m = lips_unpack(s_track[i]);
+        const float lv = m.open > 0 || m.press > 0 ? 0.2f : 0;   // 音の大きさは分からないので、声の出ている所はどこも同じとみなす
+        s_level[s_head / SAAN_HOP % (kRing / SAAN_HOP)] = (uint8_t)(lv * 255);
+        lip_tape_put(s_tape, s_head, &s_track[i], lv);
+    }
+}
+
+// 原文の 1 文を画面に話させ、話し終えるまで待つ。画面が受け取らなければ false（本体の声で話す）
+static bool tell(const char *s, size_t n) {
+    static constexpr int64_t kFirstUs = 130 * 1000;   // 画面が受け取ってから、音が出るまで（測った 0.10〜0.16 秒）
+    wait_played();   // 前の文を本体の声で話していた
+    if (s_stop || !draw_speech_start(s, n)) return s_stop;
+    s_mute = true;
+    const uint32_t begin = s_head;
+    const int64_t t0 = esp_timer_get_time();
+    int64_t heard = 0;
+    memcpy(s_raw, s, n), s_raw[n] = '\0';
+    if (tts_text_prep(&s_ek, s_raw, s_tmp, kTmp, s_full, kFull) == 0)
+        for (const char *p = s_full, *end = s_full + strlen(s_full); p < end && !s_stop;) {
+            const size_t m = cut(p, end - p, true);
+            shape(p, m), p += m;
+            draw_speech_wait();
+        }
+    portENTER_CRITICAL(&s_mux);
+    s_end = s_head;
+    portEXIT_CRITICAL(&s_mux);
+    const int made = (int)((esp_timer_get_time() - t0) / 1000);
+    DrawSpeech state = SPEECH_ASKED;
+    bool going = false;
+    while (!s_stop && ((state = draw_speech_wait()) == SPEECH_ASKED || state == SPEECH_SOUNDING)) {
+        if (state != SPEECH_SOUNDING) continue;
+        if (!heard) heard = draw_speech_heard();
+        if (going || esp_timer_get_time() < heard + kFirstUs) continue;
+        portENTER_CRITICAL(&s_mux);
+        s_ready = s_head;
+        portEXIT_CRITICAL(&s_mux);
+        going = true;
+    }
+    if (s_stop) return draw_speech_stop(), true;   // 残りの時計は task が捨てる
+    if (state == SPEECH_REFUSED) {
+        s_head = begin;   // 置いた口は、本体の声の口で上書きする
+        s_mute = false;
+        ESP_LOGW(TAG, "画面が文を受け取らないので、本体の声で話す");
+        return false;
+    }
+    skip_rest();   // 見積もりより早く話し終えた分
+    s_mute = false;
+    const float took = heard ? (esp_timer_get_time() - heard - kFirstUs) * 1e-6f : 0, guess = (float)(s_head - begin) / SAAN_SR;
+    ESP_LOGI(TAG, "画面が話した: %.2f 秒（見積もり %.2f 秒、口を作るのに %d ms、受け取るまで %d ms%s）: %.*s", took, guess, made,
+             heard ? (int)((heard - t0) / 1000) : -1, state == SPEECH_LOST ? "、途中で切れた" : "", (int)n, s);
+    if (state == SPEECH_SAID && took > 1 && guess > 1) s_pace = fminf(1.6f, fmaxf(0.6f, s_pace * (1 + (took / guess - 1) * 0.5f)));
+    return true;
+}
+
 static void speak(const char *text) {
     int deck = 0, page = 0;
     for (const char *r = text, *rend = text + strlen(text); r < rend && !s_stop;) {
         if (caption_break(&r, rend, &deck, &page)) continue;
         size_t rn = cut_raw(r, caption_sentence(r, rend - r), kPiece - 1);   // 原文を文で切ってから前処理する（字幕の位置を原文で持つ）
         mark(r, rn, deck, page);
-        memcpy(s_raw, r, rn), s_raw[rn] = '\0';
+        const char *const from = r;
         r += rn;
+        if (!s_body && draw_speech_ready() && tell(from, rn)) continue;
+        memcpy(s_raw, from, rn), s_raw[rn] = '\0';
         if (tts_text_prep(&s_ek, s_raw, s_tmp, kTmp, s_full, kFull) != 0) {
             ESP_LOGW(TAG, "前処理で伸びすぎた: %s", s_raw);
             continue;
@@ -384,13 +470,9 @@ static void task(void *) {
         if (!awake) devices_play(SAAN_SR, nullptr, 0);
         s_first = true;
         speak(text);
-        while (!s_stop && get(&s_sent) != get(&s_ready)) vTaskDelay(pdMS_TO_TICKS(20));   // 鳴り終わるまで
-        if (s_stop) {   // 鳴らしていない音を捨て、鳴らすタスクが捨て終えるのを待つ
-            portENTER_CRITICAL(&s_mux);
-            s_skip_to = s_head, s_skip = 1;
-            portEXIT_CRITICAL(&s_mux);
-            while (get(&s_skip)) vTaskDelay(1);
-        }
+        wait_played();   // 鳴り終わるまで
+        if (s_stop) skip_rest();
+        s_mute = false;
         portENTER_CRITICAL(&s_mux);   // 字幕が指す原文を放す前に、印を消す
         s_marks = 0;
         portEXIT_CRITICAL(&s_mux);
@@ -420,6 +502,7 @@ void voice_init() {
 }
 
 bool voice_ready() { return s_ok; }
+void voice_body(bool on) { s_body = on; }
 bool voice_busy() { return s_busy; }
 
 bool voice_push(const char *text) {
