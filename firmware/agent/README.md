@@ -22,7 +22,7 @@ QEMU（ESP32-S3）と実機（M5Stack CoreS3 + StackChan の胴体、ESP-Mosaico
 | `main/net/` | 実機の通信。Wi-Fi と設定（`net.cpp`）、ブラウザのページと映像（`web.cpp`）、Telegram の写真（`tg.cpp`）、Tailscale（`tailnet.cpp`）、曲を作る Space（`music.cpp`。下の「曲を鳴らす」） |
 | `main/brain/` | エージェント。`brain.cpp` が今の状態を見て通信とツールを進める。Claude とやりとりする JSON を作って読むのは `components/zclaw/zc_json.c`（PC で試せる） |
 | `components/zclaw/` | zclaw（`agent/zclaw/`。下の「実機で動かす」で取る）の通信・Telegram・回数制限を使う口と、会話の組み立て（`zc_json.c`）。記憶と定期実行の道具もビルドに入っているが、まだ呼ばない（[docs/zclaw-boundary.md](../docs/zclaw-boundary.md) の段 2） |
-| `components/draw/` | 絵の道具 `robot_draw`・`robot_slides`・`robot_doc`。SVG と動きの表を読む `drawing.cpp`、文書を組む `document.cpp` とページの分け方を選ぶ `pages.cpp`、色の `palette.cpp`、スライドの元の中身を合わせる `source.cpp`、曲を流す順番と送り直しの `song.cpp`（どれも PC で試せる）、隣の画面に送る `draw.cpp`。下の「絵を出す」「曲を鳴らす」 |
+| `components/draw/` | 絵の道具 `robot_draw`・`robot_slides`・`robot_doc`。SVG と動きの表を読む `drawing.cpp`、文書を組む `document.cpp` とページの分け方を選ぶ `pages.cpp`、色の `palette.cpp`、スライドの元の中身を合わせる `source.cpp`、曲を流す順番と送り直しの `song.cpp`、文を話させる順番の `speech.cpp`（どれも PC で試せる）、隣の画面に送る `draw.cpp`。下の「絵を出す」「曲を鳴らす」 |
 | `main/voice/` | 声。読み上げ `tts.cpp`、文字起こし `stt.cpp` `listen.cpp`、Realtime `realtime.cpp` `rt.cpp`（CoreS3 だけ）。ウェイクワード（`voice_wakenet`）は空の実装で、`voice.cpp` が `dev: wakenet=<値>` をログに出すだけ。QEMU は `voice.cpp` の空の実装 |
 | `main/robot/` | `motion.cpp` が顔と首の動きを決め、`robot.cpp` が持ち主に合わせて両方に伝える（下の「動きを足す」）。人の追跡とビートは、まだ `dev: tracker=<値>` `dev: beat=<値>` をログに出すだけ。LED にはドライバーがなく、持ち主だけが決まる |
 
@@ -131,6 +131,15 @@ uv run firmware/agent/svg_bridge.py COM9 --draw firmware/agent/doc_example.json
 **色**は、Claude がパレット（violet、teal、maroon、plum、navy）を `palette` で 1 つ選ぶだけ。名前は見分けるためだけのもので、雰囲気の言葉にはせず、実際の色の値を道具の説明で渡す。背景は本体が塗り、SVG の中の `var(--c1)` のような役目の名前を、本体が本当の色に替える（`palette.cpp`。色の見え方が違う人にも見分けやすい組を計算で選んだので、1 色だけ変えるときは見比べ直す）。ふだんは、テーマカラーのバイオレットと桜色の violet。パレットを足すときは、`palette.cpp` の表と `zc_json.c` の `PALETTE_TABLE`・`PALETTE_SCHEMA` の 3 か所に書く。声を使わずに本物の Claude に頼むときは、USB の口に `ask <文>` と送る（Claude の料金がかかる）。
 
 細かい絵では、Claude が `look` を付けて、画面に出た絵の写真を自分で見て直す。写真は隣の画面が撮った JPEG（Guition の P4 の回路で作る）で、StackChan が `{"shot":…}` で少しずつ取り寄せ、ツールの結果に付ける。動く絵は、0.3、1.6、3.1、5.3 秒の 4 つの瞬間を 1 枚に並べた写真になる。会話の履歴に残るので、写真のある会話は早めに忘れる。手で試すときは `--draw` に `--look <保存先.jpg>` を足す。
+
+### 隣の画面の声で話す
+
+文を話せる画面（Guition。`svglink` の行の後ろに ` speech` を付けて名乗る）がつながっていると、読み上げは画面のスピーカーから、画面の声（mio）で出る。本体は文だけを 1 つずつ送り（種類 0x44 のパケット。中身と送り直しの決まりは `components/draw/speech.h`）、音は画面が作る。PC は要らない。
+
+- 口、字幕、スライドのめくりは、本体が今までと同じ辞書と音素の長さから時計を作って合わせる。画面の声の長さは分からないので見積もりで、1 文ごとに直す（実機の 4 文のうち、直したあとの 3 文のずれは 0〜0.24 秒）
+- 画面が文を受け取らなければ、1.5 秒で本体の声（sanoTTS-jp）に戻る。話している途中で線が抜けたら、次の文から本体の声になる
+- 声の会話の Realtime は、今までどおり本体のスピーカーで話す
+- いつも本体の声にするなら、USB の口に `voice body` と送る。戻すのは `voice screen`。選んだほうは本体が覚える
 
 ### 曲を鳴らす
 

@@ -21,6 +21,7 @@ int voice_listen_stage() { return 0; }
 void voice_init() {}
 void voice_tts(bool on) { ESP_LOGI(TAG, "tts=%d", on); }
 bool voice_ready() { return false; }
+void voice_body(bool) {}
 bool voice_push(const char *) { return false; }
 bool voice_busy() { return false; }
 float voice_level() { return 0; }

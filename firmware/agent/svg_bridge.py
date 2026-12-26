@@ -25,7 +25,7 @@ from PIL import Image
 
 HERE = pathlib.Path(__file__).resolve().parent
 W, H = 800, 480
-SCENE, XFORM, COMMIT, COMMAND, MUSIC, STREAM = 1, 2, 4, 0x40, 0x41, 0x43
+SCENE, XFORM, COMMIT, COMMAND, MUSIC, STREAM, SPEECH = 1, 2, 4, 0x40, 0x41, 0x43, 0x44
 MAGIC = struct.pack("<I", 0x53564732)
 SHIM = """
 #include "renderer.h"
@@ -196,8 +196,8 @@ class Bridge:
     def from_gui(self):   # Guition が映している絵の番号を、StackChan へ返す
         was = None
         for line in self.lines(self.gui):
-            if m := re.search(r"svglink (\d+) (\d+) (\d+)( music)?", line):
-                self.size, self.speaker = (int(m[2]), int(m[3])), m[4] or ""   # 曲を鳴らせるか
+            if m := re.search(r"svglink (\d+) (\d+) (\d+)((?: [a-z]+)*)", line):
+                self.size, self.speaker = (int(m[2]), int(m[3])), m[4]   # 曲を鳴らせるか、文を話せるか
                 self.link(int(m[1]))
                 if m[1] != was:
                     self.say(f"Guition が映している絵: {m[1]}（画面は {m[2]}×{m[3]}）")
@@ -210,6 +210,10 @@ class Bridge:
                     self.chan.write(f"{m[1]}\n".encode())
             elif m := re.search(r"svgstream (\d+) (\d+) (\d+) (\d+)$", line):   # 映像がどこまで届き、何枚出たか
                 self.stream.report(*map(int, m.groups()))
+            elif m := re.search(r"svgspeech \d+ \d \d+$", line):   # 文を受け取ったか、話し終えたか
+                self.say("Guition:", m[0])
+                with self.sending:
+                    self.chan.write(f"{m[0]}\n".encode())
             elif m := re.search(r"svgmusic \d+ \d+ \d+ \d+$", line):   # 曲がどこまで届き、どこまで鳴ったか
                 with self.sending:
                     self.chan.write(f"{m[0]}\n".encode())
@@ -253,7 +257,7 @@ class Bridge:
             for frame, line in got:
                 if frame:
                     self.take(frame)
-                elif re.search("draw|music|曲|\"reply\"", line) and "svglink" not in line:
+                elif re.search("draw|music|tts|曲|\"reply\"", line) and "svglink" not in line:
                     self.say("StackChan:", line)
 
     def relay(self, frame):   # そのままの形で Guition へ
@@ -272,7 +276,7 @@ class Bridge:
         if pkt and pkt[5] == STREAM:
             self.stream.take(pkt[16:])
             return
-        if pkt and pkt[5] == MUSIC:   # 曲は、窓では鳴らさない
+        if pkt and pkt[5] in (MUSIC, SPEECH):   # 曲と話す文は、窓では鳴らさない
             self.relay(frame)
             return
         with self.lock:

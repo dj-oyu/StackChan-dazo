@@ -5,6 +5,7 @@
 #include <string.h>
 #include "document.h"
 #include "song.h"
+#include "speech.h"
 #include "source.h"
 #include "driver/gpio.h"
 #include "driver/uart.h"
@@ -63,6 +64,11 @@ static Song *s_song;                  // 流している曲（song.h）。使う
 static SemaphoreHandle_t s_song_lock;
 static std::atomic<uint32_t> s_hush;  // 止めたい曲の番号。相手がまだ鳴らしていると答えたら、もう一度止める
 static std::atomic<bool> s_hush_now;
+static std::atomic<bool> s_speaks;    // 相手は文を話せる
+static Speech s_speech;               // 話させている文（speech.h）。使うときは s_speech_mux を取る
+static portMUX_TYPE s_speech_mux = portMUX_INITIALIZER_UNLOCKED;
+static const char *s_speech_text;     // その文。ここからの 2 つは、読み上げのタスクだけが使う
+static size_t s_speech_n;
 static std::atomic<int64_t> s_wire_heard;    // そのうち、UART の線から来たもの。線が生きていれば、送るのも線へ
 
 static DrawPicture s_pic;             // 今の絵の写真。ここからの 3 つは、主のタスクだけが使う
@@ -270,6 +276,7 @@ static void link_up(const char *line) {
     }
     s_width = w, s_height = h;
     s_speaker = strstr(line, " music") != nullptr;
+    s_speaks = strstr(line, " speech") != nullptr;
     s_shown = shown;
     s_heard = esp_timer_get_time();
 }
@@ -455,12 +462,66 @@ void draw_song_volume(int percent) {
     say_command(line);
 }
 
+static void speech_line(const char *line) {
+    unsigned id;
+    int state;
+    if (sscanf(line, "svgspeech %u %d", &id, &state) != 2) return;
+    portENTER_CRITICAL(&s_speech_mux);
+    speech_heard(s_speech, id, state, esp_timer_get_time());
+    portEXIT_CRITICAL(&s_speech_mux);
+}
+
+bool draw_speech_ready() { return linked() && s_speaks; }
+
+static DrawSpeech speech_flow() {   // 要るものを送る
+    portENTER_CRITICAL(&s_speech_mux);
+    const SpeechSend what = speech_step(s_speech, esp_timer_get_time());
+    const uint32_t id = s_speech.id;
+    const DrawSpeech state = s_speech.state;
+    portEXIT_CRITICAL(&s_speech_mux);
+    if (what == SPEECH_SEND_NONE) return state;
+    EXT_RAM_BSS_ATTR static uint8_t part[kSpeechHead + kDrawSpeech], frame[sizeof part + 32];
+    const size_t n = what == SPEECH_SEND_TEXT ? speech_part(id, s_speech_text, s_speech_n, part, sizeof part) : speech_part(0, nullptr, 0, part, sizeof part);
+    say(frame, frame_other(kPktSpeech, part, n, frame, sizeof frame));
+    return state;
+}
+
+bool draw_speech_start(const char *text, size_t n) {
+    if (!n || n > kDrawSpeech) return false;
+    s_speech_text = text, s_speech_n = n;
+    portENTER_CRITICAL(&s_speech_mux);
+    speech_start(s_speech, esp_random() | 1, esp_timer_get_time());
+    portEXIT_CRITICAL(&s_speech_mux);
+    speech_flow();
+    return true;
+}
+
+DrawSpeech draw_speech_wait() {
+    vTaskDelay(pdMS_TO_TICKS(10));
+    return speech_flow();
+}
+
+int64_t draw_speech_heard() {
+    portENTER_CRITICAL(&s_speech_mux);
+    const int64_t at = s_speech.taken;
+    portEXIT_CRITICAL(&s_speech_mux);
+    return at;
+}
+
+void draw_speech_stop() {
+    portENTER_CRITICAL(&s_speech_mux);
+    speech_stop(s_speech);
+    portEXIT_CRITICAL(&s_speech_mux);
+    speech_flow();
+}
+
 static bool screen_line(const char *line) {   // 画面から来た行なら true
     if (strncmp(line, "svglink ", 8) == 0) return link_up(line), true;
     if (strncmp(line, "svgshot ", 8) == 0) return shot_line(line), true;
     if (strncmp(line, "svgpick ", 8) == 0) return pick(line), true;
     if (strncmp(line, "svgflick ", 9) == 0) return flick(line), true;
     if (strncmp(line, "svgmusic ", 9) == 0) return song_line(line), true;
+    if (strncmp(line, "svgspeech ", 10) == 0) return speech_line(line), true;
     return false;
 }
 

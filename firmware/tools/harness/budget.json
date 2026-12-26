@@ -19,11 +19,12 @@
     "_doc": "ファイルごとの行数の上限（空行・コメントも数える）",
     "firmware/spec/stackchan.qnt": 1058,
     "firmware/components/sc_core/sc_core.c": 565,
-    "firmware/agent/components/draw/draw.cpp": 516,
+    "firmware/agent/components/draw/draw.cpp": 577,
     "firmware/components/sc_core/include/sc_core.h": 225,
     "firmware/agent/main/devices/cores3.cpp": 478,
-    "firmware/agent/main/main.cpp": 737,
-    "firmware/agent/main/voice/tts.cpp": 454,
+    "firmware/agent/main/main.cpp": 739,
+    "firmware/test/host/draw_test.cpp": 416,
+    "firmware/agent/main/voice/tts.cpp": 537,
     "firmware/agent/components/face3d/face3d_data.cpp": 2020,
     "firmware/agent/components/face3d/raster.cpp": 704,
     "firmware/agent/components/face3d/rain.cpp": 570,
@@ -46,7 +47,7 @@
       "max_files": 5
     },
     "firmware/test/host": {
-      "max_lines": 6802,
+      "max_lines": 6851,
       "max_files": 43
     },
     "firmware/tools/harness": {
@@ -58,7 +59,7 @@
       "max_files": 2
     },
     "firmware/agent/main": {
-      "max_lines": 8770,
+      "max_lines": 8857,
       "max_files": 63
     },
     "firmware/agent/components/zclaw": {
@@ -82,8 +83,8 @@
       "max_files": 3
     },
     "firmware/agent/components/draw": {
-      "max_lines": 2179,
-      "max_files": 16
+      "max_lines": 2313,
+      "max_files": 18
     },
     "firmware/agent/components/jscan": {
       "max_lines": 1403,
@@ -186,6 +187,7 @@
     ]
   },
   "reasons": [
+    "2026-12-27: 読み上げを、隣の画面（Guition）のスピーカーと声で話せるようにした（ユーザーの希望: 声は聞いて選んだ mio）。頼み直しとあきらめる判断は PC で試せる speech.cpp・speech.h（draw +2 ファイル）、線に載せる所は draw.cpp、口・字幕・ページを画面の声に合わせる所は tts.cpp、コンソールの voice body / voice screen は main.cpp。draw.cpp 516 → 577、tts.cpp 454 → 537、main.cpp 737 → 739、draw_test.cpp は 400 行を超えた（文を話させる順番のテスト +48 行）",
     "Muse のアバターの動画（待機中・作業中の MP4）を、つながっているセッションで VM から読み、USB で PC に渡す所を追加（ユーザーの希望: Muse の status video を Guition で流す。動画の形を見て、変換するため）。VM の中身を読む GET と、動画を集める muse_clip で components/muse_vm 420 → 593 行・4 → 6 ファイル、コンソールの命令で main 8696 → 8770・main.cpp 736 → 737、テストで test/host 6680 → 6802。",
     "カメラ映像・Producer・Muse の接続・PR 22・PR 23 を 1 本に合わせた。上限は、それぞれの増えた分の和（stackchan.qnt 1060、draw.cpp 515、main.cpp 751）。",
     "main.cpp の上限 742 行: カメラ・Producer と Muse の接続を合わせた（muse_vm_start の 1 行）。main と test/host の上限は、両方の増えた分の和。",
