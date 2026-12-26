@@ -289,6 +289,7 @@ pwsh -File firmware/agent/dict.ps1 -Jisyo SKK-JISYO.ML -Port COM9
 - API（VM を探す・鍵を新しくする・眠った VM を起こす）は `esp_http_client`、トンネルの外側は `esp-tls`、暗号は ESP-IDF の Mbed TLS（PSA）。Noise XX と WebSocket は Muse Gadget SDK のもので、Mbed TLS 4 で組めるように `patches/muse-gadget-sdk.patch` を当てる
 - 鍵が断られたら、1 度だけ新しくして NVS の組を入れ替える。それも断られたとき（401）と、Muse の側でペアリングを解いたときは、次の起動まで何もしない。`muse pair` でつなぎ直す
 - 家の中のネットワークへの中継（SDK の tunnel）は使わない
+- Muse のアバターの動画（待機中・作業中などの MP4）は、`python mosaico_usb_send.py clips` で名前を見て、`python mosaico_usb_send.py clip idle idle.mp4` で PC に取り出す。つながっているセッションで読むので、鍵は PC に出ない。自分の Muse の絵なので、リポジトリに入れない
 
 ## 本体で設定を入れる
 

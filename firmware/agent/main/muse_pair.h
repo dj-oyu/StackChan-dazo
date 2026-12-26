@@ -15,6 +15,8 @@ bool muse_set_save(const char *const part[MUSE_SET_PARTS]);  // 丸ごと入れ�
 
 // 組があれば、Muse の VM につないで命令を待つタスクを作る（muse_vm.cpp）。state は本体の様子を JSON で書く
 void muse_vm_start(void (*state)(char *json, size_t n));
+// コンソールの「muse clips」「muse clip <名前> [light]」「muse part <位置>」「muse drop」（agent/mosaico_usb_send.py の clips・clip が使う）。違う行なら false
+bool muse_clip_command(const char *line);
 #else
 inline bool muse_pair_wanted() { return false; }
 inline void muse_pair_run() {}

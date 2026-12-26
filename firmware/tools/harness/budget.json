@@ -22,7 +22,7 @@
     "firmware/agent/components/draw/draw.cpp": 516,
     "firmware/components/sc_core/include/sc_core.h": 225,
     "firmware/agent/main/devices/cores3.cpp": 478,
-    "firmware/agent/main/main.cpp": 736,
+    "firmware/agent/main/main.cpp": 737,
     "firmware/agent/main/voice/tts.cpp": 454,
     "firmware/agent/components/face3d/face3d_data.cpp": 2020,
     "firmware/agent/components/face3d/raster.cpp": 704,
@@ -46,7 +46,7 @@
       "max_files": 5
     },
     "firmware/test/host": {
-      "max_lines": 6680,
+      "max_lines": 6802,
       "max_files": 43
     },
     "firmware/tools/harness": {
@@ -58,7 +58,7 @@
       "max_files": 2
     },
     "firmware/agent/main": {
-      "max_lines": 8696,
+      "max_lines": 8770,
       "max_files": 63
     },
     "firmware/agent/components/zclaw": {
@@ -106,8 +106,8 @@
       "max_files": 2
     },
     "firmware/agent/components/muse_vm": {
-      "max_lines": 420,
-      "max_files": 4
+      "max_lines": 593,
+      "max_files": 6
     },
     "firmware/test/mu_suite/main": {
       "max_lines": 230,
@@ -186,6 +186,7 @@
     ]
   },
   "reasons": [
+    "Muse のアバターの動画（待機中・作業中の MP4）を、つながっているセッションで VM から読み、USB で PC に渡す所を追加（ユーザーの希望: Muse の status video を Guition で流す。動画の形を見て、変換するため）。VM の中身を読む GET と、動画を集める muse_clip で components/muse_vm 420 → 593 行・4 → 6 ファイル、コンソールの命令で main 8696 → 8770・main.cpp 736 → 737、テストで test/host 6680 → 6802。",
     "カメラ映像・Producer・Muse の接続・PR 22・PR 23 を 1 本に合わせた。上限は、それぞれの増えた分の和（stackchan.qnt 1060、draw.cpp 515、main.cpp 751）。",
     "main.cpp の上限 742 行: カメラ・Producer と Muse の接続を合わせた（muse_vm_start の 1 行）。main と test/host の上限は、両方の増えた分の和。",
     "Muse の VM につながって命令を待つ所を追加（ユーザーの希望。ESP-Mosaico だけ）: 受け答えと API の本文 components/muse_vm を 420 行・4 ファイルで新設、つなぐ所 main/muse_vm.cpp で main +330 行・1 ファイル、テスト muse_test.c と run.sh で test/host +196 行・1 ファイル。Noise と WebSocket は Muse Gadget SDK のものを使う。",

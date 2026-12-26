@@ -35,8 +35,23 @@ typedef struct {
 
 typedef enum { MUSE_LINK_DOWN, MUSE_LINK_OPEN, MUSE_LINK_REGISTERED, MUSE_LINK_REFUSED, MUSE_LINK_UNPAIRED } muse_link_t;
 
+// VM のファイルや情報を読む GET。命令の口とは別の stream で、同時に 1 つ
+typedef enum { MUSE_GET_IDLE, MUSE_GET_BUSY, MUSE_GET_DONE, MUSE_GET_FAILED } muse_get_state_t;
+typedef struct {
+    muse_get_state_t state;
+    const char *why;      // FAILED の理由（短い英語）
+    int status;           // HTTP の状態
+    uint8_t *buf;
+    size_t cap, len;
+    size_t total;         // Content-Range にあるファイル全体の長さ。なければ 0
+    char etag[96];        // なければ ""
+    int64_t stream;
+    uint32_t at;          // 最後に何か届いた時刻
+} muse_get_t;
+
 typedef struct {
     mglc_t *carrier;
+    muse_get_t get;
     const muse_identity_t *id;
     void (*log)(const char *line);   // 命令の名前と長さだけ。中身も ID も来ない
     muse_link_t link;                // UNPAIRED は、次につながっても戻らない
@@ -53,6 +68,9 @@ typedef struct {
 
 void muse_control_init(muse_control_t *m, mglc_t *carrier, const muse_identity_t *id, void (*log)(const char *line));
 void muse_control_step(muse_control_t *m, uint32_t now_ms);   // 届いたものをさばき、送るものを列に積む。セッションの間、続けて呼ぶ
+// path を読んで buf に入れ始める。want が 0 でなければ、offset から want バイトだけ（Range）。結果は m->get に入る。
+// 登録がすんでいない、前のものが終わっていない、列に空きがないときは false（何も変わらない）
+bool muse_control_get(muse_control_t *m, const char *path, size_t offset, size_t want, uint8_t *buf, size_t cap, uint32_t now_ms);
 
 #ifdef __cplusplus
 }

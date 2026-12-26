@@ -21,7 +21,7 @@ if(NOT CMAKE_BUILD_EARLY_EXPANSION)
     endif()
 endif()
 idf_component_register(
-    SRCS "muse_control.c" "muse_api.c" "${cmd}/mgc_wire.c"
+    SRCS "muse_control.c" "muse_clip.c" "muse_api.c" "${cmd}/mgc_wire.c"
          "${link}/mg_link_session.c" "${link}/mg_link_core.c" "${link}/mg_link_carrier.c" "${link}/mg_tunnel_core.c" "${link}/mg_noise.cpp"
          "${noise}/src/ClientSession.cpp" "${noise}/src/InitiatorHandshake.cpp" "${noise}/src/PsaCryptoBackend.cpp" "${noise}/src/ServiceCodec.cpp"
          "${noise}/src/Status.cpp" "${noise}/src/Transport.cpp" "${noise}/src/TransportFrameCodec.cpp" "${rng}/secure_random.c"

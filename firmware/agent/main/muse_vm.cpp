@@ -1,5 +1,6 @@
 // Muse の VM とつながり続ける。API（HTTPS）で VM を探し、TLS の上の Noise のトンネルで命令を待つ。
 // 受け答えは components/muse_vm、トンネルは Muse Gadget SDK の mgl_run。どれもこのタスク 1 つで動く
+#include <atomic>
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -16,7 +17,9 @@
 #include "freertos/task.h"
 #include "mbedtls/platform_util.h"
 #include "mg_link_session.h"
+#include "esp_rom_crc.h"
 #include "muse_api.h"
+#include "muse_clip.h"
 #include "muse_control.h"
 #include "muse_pair.h"
 #include "net/net.h"
@@ -67,6 +70,73 @@ static const muse_cmd_t kCmds[] = {
     {"stackchan.status", "Read the device's mode, network state and free internal memory in bytes. Changes nothing.", nullptr, nullptr, status},
 };
 static muse_identity_t s_id = {nullptr, "StackChan", "stackchan", "stackchan-esp-mosaico", "StackChan on ESP-Mosaico", kCmds, sizeof kCmds / sizeof *kCmds};
+
+// ---------- アバターの動画を PC に渡す ----------
+
+static muse_clip_t *s_clip;               // PSRAM。s_clip_busy の間は Muse のタスクだけが触る
+static std::atomic<bool> s_clip_busy;     // コンソールが頼むと true、Muse のタスクが終えると false
+
+static void clip_step() {
+    if (!s_clip_busy || !muse_clip_step(s_clip, &s_w->control, now_ms())) return;
+    const muse_clip_t &c = *s_clip;
+    if (c.stage == MUSE_CLIP_FAILED) printf("\nclip: failed %s (HTTP %d) %s\n", c.why, c.status, c.names);
+    else if (!c.kind[0]) printf("\nclip: names %s\n", c.names);
+    else printf("\nclip: ready %u %08lx\n", (unsigned)c.len, (unsigned long)esp_rom_crc32_le(0, c.file, c.len));
+    fflush(stdout);
+    s_clip_busy = false;
+}
+
+// 2048 バイトを 16 行で。行が欠けたら、PC が同じ位置をもう一度頼む
+static void clip_part(size_t at) {
+    constexpr size_t kPart = 2048, kRow = 128;
+    if (!s_clip || s_clip->stage != MUSE_CLIP_READY || at >= s_clip->len) {
+        printf("\nclip: bad part\n");
+        fflush(stdout);
+        return;
+    }
+    const uint8_t *d = s_clip->file + at;
+    const size_t n = s_clip->len - at < kPart ? s_clip->len - at : kPart;
+    for (size_t i = 0; i < n; i += kRow) {
+        char row[2 * kRow + 1];
+        size_t p = 0;
+        for (size_t j = i; j < n && j < i + kRow; j++) p += snprintf(row + p, sizeof row - p, "%02x", d[j]);
+        printf("clip: %06x %s\n", (unsigned)(at + i), row);
+        fflush(stdout);
+        vTaskDelay(pdMS_TO_TICKS(2) + 1);
+    }
+    printf("clip: part %06x %u %08lx\n", (unsigned)at, (unsigned)n, (unsigned long)esp_rom_crc32_le(0, d, n));
+    fflush(stdout);
+}
+
+bool muse_clip_command(const char *line) {
+    char kind[32] = "", tone[8] = "";
+    unsigned at = 0;
+    const bool list = !strcmp(line, "muse clips"), drop = !strcmp(line, "muse drop"), part = sscanf(line, "muse part %u", &at) == 1;
+    if (!list && !drop && !part && sscanf(line, "muse clip %31s %7s", kind, tone) < 1) return false;
+    const char *bad = !s_w ? "not paired" : s_clip_busy ? "busy" : nullptr;
+    if (!bad && part) return clip_part(at), true;
+    if (!bad) {
+        if (s_clip) heap_caps_free(s_clip->file);
+        heap_caps_free(s_clip);
+        s_clip = nullptr;
+        if (!drop) {
+            s_clip = (muse_clip_t *)heap_caps_calloc(1, sizeof *s_clip, MALLOC_CAP_SPIRAM);
+            if (s_clip) s_clip->file = (uint8_t *)heap_caps_aligned_alloc(16, MUSE_CLIP_MAX, MALLOC_CAP_SPIRAM);
+            if (!s_clip || !s_clip->file) {
+                heap_caps_free(s_clip);
+                s_clip = nullptr;
+                bad = "no memory";
+            } else {
+                strcpy(s_clip->kind, kind);
+                s_clip->light = !strcmp(tone, "light");
+            }
+        }
+    }
+    printf("\nclip: %s\n", bad ? bad : drop ? "dropped" : "asked");
+    fflush(stdout);
+    if (!bad && !drop) s_clip_busy = true;   // ここから先、s_clip は Muse のタスクのもの
+    return true;
+}
 
 // ---------- API ----------
 
@@ -215,7 +285,7 @@ static mgl_result session() {
     io.alloc = [](size_t n) { return heap_caps_malloc(n, MALLOC_CAP_SPIRAM); };
     io.release = heap_caps_free;
     io.log = link_log;
-    io.stop = [](void *) { muse_control_step(&s_w->control, now_ms()); return false; };   // mgl_run が 1 周ごとに呼ぶ
+    io.stop = [](void *) { muse_control_step(&s_w->control, now_ms()); clip_step(); return false; };   // mgl_run が 1 周ごとに呼ぶ
     io.sleep_ms = [](uint32_t ms) { vTaskDelay(pdMS_TO_TICKS(ms) + 1); };
     mgl_params_t p = {};
     p.host = host;
@@ -227,6 +297,7 @@ static mgl_result session() {
     p.io_timeout_ms = kIoMs;
     const mgl_result r = mgl_run(&io, &p, &w.state);
     muse_control_step(&w.control, now_ms());   // 終わったことを伝える
+    clip_step();
     esp_tls_conn_destroy(tls);
     return r;
 }
