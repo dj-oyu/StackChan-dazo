@@ -10,7 +10,10 @@ def clone_or_update_repo(
     import os
 
     if not os.path.exists(path):
-        subprocess.run(["git", "clone", repo_url, path], check=True)
+        # 改行は LF のまま取り出す。CRLF になると、部品が持つ ESP-IDF 用のパッチがビルド中に当たらない
+        subprocess.run(
+            ["git", "clone", "-c", "core.autocrlf=false", repo_url, path], check=True
+        )
     else:
         subprocess.run(["git", "-C", path, "fetch"], check=True)
 
@@ -30,12 +33,15 @@ def clone_or_update_repo(
             if os.path.isabs(patch_path)
             else os.path.join(os.getcwd(), patch_path)
         )
+        # Windows ではパッチが CRLF で取り出されていることがあるので、LF に揃えてから渡す
+        with open(patch_full_path, "rb") as f:
+            patch = f.read().replace(b"\r\n", b"\n")
         # 使用 git apply --check 先检测补丁是否能应用，避免报错
         check_result = subprocess.run(
-            ["git", "-C", path, "apply", "--check", patch_full_path]
+            ["git", "-C", path, "apply", "--check", "-"], input=patch
         )
         if check_result.returncode == 0:
-            subprocess.run(["git", "-C", path, "apply", patch_full_path], check=True)
+            subprocess.run(["git", "-C", path, "apply", "-"], input=patch, check=True)
             print(f"Applied patch {patch_path} to {path}")
         else:
             print(f"Patch {patch_path} cannot be applied cleanly to {path}, skipped.")
