@@ -12,3 +12,31 @@ index 97bfbf3..b3fed60 100644
      ret = esp_lcd_new_panel_io_spi((esp_lcd_spi_bus_handle_t)BSP_LCD_SPI_HOST, &io_config, &s_panel_io);
      if (ret != ESP_OK) {
          spi_bus_free(BSP_LCD_SPI_HOST);
+diff --git a/components/mosaico_module_camera/CMakeLists.txt b/components/mosaico_module_camera/CMakeLists.txt
+index ee9021d..972311d 100644
+--- a/components/mosaico_module_camera/CMakeLists.txt
++++ b/components/mosaico_module_camera/CMakeLists.txt
+@@ -11,8 +11,13 @@ function(mosaico_camera_apply_patch patch_name source_dir patch_file)
+         message(WARNING "mosaico_module_camera: ${source_dir} not found; skipping ${patch_name} patch")
+         return()
+     endif()
++    # Inside another repository, git apply skips paths that are not below its root and still succeeds.
++    # Hide that repository, so the patch is really checked and applied in source_dir.
++    get_filename_component(source_parent "${source_dir}" DIRECTORY)
++    set(MOSAICO_CAMERA_GIT_APPLY "${CMAKE_COMMAND}" -E env "GIT_CEILING_DIRECTORIES=${source_parent}"
++        "${MOSAICO_CAMERA_GIT}" -C "${source_dir}" apply --no-index)
+     execute_process(
+-        COMMAND "${MOSAICO_CAMERA_GIT}" -C "${source_dir}" apply --no-index --reverse --check "${patch_file}"
++        COMMAND ${MOSAICO_CAMERA_GIT_APPLY} --reverse --check "${patch_file}"
+         RESULT_VARIABLE MOSAICO_CAMERA_PATCH_APPLIED
+         OUTPUT_QUIET
+         ERROR_QUIET
+@@ -21,7 +26,7 @@ function(mosaico_camera_apply_patch patch_name source_dir patch_file)
+         message(STATUS "mosaico_module_camera: ${patch_name} patch already applied")
+     else()
+         execute_process(
+-            COMMAND "${MOSAICO_CAMERA_GIT}" -C "${source_dir}" apply --no-index "${patch_file}"
++            COMMAND ${MOSAICO_CAMERA_GIT_APPLY} "${patch_file}"
+             RESULT_VARIABLE MOSAICO_CAMERA_PATCH_RESULT
+             ERROR_VARIABLE MOSAICO_CAMERA_PATCH_ERROR
+             ERROR_STRIP_TRAILING_WHITESPACE
